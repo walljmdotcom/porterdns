@@ -41,7 +41,7 @@ namespace DnsServerCore.Auth
     {
         Local = 0,
         RemoteSSO = 1,
-        RemoteLDAP = 2
+        RemoteLDAP = 2 //read from existing auth configs only; these users cannot sign in
     }
 
     class User : IComparable<User>
@@ -191,17 +191,6 @@ namespace DnsServerCore.Auth
             user.DisplayName = displayName;
             user._type = UserType.RemoteSSO;
             user._ssoIdentifier = ssoIdentifier;
-
-            return user;
-        }
-
-        public static User CreateLdapUser(string displayName, string username)
-        {
-            User user = new User();
-
-            user.SetUsername(username);
-            user.DisplayName = displayName;
-            user._type = UserType.RemoteLDAP;
 
             return user;
         }
