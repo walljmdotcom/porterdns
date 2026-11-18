@@ -321,25 +321,6 @@ namespace DnsServerCore.Auth
             }
         }
 
-        public void LoadOldConfig(string password, bool isPasswordHash)
-        {
-            User user = GetUser("admin");
-            if (user is null)
-                user = CreateUser("Administrator", "admin", "admin");
-
-            user.AddToGroup(GetGroup(Group.ADMINISTRATORS));
-
-            if (isPasswordHash)
-                user.LoadOldSchemeCredentials(password);
-            else
-                user.ChangePassword(password);
-
-            lock (_saveLock)
-            {
-                SaveConfigFileInternal();
-            }
-        }
-
         public void LoadConfig(Stream s, bool isConfigTransfer, out bool restartWebService, UserSession implantSession = null)
         {
             lock (_saveLock)

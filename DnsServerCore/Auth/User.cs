@@ -322,19 +322,6 @@ namespace DnsServerCore.Auth
             return _hasDefaultCredentials.Value;
         }
 
-        public void LoadOldSchemeCredentials(string passwordHash)
-        {
-            switch (_type)
-            {
-                case UserType.RemoteSSO:
-                case UserType.RemoteLDAP:
-                    throw new InvalidOperationException();
-            }
-
-            _passwordHashType = UserPasswordHashType.OldScheme;
-            _passwordHash = passwordHash;
-        }
-
         public AuthenticatorKeyUri InitializedTOTP(string issuer)
         {
             switch (_type)

@@ -1106,13 +1106,7 @@ namespace DnsServerCore.Dns.ZoneManagers
         { get { return _blockListUpdateTimer is not null; } }
 
         public DateTime BlockListLastUpdatedOn
-        {
-            get { return _blockListLastUpdatedOn; }
-            internal set
-            {
-                _blockListLastUpdatedOn = value;
-            }
-        }
+        { get { return _blockListLastUpdatedOn; } }
 
         public DateTime TemporaryDisableBlockingTill
         { get { return _temporaryDisableBlockingTill; } }

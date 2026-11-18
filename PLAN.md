@@ -7,7 +7,6 @@ The goal is a pared-down server for one home network that stays cheap to port up
 ## Contents
 
 - [Kept as is](#kept-as-is)
-- [Removals](#removals)
 - [Blocking in the core](#blocking-in-the-core)
 - [Web console](#web-console)
 - [Open questions](#open-questions)
@@ -18,12 +17,6 @@ The goal is a pared-down server for one home network that stays cheap to port up
 - Secondary and stub zones, alongside primary zones.
 - Sign-in through OIDC single sign-on to Keycloak, which upstream already supports (`DnsWebService.cs`, `Auth/AuthManager.cs`).
 - The DNS apps AdvancedForwardingApp, AutoPtrApp, DnsRebindingProtectionApp, and QueryLogsSqliteApp, built from source in the solution. AdvancedBlockingApp is in the solution until it moves into the core.
-
-## Removals
-
-Each one is its own change: code, API endpoints, console JS and HTML, then a clean build and publish per [AGENTS.md](AGENTS.md).
-
-1. **Pre-v42 config readers.** `DnsWebServiceLegacy.cs` reads config versions 2 through 42. Before deleting it, confirm the config PorterDNS will first load was already written in the current format, or that config would fail to load.
 
 ## Blocking in the core
 
@@ -37,10 +30,10 @@ Advanced Blocking becomes a first-class server feature instead of an `IDnsReques
 
 ## Web console
 
-Improve the existing console in place. No rewrite. Specific changes get listed here as they are decided. Until then, console work lands as part of the removals and blocking items above.
+Improve the existing console in place. No rewrite. Specific changes get listed here as they are decided. Until then, console work lands as part of the blocking items above.
 
 ## Open questions
 
 - **Deploying the remaining apps.** With the store gone, the four kept apps need another way onto the server: bundle them in the image and install them on first start, or keep manual zip upload.
 - **Unbuilt apps under `Apps/`.** The 22 projects outside the solution don't build. Delete them, or keep them as reference for upstream ports.
-- **Replacing production.** Whether PorterDNS eventually replaces the Technitium container on core.home, and how its config moves over. Removal 1 depends on the answer.
+- **Replacing production.** Whether PorterDNS eventually replaces the Technitium container on core.home, and how its config moves over. PorterDNS reads only the split config format that Technitium v14 and later write, which production on v15.6.2 already uses.
