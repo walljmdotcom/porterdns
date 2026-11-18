@@ -51,6 +51,7 @@ From `Apps/AutoPtrApp/AutoPtrApp.csproj`. `Private=false` keeps apps from bundli
 
 ## References
 
+- [PLAN.md](PLAN.md): what the fork keeps, removes, and adds, in order. Read it before starting a removal or a new feature.
 - [build.md](build.md): building and publishing, and what the Docker image copies.
 - [UPSTREAM.md](UPSTREAM.md): sync points for both upstreams, how to port a release, and the list of removed features.
 - [APIDOCS.md](APIDOCS.md): the HTTP API the web console calls. Read it before changing an endpoint or the console.
