@@ -667,7 +667,6 @@ namespace DnsServerCore.Auth
                     switch (session.Value.Type)
                     {
                         case UserSessionType.ApiToken:
-                        case UserSessionType.ClusterApiToken:
                             _sessions[session.Key] = session.Value;
                             break;
                     }
@@ -1248,9 +1247,6 @@ namespace DnsServerCore.Auth
         public async Task<UserSession> CreateSessionAsync(UserSessionType type, string tokenName, string username, string password, string totp, IPAddress remoteAddress, string userAgent)
         {
             User user = await AuthenticateUserAsync(username, password, totp, remoteAddress);
-
-            if (type == UserSessionType.ClusterApiToken)
-                throw new InvalidOperationException();
 
             UserSession session = new UserSession(type, tokenName, user, remoteAddress, userAgent);
 

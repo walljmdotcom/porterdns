@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 */
 
-function flushDnsCache(objBtn, node) {
+function flushDnsCache(objBtn) {
     if (!confirm("Are you sure to flush the DNS Server cache?"))
         return;
 
@@ -25,7 +25,7 @@ function flushDnsCache(objBtn, node) {
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/cache/flush?node=" + encodeURIComponent(node),
+        url: "api/cache/flush",
         token: sessionData.token,
         success: function (responseJSON) {
             $("#lstCachedZones").html("<div class=\"zone\"><a href=\"#\" onclick=\"refreshCachedZonesList(); return false;\"><b>[refresh]</b></a></div>");
@@ -52,13 +52,11 @@ function deleteCachedZone() {
     if (!confirm("Are you sure you want to delete the cached zone '" + domain + "' and all its records?"))
         return;
 
-    var node = $("#optCachedZonesClusterNode").val();
-
     var btn = $("#btnDeleteCachedZone");
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/cache/delete?domain=" + encodeURIComponent(domain) + "&node=" + encodeURIComponent(node),
+        url: "api/cache/delete?domain=" + encodeURIComponent(domain),
         token: sessionData.token,
         success: function (responseJSON) {
             refreshCachedZonesList(getParentDomain(domain), "up");
@@ -103,8 +101,6 @@ function refreshCachedZonesList(domain, direction) {
 
     domain.toLowerCase();
 
-    var node = $("#optCachedZonesClusterNode").val();
-
     var lstCachedZones = $("#lstCachedZones");
     var divCachedZoneViewer = $("#divCachedZoneViewer");
     var preCachedZoneViewerBody = $("#preCachedZoneViewerBody");
@@ -113,7 +109,7 @@ function refreshCachedZonesList(domain, direction) {
     preCachedZoneViewerBody.hide();
 
     HTTPRequest({
-        url: "api/cache/list?domain=" + encodeURIComponent(domain) + ((direction == null) ? "" : "&direction=" + direction) + "&node=" + encodeURIComponent(node),
+        url: "api/cache/list?domain=" + encodeURIComponent(domain) + ((direction == null) ? "" : "&direction=" + direction),
         token: sessionData.token,
         success: function (responseJSON) {
             var newDomain = responseJSON.response.domain;
@@ -182,7 +178,7 @@ function allowZone() {
         url: "api/allowed/add?domain=" + encodeURIComponent(domain),
         token: sessionData.token,
         success: function (responseJSON) {
-            refreshAllowedZonesList(domain, null, true);
+            refreshAllowedZonesList(domain);
 
             $("#txtAllowZone").val("");
             btn.button("reset");
@@ -212,7 +208,7 @@ function deleteAllowedZone() {
         url: "api/allowed/delete?domain=" + encodeURIComponent(domain),
         token: sessionData.token,
         success: function (responseJSON) {
-            refreshAllowedZonesList(getParentDomain(domain), "up", true);
+            refreshAllowedZonesList(getParentDomain(domain), "up");
 
             btn.button("reset");
             showAlert("success", "Deleted!", "Domain '" + domain + "' was deleted from Allowed Zone successfully.");
@@ -256,7 +252,7 @@ function flushAllowedZone() {
     });
 }
 
-function refreshAllowedZonesList(domain, direction, fromPrimary) {
+function refreshAllowedZonesList(domain, direction) {
     if (domain == null) {
         domain = $("#txtAllowedZoneViewerTitle").text();
 
@@ -266,8 +262,6 @@ function refreshAllowedZonesList(domain, direction, fromPrimary) {
 
     domain.toLowerCase();
 
-    var node = fromPrimary ? getPrimaryClusterNodeName() : "";
-
     var lstAllowedZones = $("#lstAllowedZones");
     var divAllowedZoneViewer = $("#divAllowedZoneViewer");
     var preAllowedZoneViewerBody = $("#preAllowedZoneViewerBody");
@@ -276,7 +270,7 @@ function refreshAllowedZonesList(domain, direction, fromPrimary) {
     preAllowedZoneViewerBody.hide();
 
     HTTPRequest({
-        url: "api/allowed/list?domain=" + encodeURIComponent(domain) + ((direction == null) ? "" : "&direction=" + direction) + "&node=" + encodeURIComponent(node),
+        url: "api/allowed/list?domain=" + encodeURIComponent(domain) + ((direction == null) ? "" : "&direction=" + direction),
         token: sessionData.token,
         success: function (responseJSON) {
             var newDomain = responseJSON.response.domain;
@@ -347,7 +341,7 @@ function blockZone() {
         url: "api/blocked/add?domain=" + encodeURIComponent(domain),
         token: sessionData.token,
         success: function (responseJSON) {
-            refreshBlockedZonesList(domain, null, true);
+            refreshBlockedZonesList(domain);
 
             $("#txtBlockZone").val("");
             btn.button("reset");
@@ -377,7 +371,7 @@ function deleteBlockedZone() {
         url: "api/blocked/delete?domain=" + encodeURIComponent(domain),
         token: sessionData.token,
         success: function (responseJSON) {
-            refreshBlockedZonesList(getParentDomain(domain), "up", true);
+            refreshBlockedZonesList(getParentDomain(domain), "up");
 
             btn.button("reset");
             showAlert("success", "Deleted!", "Blocked zone '" + domain + "' was deleted successfully.");
@@ -421,7 +415,7 @@ function flushBlockedZone() {
     });
 }
 
-function refreshBlockedZonesList(domain, direction, fromPrimary) {
+function refreshBlockedZonesList(domain, direction) {
     if (domain == null) {
         domain = $("#txtBlockedZoneViewerTitle").text();
 
@@ -431,8 +425,6 @@ function refreshBlockedZonesList(domain, direction, fromPrimary) {
 
     domain.toLowerCase();
 
-    var node = fromPrimary ? getPrimaryClusterNodeName() : "";
-
     var lstBlockedZones = $("#lstBlockedZones");
     var divBlockedZoneViewer = $("#divBlockedZoneViewer");
     var preBlockedZoneViewerBody = $("#preBlockedZoneViewerBody");
@@ -441,7 +433,7 @@ function refreshBlockedZonesList(domain, direction, fromPrimary) {
     preBlockedZoneViewerBody.hide();
 
     HTTPRequest({
-        url: "api/blocked/list?domain=" + encodeURIComponent(domain) + ((direction == null) ? "" : "&direction=" + direction) + "&node=" + encodeURIComponent(node),
+        url: "api/blocked/list?domain=" + encodeURIComponent(domain) + ((direction == null) ? "" : "&direction=" + direction),
         token: sessionData.token,
         success: function (responseJSON) {
             var newDomain = responseJSON.response.domain;

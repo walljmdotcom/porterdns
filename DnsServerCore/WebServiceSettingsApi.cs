@@ -18,7 +18,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 using DnsServerCore.Auth;
-using DnsServerCore.Cluster;
 using DnsServerCore.Dns;
 using Microsoft.AspNetCore.Http;
 using System;
@@ -30,7 +29,6 @@ using System.Net;
 using System.Net.Mail;
 using System.Net.Sockets;
 using System.Text.Json;
-using System.Threading;
 using System.Threading.Tasks;
 using TechnitiumLibrary;
 using TechnitiumLibrary.Net;
@@ -68,15 +66,6 @@ namespace DnsServerCore
                 //info
                 jsonWriter.WriteString("version", _dnsWebService.GetServerVersion());
                 jsonWriter.WriteString("uptimestamp", _dnsWebService._uptimestamp);
-
-                jsonWriter.WriteBoolean("clusterInitialized", _dnsWebService._clusterManager.ClusterInitialized);
-
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                {
-                    jsonWriter.WriteString("clusterDomain", _dnsWebService._clusterManager.ClusterDomain);
-
-                    _dnsWebService._clusterApi.WriteClusterNodes(jsonWriter);
-                }
 
                 //general
                 jsonWriter.WriteString("dnsServerDomain", _dnsWebService._dnsServer.ServerDomain);
@@ -486,15 +475,12 @@ namespace DnsServerCore
 
                 bool serverDomainChanged = false;
                 bool webServiceLocalAddressesChanged = false;
-                bool webServiceTlsCertificateChanged = false;
                 bool restartDnsService = false;
                 bool restartWebService = false;
                 IReadOnlyList<IPAddress> oldWebServiceLocalAddresses = _dnsWebService._webServiceLocalAddresses;
                 int oldWebServiceHttpPort = _dnsWebService._webServiceHttpPort;
                 int oldWebServiceTlsPort = _dnsWebService._webServiceTlsPort;
                 bool _webServiceEnablingTls = false;
-
-                Dictionary<string, string> clusterParameters = new Dictionary<string, string>(128);
 
                 HttpRequest request = context.Request;
                 JsonDocument jsonDocument = null;
@@ -517,12 +503,6 @@ namespace DnsServerCore
 
                             if (!_dnsWebService._dnsServer.ServerDomain.Equals(dnsServerDomain, StringComparison.OrdinalIgnoreCase))
                             {
-                                if (_dnsWebService._clusterManager.ClusterInitialized)
-                                {
-                                    if (!dnsServerDomain.EndsWith("." + _dnsWebService._clusterManager.ClusterDomain, StringComparison.OrdinalIgnoreCase))
-                                        throw new ArgumentException("DNS server domain name must end with the cluster domain name.", nameof(dnsServerDomain));
-                                }
-
                                 _dnsWebService._dnsServer.ServerDomain = dnsServerDomain;
                                 serverDomainChanged = true;
                             }
@@ -558,22 +538,16 @@ namespace DnsServerCore
                         if (request.TryGetQueryOrForm("defaultRecordTtl", ZoneFile.ParseTtl, out uint defaultRecordTtl))
                         {
                             _dnsWebService._dnsServer.AuthZoneManager.DefaultRecordTtl = defaultRecordTtl;
-
-                            clusterParameters.Add("defaultRecordTtl", defaultRecordTtl.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("defaultNsRecordTtl", ZoneFile.ParseTtl, out uint defaultNsRecordTtl))
                         {
                             _dnsWebService._dnsServer.AuthZoneManager.DefaultNsRecordTtl = defaultNsRecordTtl;
-
-                            clusterParameters.Add("defaultNsRecordTtl", defaultNsRecordTtl.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("defaultSoaRecordTtl", ZoneFile.ParseTtl, out uint defaultSoaRecordTtl))
                         {
                             _dnsWebService._dnsServer.AuthZoneManager.DefaultSoaRecordTtl = defaultSoaRecordTtl;
-
-                            clusterParameters.Add("defaultSoaRecordTtl", defaultSoaRecordTtl.ToString());
                         }
 
                         string defaultResponsiblePerson = request.QueryOrForm("defaultResponsiblePerson");
@@ -585,57 +559,41 @@ namespace DnsServerCore
                                 throw new ArgumentException("Default responsible person email address length cannot exceed 255 characters.", nameof(defaultResponsiblePerson));
                             else
                                 _dnsWebService._dnsServer.DefaultResponsiblePerson = new MailAddress(defaultResponsiblePerson);
-
-                            clusterParameters.Add("defaultResponsiblePerson", defaultResponsiblePerson);
                         }
 
                         if (request.TryGetQueryOrForm("useSoaSerialDateScheme", bool.Parse, out bool useSoaSerialDateScheme))
                         {
                             _dnsWebService._dnsServer.AuthZoneManager.UseSoaSerialDateScheme = useSoaSerialDateScheme;
-
-                            clusterParameters.Add("useSoaSerialDateScheme", useSoaSerialDateScheme.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("minSoaRefresh", ZoneFile.ParseTtl, out uint minSoaRefresh))
                         {
                             _dnsWebService._dnsServer.AuthZoneManager.MinSoaRefresh = minSoaRefresh;
-
-                            clusterParameters.Add("minSoaRefresh", minSoaRefresh.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("minSoaRetry", ZoneFile.ParseTtl, out uint minSoaRetry))
                         {
                             _dnsWebService._dnsServer.AuthZoneManager.MinSoaRetry = minSoaRetry;
-
-                            clusterParameters.Add("minSoaRetry", minSoaRetry.ToString());
                         }
 
                         if (request.TryQueryOrFormArray("zoneTransferAllowedNetworks", NetworkAddress.Parse, out NetworkAddress[] zoneTransferAllowedNetworks))
                         {
                             _dnsWebService._dnsServer.ZoneTransferAllowedNetworks = zoneTransferAllowedNetworks;
-
-                            clusterParameters.Add("zoneTransferAllowedNetworks", zoneTransferAllowedNetworks.Join());
                         }
 
                         if (request.TryQueryOrFormArray("notifyAllowedNetworks", NetworkAddress.Parse, out NetworkAddress[] notifyAllowedNetworks))
                         {
                             _dnsWebService._dnsServer.NotifyAllowedNetworks = notifyAllowedNetworks;
-
-                            clusterParameters.Add("notifyAllowedNetworks", notifyAllowedNetworks.Join());
                         }
 
                         if (request.TryGetQueryOrForm("dnsServerEnableCheckForUpdate", bool.Parse, out bool dnsServerEnableCheckForUpdate))
                         {
                             _dnsWebService._dnsServer.EnableCheckForUpdate = dnsServerEnableCheckForUpdate;
-
-                            clusterParameters.Add("dnsServerEnableCheckForUpdate", dnsServerEnableCheckForUpdate.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("dnsAppsEnableAutomaticUpdate", bool.Parse, out bool dnsAppsEnableAutomaticUpdate))
                         {
                             _dnsWebService._dnsServer.DnsApplicationManager.EnableAutomaticUpdate = dnsAppsEnableAutomaticUpdate;
-
-                            clusterParameters.Add("dnsAppsEnableAutomaticUpdate", dnsAppsEnableAutomaticUpdate.ToString());
                         }
 
                         if (request.TryGetQueryOrFormEnum("ipv6Mode", out IPv6Mode ipv6Mode))
@@ -652,36 +610,26 @@ namespace DnsServerCore
                         if (request.TryGetQueryOrForm("udpPayloadSize", ushort.Parse, out ushort udpPayloadSize))
                         {
                             _dnsWebService._dnsServer.UdpPayloadSize = udpPayloadSize;
-
-                            clusterParameters.Add("udpPayloadSize", udpPayloadSize.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("dnssecValidation", bool.Parse, out bool dnssecValidation))
                         {
                             _dnsWebService._dnsServer.DnssecValidation = dnssecValidation;
-
-                            clusterParameters.Add("dnssecValidation", dnssecValidation.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("eDnsClientSubnet", bool.Parse, out bool eDnsClientSubnet))
                         {
                             _dnsWebService._dnsServer.EDnsClientSubnet = eDnsClientSubnet;
-
-                            clusterParameters.Add("eDnsClientSubnet", eDnsClientSubnet.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("eDnsClientSubnetIPv4PrefixLength", byte.Parse, out byte eDnsClientSubnetIPv4PrefixLength))
                         {
                             _dnsWebService._dnsServer.EDnsClientSubnetIPv4PrefixLength = eDnsClientSubnetIPv4PrefixLength;
-
-                            clusterParameters.Add("eDnsClientSubnetIPv4PrefixLength", eDnsClientSubnetIPv4PrefixLength.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("eDnsClientSubnetIPv6PrefixLength", byte.Parse, out byte eDnsClientSubnetIPv6PrefixLength))
                         {
                             _dnsWebService._dnsServer.EDnsClientSubnetIPv6PrefixLength = eDnsClientSubnetIPv6PrefixLength;
-
-                            clusterParameters.Add("eDnsClientSubnetIPv6PrefixLength", eDnsClientSubnetIPv6PrefixLength.ToString());
                         }
 
                         string eDnsClientSubnetIpv4Override = request.QueryOrForm("eDnsClientSubnetIpv4Override");
@@ -691,8 +639,6 @@ namespace DnsServerCore
                                 _dnsWebService._dnsServer.EDnsClientSubnetIpv4Override = null;
                             else
                                 _dnsWebService._dnsServer.EDnsClientSubnetIpv4Override = NetworkAddress.Parse(eDnsClientSubnetIpv4Override);
-
-                            clusterParameters.Add("eDnsClientSubnetIpv4Override", eDnsClientSubnetIpv4Override);
                         }
 
                         string eDnsClientSubnetIpv6Override = request.QueryOrForm("eDnsClientSubnetIpv6Override");
@@ -702,8 +648,6 @@ namespace DnsServerCore
                                 _dnsWebService._dnsServer.EDnsClientSubnetIpv6Override = null;
                             else
                                 _dnsWebService._dnsServer.EDnsClientSubnetIpv6Override = NetworkAddress.Parse(eDnsClientSubnetIpv6Override);
-
-                            clusterParameters.Add("eDnsClientSubnetIpv6Override", eDnsClientSubnetIpv6Override);
                         }
 
                         if (request.TryQueryOrFormArray("qpmPrefixLimitsIPv4", delegate (JsonElement jsonObject)
@@ -745,8 +689,6 @@ namespace DnsServerCore
 
                                 _dnsWebService._dnsServer.QpmPrefixLimitsIPv4 = qpmPrefixLimitsIPv4Map;
                             }
-
-                            clusterParameters.Add("qpmPrefixLimitsIPv4", strQpmPrefixLimitsIPv4);
                         }
 
                         if (request.TryQueryOrFormArray("qpmPrefixLimitsIPv6", delegate (JsonElement jsonObject)
@@ -788,36 +730,26 @@ namespace DnsServerCore
 
                                 _dnsWebService._dnsServer.QpmPrefixLimitsIPv6 = qpmPrefixLimitsIPv6Map;
                             }
-
-                            clusterParameters.Add("qpmPrefixLimitsIPv6", strQpmPrefixLimitsIPv6);
                         }
 
                         if (request.TryGetQueryOrForm("qpmLimitSampleMinutes", int.Parse, out int qpmLimitSampleMinutes))
                         {
                             _dnsWebService._dnsServer.QpmLimitSampleMinutes = qpmLimitSampleMinutes;
-
-                            clusterParameters.Add("qpmLimitSampleMinutes", qpmLimitSampleMinutes.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("qpmLimitUdpTruncationPercentage", int.Parse, out int qpmLimitUdpTruncationPercentage))
                         {
                             _dnsWebService._dnsServer.QpmLimitUdpTruncationPercentage = qpmLimitUdpTruncationPercentage;
-
-                            clusterParameters.Add("qpmLimitUdpTruncationPercentage", qpmLimitUdpTruncationPercentage.ToString());
                         }
 
                         if (request.TryQueryOrFormArray("qpmLimitBypassList", NetworkAddress.Parse, out NetworkAddress[] qpmLimitBypassList))
                         {
                             _dnsWebService._dnsServer.QpmLimitBypassList = qpmLimitBypassList;
-
-                            clusterParameters.Add("qpmLimitBypassList", qpmLimitBypassList.Join());
                         }
 
                         if (request.TryGetQueryOrForm("clientTimeout", int.Parse, out int clientTimeout))
                         {
                             _dnsWebService._dnsServer.ClientTimeout = clientTimeout;
-
-                            clusterParameters.Add("clientTimeout", clientTimeout.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("tcpSendTimeout", int.Parse, out int tcpSendTimeout))
@@ -827,8 +759,6 @@ namespace DnsServerCore
                                 _dnsWebService._dnsServer.TcpSendTimeout = tcpSendTimeout;
                                 restartDnsService = true;
                             }
-
-                            clusterParameters.Add("tcpSendTimeout", tcpSendTimeout.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("tcpReceiveTimeout", int.Parse, out int tcpReceiveTimeout))
@@ -838,22 +768,16 @@ namespace DnsServerCore
                                 _dnsWebService._dnsServer.TcpReceiveTimeout = tcpReceiveTimeout;
                                 restartDnsService = true;
                             }
-
-                            clusterParameters.Add("tcpReceiveTimeout", tcpReceiveTimeout.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("quicIdleTimeout", int.Parse, out int quicIdleTimeout))
                         {
                             _dnsWebService._dnsServer.QuicIdleTimeout = quicIdleTimeout;
-
-                            clusterParameters.Add("quicIdleTimeout", quicIdleTimeout.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("quicMaxInboundStreams", int.Parse, out int quicMaxInboundStreams))
                         {
                             _dnsWebService._dnsServer.QuicMaxInboundStreams = quicMaxInboundStreams;
-
-                            clusterParameters.Add("quicMaxInboundStreams", quicMaxInboundStreams.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("listenBacklog", int.Parse, out int listenBacklog))
@@ -863,8 +787,6 @@ namespace DnsServerCore
                                 _dnsWebService._dnsServer.ListenBacklog = listenBacklog;
                                 restartDnsService = true;
                             }
-
-                            clusterParameters.Add("listenBacklog", listenBacklog.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("udpSendBufferSizeKB", int.Parse, out int udpSendBufferSizeKB))
@@ -874,8 +796,6 @@ namespace DnsServerCore
                                 _dnsWebService._dnsServer.UdpSendBufferSizeKB = udpSendBufferSizeKB;
                                 restartDnsService = true;
                             }
-
-                            clusterParameters.Add("udpSendBufferSizeKB", udpSendBufferSizeKB.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("udpReceiveBufferSizeKB", int.Parse, out int udpReceiveBufferSizeKB))
@@ -885,15 +805,11 @@ namespace DnsServerCore
                                 _dnsWebService._dnsServer.UdpReceiveBufferSizeKB = udpReceiveBufferSizeKB;
                                 restartDnsService = true;
                             }
-
-                            clusterParameters.Add("udpReceiveBufferSizeKB", udpReceiveBufferSizeKB.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("maxConcurrentResolutionsPerCore", ushort.Parse, out ushort maxConcurrentResolutionsPerCore))
                         {
                             _dnsWebService._dnsServer.MaxConcurrentResolutionsPerCore = maxConcurrentResolutionsPerCore;
-
-                            clusterParameters.Add("maxConcurrentResolutionsPerCore", maxConcurrentResolutionsPerCore.ToString());
                         }
 
                         #endregion
@@ -1060,7 +976,6 @@ namespace DnsServerCore
                                 if (!string.IsNullOrEmpty(_dnsWebService._webServiceTlsCertificatePath))
                                 {
                                     _dnsWebService.RemoveWebServiceTlsCertificate();
-                                    webServiceTlsCertificateChanged = true;
                                 }
                             }
                             else
@@ -1073,7 +988,6 @@ namespace DnsServerCore
                                 if ((webServiceTlsCertificatePath != _dnsWebService._webServiceTlsCertificatePath) || (webServiceTlsCertificatePassword != _dnsWebService._webServiceTlsCertificatePassword))
                                 {
                                     _dnsWebService.SetWebServiceTlsCertificate(webServiceTlsCertificatePath, webServiceTlsCertificatePassword);
-                                    webServiceTlsCertificateChanged = true;
                                 }
                             }
                         }
@@ -1321,13 +1235,8 @@ namespace DnsServerCore
                             3, out TsigKey[] tsigKeys, '|')
                         )
                         {
-                            string strTsigKeys = "";
-
                             if (tsigKeys.Length == 0)
                             {
-                                if (_dnsWebService._clusterManager.ClusterInitialized)
-                                    throw new DnsWebServiceException($"Cannot remove TSIG key for 'cluster-catalog.{_dnsWebService._clusterManager.ClusterDomain}' Cluster Catalog zone.");
-
                                 _dnsWebService._dnsServer.TsigKeys = null;
                             }
                             else
@@ -1337,23 +1246,10 @@ namespace DnsServerCore
                                 foreach (TsigKey tsigKey in tsigKeys)
                                 {
                                     tsigKeysMap.Add(tsigKey.KeyName, tsigKey);
-
-                                    if (strTsigKeys.Length == 0)
-                                        strTsigKeys = tsigKey.KeyName + "|" + tsigKey.SharedSecret + "|" + tsigKey.AlgorithmName;
-                                    else
-                                        strTsigKeys += "|" + tsigKey.KeyName + "|" + tsigKey.SharedSecret + "|" + tsigKey.AlgorithmName;
-                                }
-
-                                if (_dnsWebService._clusterManager.ClusterInitialized)
-                                {
-                                    if (!tsigKeysMap.ContainsKey($"cluster-catalog.{_dnsWebService._clusterManager.ClusterDomain}"))
-                                        throw new DnsWebServiceException($"Cannot remove TSIG key for 'cluster-catalog.{_dnsWebService._clusterManager.ClusterDomain}' Cluster Catalog zone.");
                                 }
 
                                 _dnsWebService._dnsServer.TsigKeys = tsigKeysMap;
                             }
-
-                            clusterParameters.Add("tsigKeys", strTsigKeys);
                         }
 
                         #endregion
@@ -1363,64 +1259,46 @@ namespace DnsServerCore
                         if (request.TryGetQueryOrFormEnum("recursion", out DnsServerRecursion recursion))
                         {
                             _dnsWebService._dnsServer.Recursion = recursion;
-
-                            clusterParameters.Add("recursion", recursion.ToString());
                         }
 
                         if (request.TryQueryOrFormArray("recursionNetworkACL", NetworkAccessControl.Parse, out NetworkAccessControl[] recursionNetworkACL))
                         {
                             _dnsWebService._dnsServer.RecursionNetworkACL = recursionNetworkACL;
-
-                            clusterParameters.Add("recursionNetworkACL", recursionNetworkACL.Join());
                         }
 
                         if (request.TryGetQueryOrForm("randomizeName", bool.Parse, out bool randomizeName))
                         {
                             _dnsWebService._dnsServer.RandomizeName = randomizeName;
-
-                            clusterParameters.Add("randomizeName", randomizeName.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("qnameMinimization", bool.Parse, out bool qnameMinimization))
                         {
                             _dnsWebService._dnsServer.QnameMinimization = qnameMinimization;
-
-                            clusterParameters.Add("qnameMinimization", qnameMinimization.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("locallyServedDnsZones", bool.Parse, out bool locallyServedDnsZones))
                         {
                             _dnsWebService._dnsServer.LocallyServedDnsZones = locallyServedDnsZones;
-
-                            clusterParameters.Add("locallyServedDnsZones", locallyServedDnsZones.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("resolverRetries", int.Parse, out int resolverRetries))
                         {
                             _dnsWebService._dnsServer.ResolverRetries = resolverRetries;
-
-                            clusterParameters.Add("resolverRetries", resolverRetries.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("resolverTimeout", int.Parse, out int resolverTimeout))
                         {
                             _dnsWebService._dnsServer.ResolverTimeout = resolverTimeout;
-
-                            clusterParameters.Add("resolverTimeout", resolverTimeout.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("resolverConcurrency", int.Parse, out int resolverConcurrency))
                         {
                             _dnsWebService._dnsServer.ResolverConcurrency = resolverConcurrency;
-
-                            clusterParameters.Add("resolverConcurrency", resolverConcurrency.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("resolverMaxStackCount", int.Parse, out int resolverMaxStackCount))
                         {
                             _dnsWebService._dnsServer.ResolverMaxStackCount = resolverMaxStackCount;
-
-                            clusterParameters.Add("resolverMaxStackCount", resolverMaxStackCount.ToString());
                         }
 
                         #endregion
@@ -1477,36 +1355,26 @@ namespace DnsServerCore
                         if (request.TryGetQueryOrForm("enableBlocking", bool.Parse, out bool enableBlocking))
                         {
                             _dnsWebService._dnsServer.EnableBlocking = enableBlocking;
-
-                            clusterParameters.Add("enableBlocking", enableBlocking.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("allowTxtBlockingReport", bool.Parse, out bool allowTxtBlockingReport))
                         {
                             _dnsWebService._dnsServer.AllowTxtBlockingReport = allowTxtBlockingReport;
-
-                            clusterParameters.Add("allowTxtBlockingReport", allowTxtBlockingReport.ToString());
                         }
 
                         if (request.TryQueryOrFormArray("blockingBypassList", NetworkAddress.Parse, out NetworkAddress[] blockingBypassList))
                         {
                             _dnsWebService._dnsServer.BlockingBypassList = blockingBypassList;
-
-                            clusterParameters.Add("blockingBypassList", blockingBypassList.Join());
                         }
 
                         if (request.TryGetQueryOrFormEnum("blockingType", out DnsServerBlockingType blockingType))
                         {
                             _dnsWebService._dnsServer.BlockingType = blockingType;
-
-                            clusterParameters.Add("blockingType", blockingType.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("blockingAnswerTtl", ZoneFile.ParseTtl, out uint blockingAnswerTtl))
                         {
                             _dnsWebService._dnsServer.BlockingAnswerTtl = blockingAnswerTtl;
-
-                            clusterParameters.Add("blockingAnswerTtl", blockingAnswerTtl.ToString());
                         }
 
                         if (request.TryQueryOrFormArray("customBlockingAddresses", out string[] customBlockingAddresses))
@@ -1541,24 +1409,18 @@ namespace DnsServerCore
                                 _dnsWebService._dnsServer.CustomBlockingARecords = dnsARecords;
                                 _dnsWebService._dnsServer.CustomBlockingAAAARecords = dnsAAAARecords;
                             }
-
-                            clusterParameters.Add("customBlockingAddresses", customBlockingAddresses.Join());
                         }
 
                         if (request.TryQueryOrFormArray("blockListUrls", out string[] blockListUrls))
                         {
                             _dnsWebService._dnsServer.BlockListZoneManager.BlockListUrls = blockListUrls;
                             _dnsWebService._dnsServer.BlockListZoneManager.SaveConfigFile();
-
-                            clusterParameters.Add("blockListUrls", blockListUrls.Join());
                         }
 
                         if (request.TryGetQueryOrForm("blockListUpdateIntervalHours", int.Parse, out int blockListUpdateIntervalHours))
                         {
                             _dnsWebService._dnsServer.BlockListZoneManager.BlockListUpdateIntervalHours = blockListUpdateIntervalHours;
                             _dnsWebService._dnsServer.BlockListZoneManager.SaveConfigFile();
-
-                            clusterParameters.Add("blockListUpdateIntervalHours", blockListUpdateIntervalHours.ToString());
                         }
 
                         #endregion
@@ -1586,9 +1448,6 @@ namespace DnsServerCore
                                         throw new ArgumentException("Proxy password length cannot exceed 255 characters.", nameof(proxyPassword));
 
                                     credential = new NetworkCredential(proxyUsername, proxyPassword);
-
-                                    clusterParameters.Add("proxyUsername", proxyUsername);
-                                    clusterParameters.Add("proxyPassword", proxyPassword ?? "");
                                 }
 
                                 string proxyAddress = request.QueryOrForm("proxyAddress");
@@ -1596,18 +1455,11 @@ namespace DnsServerCore
 
                                 _dnsWebService._dnsServer.Proxy = NetProxy.CreateProxy(proxyType, proxyAddress, int.Parse(proxyPort), credential);
 
-                                clusterParameters.Add("proxyAddress", proxyAddress);
-                                clusterParameters.Add("proxyPort", proxyPort);
-
                                 if (request.TryQueryOrFormArray("proxyBypass", delegate (string value) { return new NetProxyBypassItem(value); }, out NetProxyBypassItem[] proxyBypass))
                                 {
                                     _dnsWebService._dnsServer.Proxy.BypassList = proxyBypass;
-
-                                    clusterParameters.Add("proxyBypass", proxyBypass.Join());
                                 }
                             }
-
-                            clusterParameters.Add("proxyType", proxyType.ToString());
                         }
 
                         if (request.TryQueryOrFormArray("forwarders", NameServerAddress.Parse, out NameServerAddress[] forwarders))
@@ -1649,39 +1501,27 @@ namespace DnsServerCore
 
                                 if (!_dnsWebService._dnsServer.Forwarders.ListEquals(forwarders))
                                     _dnsWebService._dnsServer.Forwarders = forwarders;
-
-                                clusterParameters.Add("forwarderProtocol", forwarderProtocol.ToString());
                             }
-
-                            clusterParameters.Add("forwarders", forwarders.Join());
                         }
 
                         if (request.TryGetQueryOrForm("concurrentForwarding", bool.Parse, out bool concurrentForwarding))
                         {
                             _dnsWebService._dnsServer.ConcurrentForwarding = concurrentForwarding;
-
-                            clusterParameters.Add("concurrentForwarding", concurrentForwarding.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("forwarderRetries", int.Parse, out int forwarderRetries))
                         {
                             _dnsWebService._dnsServer.ForwarderRetries = forwarderRetries;
-
-                            clusterParameters.Add("forwarderRetries", forwarderRetries.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("forwarderTimeout", int.Parse, out int forwarderTimeout))
                         {
                             _dnsWebService._dnsServer.ForwarderTimeout = forwarderTimeout;
-
-                            clusterParameters.Add("forwarderTimeout", forwarderTimeout.ToString());
                         }
 
                         if (request.TryGetQueryOrForm("forwarderConcurrency", int.Parse, out int forwarderConcurrency))
                         {
                             _dnsWebService._dnsServer.ForwarderConcurrency = forwarderConcurrency;
-
-                            clusterParameters.Add("forwarderConcurrency", forwarderConcurrency.ToString());
                         }
 
                         #endregion
@@ -1723,17 +1563,6 @@ namespace DnsServerCore
                     {
                         jsonDocument?.Dispose();
 
-                        //enforce cluster mandatory TLS requirement
-                        if (_dnsWebService._clusterManager.ClusterInitialized)
-                        {
-                            if (!_dnsWebService._webServiceEnableTls || string.IsNullOrEmpty(_dnsWebService._webServiceTlsCertificatePath))
-                            {
-                                //force enable TLS with self-signed certificate if cluster is initialized
-                                _dnsWebService._webServiceEnableTls = true;
-                                _dnsWebService._webServiceUseSelfSignedTlsCertificate = true;
-                            }
-                        }
-
                         //TLS actions
                         _dnsWebService.CheckAndLoadSelfSignedCertificate(serverDomainChanged || webServiceLocalAddressesChanged, true);
 
@@ -1751,13 +1580,6 @@ namespace DnsServerCore
                             _dnsWebService._ssoHttpHandler.NetworkType = HttpClientNetworkHandler.GetNetworkType(_dnsWebService._dnsServer.IPv6Mode);
                         }
 
-                        //cluster update actions
-                        if (_dnsWebService._clusterManager.ClusterInitialized)
-                        {
-                            if (webServiceTlsCertificateChanged || serverDomainChanged || webServiceLocalAddressesChanged)
-                                _dnsWebService._clusterManager.UpdateSelfNodeUrlAndCertificate();
-                        }
-
                         //save config
                         _dnsWebService.SaveConfigFile();
                         _dnsWebService._dnsServer.SaveConfigFile();
@@ -1766,15 +1588,6 @@ namespace DnsServerCore
                     }
 
                     _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DNS Settings were updated successfully.");
-
-                    //trigger cluster update
-                    if (_dnsWebService._clusterManager.ClusterInitialized)
-                    {
-                        if (_dnsWebService._clusterManager.GetSelfNode().Type == ClusterNodeType.Primary)
-                            _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodes();
-                        else if (clusterParameters.Count > 0)
-                            await _dnsWebService._clusterManager.GetPrimaryNode().SetClusterSettingsAsync(sessionUser, clusterParameters);
-                    }
 
                     Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                     WriteDnsSettings(jsonWriter);
@@ -1824,7 +1637,6 @@ namespace DnsServerCore
                 HttpRequest request = context.Request;
 
                 bool authConfig = request.GetQueryOrForm("authConfig", bool.Parse, false);
-                bool clusterConfig = request.GetQueryOrForm("clusterConfig", bool.Parse, false);
                 bool webServiceSettings = request.GetQueryOrForm("webServiceSettings", bool.Parse, false);
                 bool dnsSettings = request.GetQueryOrForm("dnsSettings", bool.Parse, false);
                 bool logSettings = request.GetQueryOrForm("logSettings", bool.Parse, false);
@@ -1843,7 +1655,7 @@ namespace DnsServerCore
                     await using (FileStream backupZipStream = new FileStream(tmpFile, FileMode.Create, FileAccess.ReadWrite))
                     {
                         //create backup zip
-                        await _dnsWebService.BackupConfigAsync(backupZipStream, authConfig, clusterConfig, webServiceSettings, dnsSettings, logSettings, zones, allowedZones, blockedZones, blockLists, apps, scopes, stats, logs);
+                        await _dnsWebService.BackupConfigAsync(backupZipStream, authConfig, webServiceSettings, dnsSettings, logSettings, zones, allowedZones, blockedZones, blockLists, apps, scopes, stats, logs);
 
                         //send zip file
                         backupZipStream.Position = 0;
@@ -1885,7 +1697,6 @@ namespace DnsServerCore
                 HttpRequest request = context.Request;
 
                 bool authConfig = request.GetQueryOrForm("authConfig", bool.Parse, false);
-                bool clusterConfig = request.GetQueryOrForm("clusterConfig", bool.Parse, false);
                 bool webServiceSettings = request.GetQueryOrForm("webServiceSettings", bool.Parse, false);
                 bool dnsSettings = request.GetQueryOrForm("dnsSettings", bool.Parse, false);
                 bool logSettings = request.GetQueryOrForm("logSettings", bool.Parse, false);
@@ -1918,7 +1729,7 @@ namespace DnsServerCore
 
                             fS.Position = 0;
 
-                            await _dnsWebService.RestoreConfigAsync(fS, authConfig, clusterConfig, webServiceSettings, dnsSettings, logSettings, zones, allowedZones, blockedZones, blockLists, apps, scopes, stats, logs, deleteExistingFiles, context.GetCurrentSession());
+                            await _dnsWebService.RestoreConfigAsync(fS, authConfig, webServiceSettings, dnsSettings, logSettings, zones, allowedZones, blockedZones, blockLists, apps, scopes, stats, logs, deleteExistingFiles, context.GetCurrentSession());
 
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Settings backup zip file was restored.");
                         }
@@ -1934,10 +1745,6 @@ namespace DnsServerCore
                             _dnsWebService._log.Write(ex);
                         }
                     }
-
-                    //trigger cluster update
-                    if (_dnsWebService._clusterManager.ClusterInitialized)
-                        _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
 
                     Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                     WriteDnsSettings(jsonWriter);
@@ -1960,48 +1767,6 @@ namespace DnsServerCore
                 _dnsWebService._dnsServer.BlockListZoneManager.ForceUpdateBlockLists();
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Block list update was triggered.");
-
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                {
-                    UserSession session = context.GetCurrentSession();
-
-                    if (session.Type == UserSessionType.ClusterApiToken)
-                        return; //call from cluster node itself
-
-                    //relay action on all other cluster nodes async
-                    ThreadPool.QueueUserWorkItem(async delegate (object state)
-                    {
-                        try
-                        {
-                            IReadOnlyDictionary<int, ClusterNode> clusterNodes = _dnsWebService._clusterManager.ClusterNodes;
-                            List<Task> tasks = new List<Task>(clusterNodes.Count);
-
-                            foreach (KeyValuePair<int, ClusterNode> clusterNode in clusterNodes)
-                            {
-                                if (clusterNode.Value.State == ClusterNodeState.Self)
-                                    continue;
-
-                                tasks.Add(clusterNode.Value.ForceUpdateBlockListsAsync(sessionUser));
-                            }
-
-                            foreach (Task task in tasks)
-                            {
-                                try
-                                {
-                                    await task;
-                                }
-                                catch (Exception ex)
-                                {
-                                    _dnsWebService._log.Write(ex);
-                                }
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            _dnsWebService._log.Write(ex);
-                        }
-                    });
-                }
             }
 
             public void TemporaryDisableBlocking(HttpContext context)
@@ -2017,48 +1782,6 @@ namespace DnsServerCore
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                 jsonWriter.WriteString("temporaryDisableBlockingTill", _dnsWebService._dnsServer.BlockListZoneManager.TemporaryDisableBlockingTill);
-
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                {
-                    UserSession session = context.GetCurrentSession();
-
-                    if (session.Type == UserSessionType.ClusterApiToken)
-                        return; //call from cluster node itself
-
-                    //relay action on all other cluster nodes async
-                    ThreadPool.QueueUserWorkItem(async delegate (object state)
-                    {
-                        try
-                        {
-                            IReadOnlyDictionary<int, ClusterNode> clusterNodes = _dnsWebService._clusterManager.ClusterNodes;
-                            List<Task> tasks = new List<Task>(clusterNodes.Count);
-
-                            foreach (KeyValuePair<int, ClusterNode> clusterNode in clusterNodes)
-                            {
-                                if (clusterNode.Value.State == ClusterNodeState.Self)
-                                    continue;
-
-                                tasks.Add(clusterNode.Value.TemporaryDisableBlockingAsync(sessionUser, minutes));
-                            }
-
-                            foreach (Task task in tasks)
-                            {
-                                try
-                                {
-                                    await task;
-                                }
-                                catch (Exception ex)
-                                {
-                                    _dnsWebService._log.Write(ex);
-                                }
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            _dnsWebService._log.Write(ex);
-                        }
-                    });
-                }
             }
 
             #endregion

@@ -25,7 +25,6 @@ var editZoneFilteredRecords;
 $(function () {
     $("input[type=radio][name=rdAddZoneType]").on("change", function () {
         $("#txtAddZone").prop("disabled", false);
-        $("#divAddZoneCatalogZone").hide();
         $("#divAddZoneInitializeForwarder").hide();
         $("#divAddZoneImportZoneFile").hide();
         $("#divAddZoneUseSoaSerialDateScheme").hide();
@@ -43,17 +42,11 @@ $(function () {
         var zoneType = $('input[name=rdAddZoneType]:checked').val();
         switch (zoneType) {
             case "Primary":
-                if ($("#optAddZoneCatalogZoneName").attr("hasItems") == "true")
-                    $("#divAddZoneCatalogZone").show();
-
                 $("#divAddZoneImportZoneFile").show();
                 $("#divAddZoneUseSoaSerialDateScheme").show();
                 break;
 
             case "Secondary":
-                if ($("#optAddZoneCatalogZoneName").attr("hasItems") == "true")
-                    $("#divAddZoneCatalogZone").show();
-
                 $("#divAddZonePrimaryNameServerAddresses").show();
                 $("#divAddZoneZoneTransferProtocol").show();
                 $("#divAddZoneTsigKeyName").show();
@@ -63,16 +56,10 @@ $(function () {
                 break;
 
             case "Stub":
-                if ($("#optAddZoneCatalogZoneName").attr("hasItems") == "true")
-                    $("#divAddZoneCatalogZone").show();
-
                 $("#divAddZonePrimaryNameServerAddresses").show();
                 break;
 
             case "Forwarder":
-                if ($("#optAddZoneCatalogZoneName").attr("hasItems") == "true")
-                    $("#divAddZoneCatalogZone").show();
-
                 $("#divAddZoneInitializeForwarder").show();
 
                 var initializeForwarder = $("#chkAddZoneInitializeForwarder").prop("checked");
@@ -96,7 +83,6 @@ $(function () {
                 break;
 
             case "SecondaryForwarder":
-            case "SecondaryCatalog":
                 $("#lblAddZonePrimaryNameServerAddresses").text("Primary Name Server Addresses");
                 $("#divAddZonePrimaryNameServerAddressesInfo").text("Enter the primary name server addresses to sync the zone from.");
                 $("#divAddZonePrimaryNameServerAddresses").show();
@@ -107,9 +93,6 @@ $(function () {
                 break;
 
             case "SecondaryRoot":
-                if ($("#optAddZoneCatalogZoneName").attr("hasItems") == "true")
-                    $("#divAddZoneCatalogZone").show();
-
                 $("#txtAddZone").prop("disabled", true);
                 $("#txtAddZone").val(".");
                 break;
@@ -196,95 +179,6 @@ $(function () {
         }
     });
 
-    $("#optZoneOptionsCatalogZoneName").on("change", function () {
-        $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("checked", false);
-        $("#chkZoneOptionsCatalogOverrideZoneTransfer").prop("checked", false);
-        $("#chkZoneOptionsCatalogOverrideNotify").prop("checked", false);
-
-        var catalog = $("#optZoneOptionsCatalogZoneName").val();
-        if (catalog === "") {
-            $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("disabled", true);
-            $("#chkZoneOptionsCatalogOverrideZoneTransfer").prop("disabled", true);
-            $("#chkZoneOptionsCatalogOverrideNotify").prop("disabled", true);
-
-            switch ($("#lblZoneOptionsZoneName").attr("data-zone-type")) {
-                case "Primary":
-                case "Forwarder":
-                    $("#tabListZoneOptionsQueryAccess").show();
-                    $("#tabListZoneOptionsZoneTranfer").show();
-                    $("#tabListZoneOptionsNotify").show();
-                    break;
-
-                case "Secondary":
-                    $("#tabListZoneOptionsQueryAccess").show();
-                    $("#tabListZoneOptionsZoneTranfer").show();
-                    $("#tabListZoneOptionsNotify").show();
-                    break;
-
-                case "Stub":
-                    $("#tabListZoneOptionsQueryAccess").show();
-                    break;
-            }
-        }
-        else {
-            switch ($("#lblZoneOptionsZoneName").attr("data-zone-type")) {
-                case "Primary":
-                case "Forwarder":
-                    $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("disabled", false);
-                    $("#chkZoneOptionsCatalogOverrideZoneTransfer").prop("disabled", false);
-                    $("#chkZoneOptionsCatalogOverrideNotify").prop("disabled", false);
-
-                    $("#tabListZoneOptionsQueryAccess").hide();
-                    $("#tabListZoneOptionsZoneTranfer").hide();
-                    $("#tabListZoneOptionsNotify").hide();
-                    break;
-
-                case "Secondary":
-                    $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("disabled", false);
-                    $("#chkZoneOptionsCatalogOverrideZoneTransfer").prop("disabled", false);
-
-                    $("#tabListZoneOptionsQueryAccess").hide();
-                    $("#tabListZoneOptionsZoneTranfer").hide();
-                    break;
-
-                case "Stub":
-                    $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("disabled", false);
-
-                    $("#tabListZoneOptionsQueryAccess").hide();
-                    $("#tabListZoneOptionsZoneTranfer").hide();
-                    $("#tabListZoneOptionsNotify").hide();
-                    break;
-            }
-        }
-    });
-
-    $("#chkZoneOptionsCatalogOverrideQueryAccess").on("click", function () {
-        var checked = $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("checked");
-
-        if (checked)
-            $("#tabListZoneOptionsQueryAccess").show();
-        else
-            $("#tabListZoneOptionsQueryAccess").hide();
-    });
-
-    $("#chkZoneOptionsCatalogOverrideZoneTransfer").on("click", function () {
-        var checked = $("#chkZoneOptionsCatalogOverrideZoneTransfer").prop("checked");
-
-        if (checked)
-            $("#tabListZoneOptionsZoneTranfer").show();
-        else
-            $("#tabListZoneOptionsZoneTranfer").hide();
-    });
-
-    $("#chkZoneOptionsCatalogOverrideNotify").on("click", function () {
-        var checked = $("#chkZoneOptionsCatalogOverrideNotify").prop("checked");
-
-        if (checked)
-            $("#tabListZoneOptionsNotify").show();
-        else
-            $("#tabListZoneOptionsNotify").hide();
-    });
-
     $("input[type=radio][name=rdQueryAccess]").on("change", function () {
         var queryAccess = $("input[name=rdQueryAccess]:checked").val();
         switch (queryAccess) {
@@ -319,17 +213,10 @@ $(function () {
             case "SpecifiedNameServers":
             case "BothZoneAndSpecifiedNameServers":
                 $("#txtZoneNotifyNameServers").prop("disabled", false);
-                $("#txtZoneNotifySecondaryCatalogNameServers").prop("disabled", true);
-                break;
-
-            case "SeparateNameServersForCatalogAndMemberZones":
-                $("#txtZoneNotifyNameServers").prop("disabled", false);
-                $("#txtZoneNotifySecondaryCatalogNameServers").prop("disabled", false);
                 break;
 
             default:
                 $("#txtZoneNotifyNameServers").prop("disabled", true);
-                $("#txtZoneNotifySecondaryCatalogNameServers").prop("disabled", true);
                 break;
         }
     });
@@ -673,8 +560,6 @@ function refreshZones(checkDisplay, pageNumber) {
     if (zonesPerPage < 1)
         zonesPerPage = 10;
 
-    var node = $("#optZonesClusterNode").val();
-
     var divViewZonesLoader = $("#divViewZonesLoader");
     var divEditZone = $("#divEditZone");
 
@@ -683,7 +568,7 @@ function refreshZones(checkDisplay, pageNumber) {
     divViewZonesLoader.show();
 
     HTTPRequest({
-        url: "api/zones/list?filterName=" + encodeURIComponent(filterName) + "&filterType=" + encodeURIComponent(filterType) + "&pageNumber=" + pageNumber + "&zonesPerPage=" + zonesPerPage + "&node=" + encodeURIComponent(node),
+        url: "api/zones/list?filterName=" + encodeURIComponent(filterName) + "&filterType=" + encodeURIComponent(filterType) + "&pageNumber=" + pageNumber + "&zonesPerPage=" + zonesPerPage,
         token: sessionData.token,
         success: function (responseJSON) {
             var zones = responseJSON.response.zones;
@@ -703,10 +588,6 @@ function refreshZones(checkDisplay, pageNumber) {
                 switch (zones[i].type) {
                     case "SecondaryForwarder":
                         type = "<span class=\"label label-primary\">Secondary Forwarder</span>";
-                        break;
-
-                    case "SecondaryCatalog":
-                        type = "<span class=\"label label-primary\">Secondary Catalog</span>";
                         break;
 
                     default:
@@ -763,7 +644,6 @@ function refreshZones(checkDisplay, pageNumber) {
                 switch (zones[i].type) {
                     case "Secondary":
                     case "SecondaryForwarder":
-                    case "SecondaryCatalog":
                     case "Stub":
                         showResyncMenu = true;
                         break;
@@ -779,10 +659,8 @@ function refreshZones(checkDisplay, pageNumber) {
                     case "Primary":
                     case "Secondary":
                     case "SecondaryForwarder":
-                    case "SecondaryCatalog":
                     case "Stub":
                     case "Forwarder":
-                    case "Catalog":
                         hideOptionsMenu = false;
                         break;
 
@@ -791,31 +669,13 @@ function refreshZones(checkDisplay, pageNumber) {
                         break;
                 }
 
-                var nameTags;
-
-                if (zones[i].catalog != null) {
-                    nameTags = "<div><span id=\"tagZoneCatalogName" + id + "\" class=\"label label-default\">" + htmlEncode(zones[i].catalog) + "</span></div>";
-                }
-                else {
-                    switch (zones[i].type) {
-                        case "Catalog":
-                        case "SecondaryCatalog":
-                            nameTags = "<div><span id=\"tagZoneCatalogName" + id + "\" class=\"label label-info\">" + htmlEncode(name) + "</span></div>";
-                            break;
-
-                        default:
-                            nameTags = "<div><span id=\"tagZoneCatalogName" + id + "\" class=\"label label-default\" style=\"display: none;\"></span></div>";
-                            break;
-                    }
-                }
-
                 tableHtmlRows += "<tr id=\"trZone" + id + "\"><td><input type=\"checkbox\" data-zone=\"" + htmlEncode(name) + "\"" + (zones[i].nameIdn == null ? "" : " data-zone-idn=\"" + htmlEncode(zones[i].nameIdn) + "\"") + " /></td>";
                 tableHtmlRows += "<td>" + (firstRowNumber + i) + "</td>";
 
                 if (zones[i].nameIdn == null)
-                    tableHtmlRows += "<td style=\"word-break: break-word; max-width: 390px;\"><a href=\"#\" style=\"font-weight: bold;\" onclick=\"showEditZone('" + name + "'); return false;\">" + htmlEncode(name === "." ? "<root>" : name) + "</a>" + nameTags + "</td>";
+                    tableHtmlRows += "<td style=\"word-break: break-word; max-width: 390px;\"><a href=\"#\" style=\"font-weight: bold;\" onclick=\"showEditZone('" + name + "'); return false;\">" + htmlEncode(name === "." ? "<root>" : name) + "</a></td>";
                 else
-                    tableHtmlRows += "<td style=\"word-break: break-word; max-width: 390px;\"><a href=\"#\" style=\"font-weight: bold;\" onclick=\"showEditZone('" + name + "'); return false;\">" + htmlEncode(zones[i].nameIdn + " (" + name + ")") + "</a>" + nameTags + "</td>";
+                    tableHtmlRows += "<td style=\"word-break: break-word; max-width: 390px;\"><a href=\"#\" style=\"font-weight: bold;\" onclick=\"showEditZone('" + name + "'); return false;\">" + htmlEncode(zones[i].nameIdn + " (" + name + ")") + "</a></td>";
 
                 tableHtmlRows += "<td>" + type + "</td>";
                 tableHtmlRows += "<td>" + dnssecStatus + "</td>";
@@ -857,8 +717,6 @@ function refreshZones(checkDisplay, pageNumber) {
                     case "Forwarder":
                     case "Secondary":
                     case "SecondaryForwarder":
-                    case "SecondaryCatalog":
-                    case "Catalog":
                         tableHtmlRows += "<li><a href=\"#\" onclick=\"exportZone('" + name + "'); return false;\">Export Zone</a></li>";
                         break;
                 }
@@ -868,7 +726,6 @@ function refreshZones(checkDisplay, pageNumber) {
                     case "Secondary":
                     case "SecondaryForwarder":
                     case "Forwarder":
-                    case "SecondaryCatalog":
                         tableHtmlRows += "<li><a href=\"#\" onclick=\"showConvertZoneModal('" + name + "', '" + zones[i].type + "'); return false;\">Convert Zone</a></li>";
                         break;
                 }
@@ -883,7 +740,7 @@ function refreshZones(checkDisplay, pageNumber) {
                 tableHtmlRows += "<li><a href=\"#\" onclick=\"showZonePermissionsModal('" + name + "'); return false;\">Permissions</a></li>";
 
                 if (!hideOptionsMenu) {
-                    tableHtmlRows += "<li><a href=\"#\" onclick=\"$('#btnSaveZoneOptions').attr('data-zones-row-id', " + id + "); showZoneOptionsModal('" + name + "'); return false;\">Zone Options</a></li>";
+                    tableHtmlRows += "<li><a href=\"#\" onclick=\"showZoneOptionsModal('" + name + "'); return false;\">Zone Options</a></li>";
                 }
 
                 tableHtmlRows += "<li role=\"separator\" class=\"divider\"></li>";
@@ -968,15 +825,13 @@ function enableZoneMenu(objMenuItem) {
     var id = mnuItem.attr("data-id");
     var zone = mnuItem.attr("data-zone");
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnZoneRowOption" + id);
     var originalBtnHtml = btn.html();
     btn.prop("disabled", true);
     btn.html("<img src='/img/loader-small.gif'/>");
 
     HTTPRequest({
-        url: "api/zones/enable?zone=" + encodeURIComponent(zone) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/enable?zone=" + encodeURIComponent(zone),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.prop("disabled", false);
@@ -1002,13 +857,11 @@ function enableZoneMenu(objMenuItem) {
 function enableZone(objBtn) {
     var zone = $("#titleEditZone").attr("data-zone");
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $(objBtn);
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/enable?zone=" + encodeURIComponent(zone) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/enable?zone=" + encodeURIComponent(zone),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");
@@ -1039,15 +892,13 @@ function disableZoneMenu(objMenuItem) {
     if (!confirm("Are you sure you want to disable the zone '" + zone + "'?"))
         return;
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnZoneRowOption" + id);
     var originalBtnHtml = btn.html();
     btn.prop("disabled", true);
     btn.html("<img src='/img/loader-small.gif'/>");
 
     HTTPRequest({
-        url: "api/zones/disable?zone=" + encodeURIComponent(zone) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/disable?zone=" + encodeURIComponent(zone),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.prop("disabled", false);
@@ -1076,13 +927,11 @@ function disableZone(objBtn) {
     if (!confirm("Are you sure you want to disable the zone '" + zone + "'?"))
         return;
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $(objBtn);
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/disable?zone=" + encodeURIComponent(zone) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/disable?zone=" + encodeURIComponent(zone),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");
@@ -1143,13 +992,11 @@ function deleteSelectedZones(objBtn) {
     if (!confirm("Are you sure you want to permanently delete the following zones and all of their records?\n\n" + zonesList))
         return;
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $(objBtn);
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/delete?zones=" + encodeURIComponent(zones) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/delete?zones=" + encodeURIComponent(zones),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");
@@ -1180,15 +1027,13 @@ function deleteZoneMenu(objMenuItem) {
     if (!confirm("Are you sure you want to permanently delete the zone '" + zone + "' and all its records?"))
         return;
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnZoneRowOption" + id);
     var originalBtnHtml = btn.html();
     btn.prop("disabled", true);
     btn.html("<img src='/img/loader-small.gif'/>");
 
     HTTPRequest({
-        url: "api/zones/delete?zone=" + encodeURIComponent(zone) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/delete?zone=" + encodeURIComponent(zone),
         token: sessionData.token,
         success: function (responseJSON) {
             refreshZones();
@@ -1211,13 +1056,11 @@ function deleteZone(objBtn) {
     if (!confirm("Are you sure you want to permanently delete the zone '" + zone + "' and all its records?"))
         return;
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $(objBtn);
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/delete?zone=" + encodeURIComponent(zone) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/delete?zone=" + encodeURIComponent(zone),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");
@@ -1248,12 +1091,10 @@ function showEditZoneFileModal(zone) {
 
     $("#btnEditZoneFile").button("reset");
 
-    var node = $("#optZonesClusterNode").val();
-
     $("#modalEditZoneFile").modal("show");
 
     HTTPRequest({
-        url: "api/zones/export?zone=" + encodeURIComponent(zone) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/export?zone=" + encodeURIComponent(zone),
         token: sessionData.token,
         isTextResponse: true,
         success: function (response) {
@@ -1284,13 +1125,11 @@ function saveEditZoneFile() {
     var overwriteSoaSerial = $("#chkEditZoneFileOverwriteSoaSerial").prop("checked");
     var formData = $("#txtEditZoneFileText").val();;
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnEditZoneFile");
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/import?zone=" + encodeURIComponent(zone) + "&overwriteZone=true&overwriteSoaSerial=" + overwriteSoaSerial + "&node=" + encodeURIComponent(node),
+        url: "api/zones/import?zone=" + encodeURIComponent(zone) + "&overwriteZone=true&overwriteSoaSerial=" + overwriteSoaSerial,
         token: sessionData.token,
         method: "POST",
         data: formData,
@@ -1372,13 +1211,11 @@ function importZone() {
             break;
     }
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnImportZone");
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/import?zone=" + encodeURIComponent(zone) + "&overwrite=" + overwrite + "&overwriteZone=" + overwriteZone + "&overwriteSoaSerial=" + overwriteSoaSerial + "&node=" + encodeURIComponent(node),
+        url: "api/zones/import?zone=" + encodeURIComponent(zone) + "&overwrite=" + overwrite + "&overwriteZone=" + overwriteZone + "&overwriteSoaSerial=" + overwriteSoaSerial,
         token: sessionData.token,
         method: "POST",
         data: formData,
@@ -1404,13 +1241,11 @@ function importZone() {
 }
 
 function exportZone(zone) {
-    var node = $("#optZonesClusterNode").val();
-
     HTTPRequest({
         url: "api/user/createSingleUseToken",
         token: sessionData.token,
         success: function (responseJSON) {
-            window.open("api/zones/export?token=" + responseJSON.response.token + "&zone=" + encodeURIComponent(zone) + "&node=" + encodeURIComponent(node), "_blank");
+            window.open("api/zones/export?token=" + responseJSON.response.token + "&zone=" + encodeURIComponent(zone), "_blank");
 
             showAlert("success", "Zone Exported!", "Zone file was exported successfully.");
         },
@@ -1446,13 +1281,11 @@ function cloneZone(objBtn) {
         return;
     }
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $(objBtn);
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/clone?zone=" + encodeURIComponent(zone) + "&sourceZone=" + encodeURIComponent(sourceZone) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/clone?zone=" + encodeURIComponent(zone) + "&sourceZone=" + encodeURIComponent(sourceZone),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");
@@ -1487,7 +1320,6 @@ function showConvertZoneModal(zone, type) {
         case "Primary":
             $("#rdConvertZoneToTypePrimary").attr("disabled", true);
             $("#rdConvertZoneToTypeForwarder").attr("disabled", false);
-            $("#rdConvertZoneToTypeCatalog").attr("disabled", true);
 
             $("#rdConvertZoneToTypeForwarder").prop("checked", true);
             break;
@@ -1496,7 +1328,6 @@ function showConvertZoneModal(zone, type) {
         case "SecondaryForwarder":
             $("#rdConvertZoneToTypePrimary").attr("disabled", false);
             $("#rdConvertZoneToTypeForwarder").attr("disabled", false);
-            $("#rdConvertZoneToTypeCatalog").attr("disabled", true);
 
             $("#rdConvertZoneToTypePrimary").prop("checked", true);
             break;
@@ -1504,27 +1335,16 @@ function showConvertZoneModal(zone, type) {
         case "Forwarder":
             $("#rdConvertZoneToTypePrimary").attr("disabled", false);
             $("#rdConvertZoneToTypeForwarder").attr("disabled", true);
-            $("#rdConvertZoneToTypeCatalog").attr("disabled", true);
 
             $("#rdConvertZoneToTypePrimary").prop("checked", true);
-            break;
-
-        case "SecondaryCatalog":
-            $("#rdConvertZoneToTypePrimary").attr("disabled", true);
-            $("#rdConvertZoneToTypeForwarder").attr("disabled", true);
-            $("#rdConvertZoneToTypeCatalog").attr("disabled", false);
-
-            $("#rdConvertZoneToTypeCatalog").prop("checked", true);
             break;
 
         default:
             $("#rdConvertZoneToTypePrimary").attr("disabled", true);
             $("#rdConvertZoneToTypeForwarder").attr("disabled", true);
-            $("#rdConvertZoneToTypeCatalog").attr("disabled", true);
 
             $("#rdConvertZoneToTypePrimary").prop("checked", false);
             $("#rdConvertZoneToTypeForwarder").prop("checked", false);
-            $("#rdConvertZoneToTypeCatalog").prop("checked", false);
             break;
     }
 
@@ -1537,13 +1357,11 @@ function convertZone(objBtn) {
     var zone = $("#lblConvertZoneZoneName").attr("data-zone");
     var type = $("input[name=rdConvertZoneToType]:checked").val();
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $(objBtn);
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/convert?zone=" + encodeURIComponent(zone) + "&type=" + type + "&node=" + encodeURIComponent(node),
+        url: "api/zones/convert?zone=" + encodeURIComponent(zone) + "&type=" + type,
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");
@@ -1622,16 +1440,12 @@ function showZoneOptionsModal(zone) {
     divZoneOptionsLoader.show();
     divZoneOptions.hide();
 
-    var node = $("#optZonesClusterNode").val();
-
     $("#modalZoneOptions").modal("show");
 
     HTTPRequest({
-        url: "api/zones/options/get?zone=" + encodeURIComponent(zone) + "&includeAvailableCatalogZoneNames=true&includeAvailableTsigKeyNames=true" + "&node=" + encodeURIComponent(node),
+        url: "api/zones/options/get?zone=" + encodeURIComponent(zone) + "&includeAvailableTsigKeyNames=true",
         token: sessionData.token,
         success: function (responseJSON) {
-            $("#optZoneOptionsCatalogZoneName").html("");
-
             $("#lblZoneOptionsPrimaryNameServerAddresses").text("Primary Name Server Addresses (Optional)");
             $("#divZoneOptionsPrimaryNameServerAddressesInfo").text("Enter the primary name server addresses to sync the zone from. When unspecified, the SOA Primary Name Server will be resolved and used.");
             $("#txtZoneOptionsPrimaryNameServerAddresses").val("");
@@ -1641,8 +1455,6 @@ function showZoneOptionsModal(zone) {
 
             $("#tabListZoneOptionsGeneral").hide();
 
-            $("#divZoneOptionsCatalogNotifyFailedNameServers").hide();
-
             $("#rdDynamicUpdateDeny").prop("checked", true);
             $("#txtDynamicUpdateNetworkACL").val("");
             $("#tbodyDynamicUpdateSecurityPolicy").html("");
@@ -1650,143 +1462,14 @@ function showZoneOptionsModal(zone) {
             $("#txtQueryAccessNetworkACL").prop("disabled", true);
             $("#txtZoneTransferNetworkACL").prop("disabled", true);
             $("#txtZoneNotifyNameServers").prop("disabled", true);
-            $("#txtZoneNotifySecondaryCatalogNameServers").prop("disabled", true);
             $("#txtDynamicUpdateNetworkACL").prop("disabled", true);
 
             $("#lblZoneOptionsZoneName").attr("data-zone-type", responseJSON.response.type);
-
-            //catalog zone
-            switch (responseJSON.response.type) {
-                case "Primary":
-                case "Forwarder":
-                    if (responseJSON.response.availableCatalogZoneNames.length > 0) {
-                        loadCatalogZoneNamesFrom(responseJSON.response.availableCatalogZoneNames, $("#optZoneOptionsCatalogZoneName"), responseJSON.response.catalog);
-                        $("#optZoneOptionsCatalogZoneName").prop("disabled", false);
-
-                        $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("checked", (responseJSON.response.catalog != null) && responseJSON.response.overrideCatalogQueryAccess);
-                        $("#chkZoneOptionsCatalogOverrideZoneTransfer").prop("checked", (responseJSON.response.catalog != null) && responseJSON.response.overrideCatalogZoneTransfer);
-                        $("#chkZoneOptionsCatalogOverrideNotify").prop("checked", (responseJSON.response.catalog != null) && responseJSON.response.overrideCatalogNotify);
-
-                        $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("disabled", (responseJSON.response.catalog == null));
-                        $("#chkZoneOptionsCatalogOverrideZoneTransfer").prop("disabled", (responseJSON.response.catalog == null));
-                        $("#chkZoneOptionsCatalogOverrideNotify").prop("disabled", (responseJSON.response.catalog == null));
-
-                        $("#divZoneOptionsCatalogOverrideZoneTransfer").show();
-                        $("#divZoneOptionsCatalogOverrideNotify").show();
-
-                        $("#divZoneOptionsCatalogOverrideOptions").show();
-                        $("#divZoneOptionsGeneralCatalogZone").show();
-                        $("#tabListZoneOptionsGeneral").show();
-                    } else {
-                        $("#divZoneOptionsGeneralCatalogZone").hide();
-                    }
-                    break;
-
-                case "Stub":
-                    if ((responseJSON.response.catalog != null) && responseJSON.response.isSecondaryCatalogMember) {
-                        $("#optZoneOptionsCatalogZoneName").html("<option selected>" + htmlEncode(responseJSON.response.catalog) + "</option>");
-                        $("#optZoneOptionsCatalogZoneName").prop("disabled", true);
-
-                        $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("checked", responseJSON.response.overrideCatalogQueryAccess);
-                        $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("disabled", true);
-
-                        $("#divZoneOptionsCatalogOverrideZoneTransfer").hide();
-                        $("#divZoneOptionsCatalogOverrideNotify").hide();
-
-                        $("#divZoneOptionsCatalogOverrideOptions").show();
-                        $("#divZoneOptionsGeneralCatalogZone").show();
-                        $("#tabListZoneOptionsGeneral").show();
-                    } else {
-                        if (responseJSON.response.availableCatalogZoneNames.length > 0) {
-                            loadCatalogZoneNamesFrom(responseJSON.response.availableCatalogZoneNames, $("#optZoneOptionsCatalogZoneName"), responseJSON.response.catalog);
-                            $("#optZoneOptionsCatalogZoneName").prop("disabled", false);
-
-                            $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("checked", (responseJSON.response.catalog != null) && responseJSON.response.overrideCatalogQueryAccess);
-                            $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("disabled", (responseJSON.response.catalog == null));
-
-                            $("#divZoneOptionsCatalogOverrideZoneTransfer").hide();
-                            $("#divZoneOptionsCatalogOverrideNotify").hide();
-
-                            $("#divZoneOptionsCatalogOverrideOptions").show();
-                            $("#divZoneOptionsGeneralCatalogZone").show();
-                            $("#tabListZoneOptionsGeneral").show();
-                        } else {
-                            $("#divZoneOptionsGeneralCatalogZone").hide();
-                        }
-                    }
-
-                    break;
-
-                case "Secondary":
-                    if ((responseJSON.response.catalog != null) && responseJSON.response.isSecondaryCatalogMember) {
-                        $("#optZoneOptionsCatalogZoneName").html("<option selected>" + htmlEncode(responseJSON.response.catalog) + "</option>");
-                        $("#optZoneOptionsCatalogZoneName").prop("disabled", true);
-
-                        $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("checked", responseJSON.response.overrideCatalogQueryAccess);
-                        $("#chkZoneOptionsCatalogOverrideZoneTransfer").prop("checked", responseJSON.response.overrideCatalogZoneTransfer);
-
-                        $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("disabled", true);
-                        $("#chkZoneOptionsCatalogOverrideZoneTransfer").prop("disabled", true);
-
-                        $("#divZoneOptionsCatalogOverrideZoneTransfer").show();
-                        $("#divZoneOptionsCatalogOverrideNotify").hide();
-
-                        $("#divZoneOptionsCatalogOverrideOptions").show();
-                        $("#divZoneOptionsGeneralCatalogZone").show();
-                        $("#tabListZoneOptionsGeneral").show();
-                    } else {
-                        if (responseJSON.response.availableCatalogZoneNames.length > 0) {
-                            loadCatalogZoneNamesFrom(responseJSON.response.availableCatalogZoneNames, $("#optZoneOptionsCatalogZoneName"), responseJSON.response.catalog);
-                            $("#optZoneOptionsCatalogZoneName").prop("disabled", false);
-
-                            $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("checked", (responseJSON.response.catalog != null) && responseJSON.response.overrideCatalogQueryAccess);
-                            $("#chkZoneOptionsCatalogOverrideZoneTransfer").prop("checked", (responseJSON.response.catalog != null) && responseJSON.response.overrideCatalogZoneTransfer);
-
-                            $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("disabled", (responseJSON.response.catalog == null));
-                            $("#chkZoneOptionsCatalogOverrideZoneTransfer").prop("disabled", (responseJSON.response.catalog == null));
-
-                            $("#divZoneOptionsCatalogOverrideZoneTransfer").show();
-                            $("#divZoneOptionsCatalogOverrideNotify").hide();
-
-                            $("#divZoneOptionsCatalogOverrideOptions").show();
-                            $("#divZoneOptionsGeneralCatalogZone").show();
-                            $("#tabListZoneOptionsGeneral").show();
-                        }
-                        else {
-                            $("#divZoneOptionsGeneralCatalogZone").hide();
-                        }
-                    }
-                    break;
-
-                case "SecondaryForwarder":
-                    if (responseJSON.response.catalog != null) {
-                        $("#optZoneOptionsCatalogZoneName").html("<option selected>" + htmlEncode(responseJSON.response.catalog) + "</option>");
-                        $("#optZoneOptionsCatalogZoneName").prop("disabled", true);
-
-                        $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("checked", responseJSON.response.overrideCatalogQueryAccess);
-                        $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("disabled", true);
-
-                        $("#divZoneOptionsCatalogOverrideZoneTransfer").hide();
-                        $("#divZoneOptionsCatalogOverrideNotify").hide();
-
-                        $("#divZoneOptionsCatalogOverrideOptions").show();
-                        $("#divZoneOptionsGeneralCatalogZone").show();
-                        $("#tabListZoneOptionsGeneral").show();
-                    } else {
-                        $("#divZoneOptionsGeneralCatalogZone").hide();
-                    }
-                    break;
-
-                default:
-                    $("#divZoneOptionsGeneralCatalogZone").hide();
-                    break;
-            }
 
             //primary server
             switch (responseJSON.response.type) {
                 case "Secondary":
                 case "SecondaryForwarder":
-                case "SecondaryCatalog":
                     {
                         var value = "";
 
@@ -1823,7 +1506,6 @@ function showZoneOptionsModal(zone) {
 
                     switch (responseJSON.response.type) {
                         case "SecondaryForwarder":
-                        case "SecondaryCatalog":
                             $("#lblZoneOptionsPrimaryNameServerAddresses").text("Primary Name Server Addresses");
                             $("#divZoneOptionsPrimaryNameServerAddressesInfo").text("Enter the primary name server addresses to sync the zone from.");
                             break;
@@ -1831,34 +1513,8 @@ function showZoneOptionsModal(zone) {
 
                     $("#divZoneOptionsPrimaryServerZoneTransferProtocol").show();
                     $("#divZoneOptionsPrimaryServerZoneTransferTsigKeyName").show();
-
-                    var disableControls = (responseJSON.response.catalog != null) && responseJSON.response.isSecondaryCatalogMember;
-
-                    $("#txtZoneOptionsPrimaryNameServerAddresses").prop("disabled", disableControls);
-                    $("#rdPrimaryZoneTransferProtocolTcp").prop("disabled", disableControls);
-                    $("#rdPrimaryZoneTransferProtocolTls").prop("disabled", disableControls);
-                    $("#rdPrimaryZoneTransferProtocolQuic").prop("disabled", disableControls);
-                    $("#optZoneOptionsPrimaryZoneTransferTsigKeyName").prop("disabled", disableControls);
-                    $("#chkZoneOptionsValidateZone").prop("disabled", disableControls);
-
-                    switch (responseJSON.response.type) {
-                        case "Secondary":
-                        case "SecondaryForwarder":
-                            if ((responseJSON.response.catalog == null) || responseJSON.response.overrideCatalogPrimaryNameServers) {
-                                $("#divZoneOptionsGeneralPrimaryServer").show();
-                                $("#tabListZoneOptionsGeneral").show();
-                            } else {
-                                $("#divZoneOptionsGeneralPrimaryServer").hide();
-                            }
-
-                            break;
-
-                        default:
-                            $("#divZoneOptionsGeneralPrimaryServer").show();
-                            $("#tabListZoneOptionsGeneral").show();
-                            break;
-                    }
-
+                    $("#divZoneOptionsGeneralPrimaryServer").show();
+                    $("#tabListZoneOptionsGeneral").show();
                     break;
 
                 case "Stub":
@@ -1870,8 +1526,6 @@ function showZoneOptionsModal(zone) {
 
                         $("#txtZoneOptionsPrimaryNameServerAddresses").val(value);
                     }
-
-                    $("#txtZoneOptionsPrimaryNameServerAddresses").prop("disabled", (responseJSON.response.catalog != null) && responseJSON.response.isSecondaryCatalogMember);
 
                     $("#divZoneOptionsPrimaryServerZoneTransferProtocol").hide();
                     $("#divZoneOptionsPrimaryServerZoneTransferTsigKeyName").hide();
@@ -1920,8 +1574,6 @@ function showZoneOptionsModal(zone) {
                     case "Stub":
                     case "Forwarder":
                     case "SecondaryForwarder":
-                    case "Catalog":
-                    case "SecondaryCatalog":
                         $("#divQueryAccessAllowOnlyZoneNameServers").hide();
                         $("#divQueryAccessAllowZoneNameServersAndUseSpecifiedNetworkACL").hide();
                         break;
@@ -1944,88 +1596,9 @@ function showZoneOptionsModal(zone) {
                 switch (responseJSON.response.type) {
                     case "Primary":
                     case "Forwarder":
-                    case "Catalog":
-                        if ((responseJSON.response.catalog == null) || responseJSON.response.overrideCatalogQueryAccess) {
-                            $("#rdQueryAccessDeny").prop("disabled", false);
-                            $("#rdQueryAccessAllow").prop("disabled", false);
-                            $("#rdQueryAccessAllowOnlyPrivateNetworks").prop("disabled", false);
-                            $("#rdQueryAccessAllowOnlyZoneNameServers").prop("disabled", false);
-                            $("#rdQueryAccessUseSpecifiedNetworkACL").prop("disabled", false);
-                            $("#rdQueryAccessAllowZoneNameServersAndUseSpecifiedNetworkACL").prop("disabled", false);
-
-                            $("#tabListZoneOptionsQueryAccess").show();
-                        }
-                        else {
-                            $("#tabListZoneOptionsQueryAccess").hide();
-                        }
-
-                        break;
-
                     case "Stub":
-                        if ((responseJSON.response.catalog != null) && responseJSON.response.isSecondaryCatalogMember) {
-                            if (responseJSON.response.overrideCatalogQueryAccess) {
-                                $("#rdQueryAccessDeny").prop("disabled", true);
-                                $("#rdQueryAccessAllow").prop("disabled", true);
-                                $("#rdQueryAccessAllowOnlyPrivateNetworks").prop("disabled", true);
-                                $("#rdQueryAccessAllowOnlyZoneNameServers").prop("disabled", true);
-                                $("#rdQueryAccessUseSpecifiedNetworkACL").prop("disabled", true);
-                                $("#rdQueryAccessAllowZoneNameServersAndUseSpecifiedNetworkACL").prop("disabled", true);
-                                $("#txtQueryAccessNetworkACL").prop("disabled", true);
-
-                                $("#tabListZoneOptionsQueryAccess").show();
-                            }
-                            else {
-                                $("#tabListZoneOptionsQueryAccess").hide();
-                            }
-                        }
-                        else {
-                            if ((responseJSON.response.catalog == null) || responseJSON.response.overrideCatalogQueryAccess) {
-                                $("#rdQueryAccessDeny").prop("disabled", false);
-                                $("#rdQueryAccessAllow").prop("disabled", false);
-                                $("#rdQueryAccessAllowOnlyPrivateNetworks").prop("disabled", false);
-                                $("#rdQueryAccessAllowOnlyZoneNameServers").prop("disabled", false);
-                                $("#rdQueryAccessUseSpecifiedNetworkACL").prop("disabled", false);
-                                $("#rdQueryAccessAllowZoneNameServersAndUseSpecifiedNetworkACL").prop("disabled", false);
-
-                                $("#tabListZoneOptionsQueryAccess").show();
-                            }
-                            else {
-                                $("#tabListZoneOptionsQueryAccess").hide();
-                            }
-                        }
-
-                        break;
-
                     case "Secondary":
                     case "SecondaryForwarder":
-                        if ((responseJSON.response.catalog == null) || responseJSON.response.overrideCatalogQueryAccess) {
-                            $("#rdQueryAccessDeny").prop("disabled", responseJSON.response.catalog != null);
-                            $("#rdQueryAccessAllow").prop("disabled", responseJSON.response.catalog != null);
-                            $("#rdQueryAccessAllowOnlyPrivateNetworks").prop("disabled", responseJSON.response.catalog != null);
-                            $("#rdQueryAccessAllowOnlyZoneNameServers").prop("disabled", responseJSON.response.catalog != null);
-                            $("#rdQueryAccessUseSpecifiedNetworkACL").prop("disabled", responseJSON.response.catalog != null);
-                            $("#rdQueryAccessAllowZoneNameServersAndUseSpecifiedNetworkACL").prop("disabled", responseJSON.response.catalog != null);
-
-                            if (responseJSON.response.catalog != null)
-                                $("#txtQueryAccessNetworkACL").prop("disabled", true);
-
-                            $("#tabListZoneOptionsQueryAccess").show();
-                        }
-                        else {
-                            $("#tabListZoneOptionsQueryAccess").hide();
-                        }
-
-                        break;
-
-                    case "SecondaryCatalog":
-                        $("#rdQueryAccessDeny").prop("disabled", true);
-                        $("#rdQueryAccessAllow").prop("disabled", true);
-                        $("#rdQueryAccessAllowOnlyPrivateNetworks").prop("disabled", true);
-                        $("#rdQueryAccessAllowOnlyZoneNameServers").prop("disabled", true);
-                        $("#rdQueryAccessUseSpecifiedNetworkACL").prop("disabled", true);
-                        $("#rdQueryAccessAllowZoneNameServersAndUseSpecifiedNetworkACL").prop("disabled", true);
-                        $("#txtQueryAccessNetworkACL").prop("disabled", true);
-
                         $("#tabListZoneOptionsQueryAccess").show();
                         break;
 
@@ -2040,8 +1613,6 @@ function showZoneOptionsModal(zone) {
                 case "Primary":
                 case "Secondary":
                 case "Forwarder":
-                case "Catalog":
-                case "SecondaryCatalog":
                     switch (responseJSON.response.zoneTransfer) {
                         case "Allow":
                             $("#rdZoneTransferAllow").prop("checked", true);
@@ -2102,8 +1673,6 @@ function showZoneOptionsModal(zone) {
 
                     switch (responseJSON.response.type) {
                         case "Forwarder":
-                        case "Catalog":
-                        case "SecondaryCatalog":
                             $("#divZoneTransferAllowOnlyZoneNameServers").hide();
                             $("#divZoneTransferAllowZoneNameServersAndUseSpecifiedNetworkACL").hide();
                             break;
@@ -2114,74 +1683,7 @@ function showZoneOptionsModal(zone) {
                             break;
                     }
 
-                    switch (responseJSON.response.type) {
-                        case "Primary":
-                        case "Forwarder":
-                            if ((responseJSON.response.catalog == null) || responseJSON.response.overrideCatalogZoneTransfer) {
-                                $("#rdZoneTransferDeny").prop("disabled", false);
-                                $("#rdZoneTransferAllow").prop("disabled", false);
-                                $("#rdZoneTransferAllowOnlyZoneNameServers").prop("disabled", false);
-                                $("#rdZoneTransferUseSpecifiedNetworkACL").prop("disabled", false);
-                                $("#rdZoneTransferAllowZoneNameServersAndUseSpecifiedNetworkACL").prop("disabled", false);
-                                $("#txtZoneOptionsZoneTransferTsigKeyNames").prop("disabled", false);
-                                $("#optZoneOptionsQuickTsigKeyNames").prop("disabled", false);
-
-                                $("#tabListZoneOptionsZoneTranfer").show();
-                            }
-                            else {
-                                $("#tabListZoneOptionsZoneTranfer").hide();
-                            }
-
-                            break;
-
-                        case "Secondary":
-                            if ((responseJSON.response.catalog == null) || responseJSON.response.overrideCatalogZoneTransfer) {
-                                $("#rdZoneTransferDeny").prop("disabled", responseJSON.response.catalog != null);
-                                $("#rdZoneTransferAllow").prop("disabled", responseJSON.response.catalog != null);
-                                $("#rdZoneTransferAllowOnlyZoneNameServers").prop("disabled", responseJSON.response.catalog != null);
-                                $("#rdZoneTransferUseSpecifiedNetworkACL").prop("disabled", responseJSON.response.catalog != null);
-                                $("#rdZoneTransferAllowZoneNameServersAndUseSpecifiedNetworkACL").prop("disabled", responseJSON.response.catalog != null);
-
-                                if (responseJSON.response.catalog != null)
-                                    $("#txtZoneTransferNetworkACL").prop("disabled", true);
-
-                                $("#txtZoneOptionsZoneTransferTsigKeyNames").prop("disabled", responseJSON.response.catalog != null);
-                                $("#optZoneOptionsQuickTsigKeyNames").prop("disabled", responseJSON.response.catalog != null);
-
-                                $("#tabListZoneOptionsZoneTranfer").show();
-                            }
-                            else {
-                                $("#tabListZoneOptionsZoneTranfer").hide();
-                            }
-
-                            break;
-
-                        case "Catalog":
-                            $("#rdZoneTransferDeny").prop("disabled", false);
-                            $("#rdZoneTransferAllow").prop("disabled", false);
-                            $("#rdZoneTransferAllowOnlyZoneNameServers").prop("disabled", false);
-                            $("#rdZoneTransferUseSpecifiedNetworkACL").prop("disabled", false);
-                            $("#rdZoneTransferAllowZoneNameServersAndUseSpecifiedNetworkACL").prop("disabled", false);
-                            $("#txtZoneOptionsZoneTransferTsigKeyNames").prop("disabled", false);
-                            $("#optZoneOptionsQuickTsigKeyNames").prop("disabled", false);
-
-                            $("#tabListZoneOptionsZoneTranfer").show();
-                            break;
-
-                        case "SecondaryCatalog":
-                            $("#rdZoneTransferDeny").prop("disabled", true);
-                            $("#rdZoneTransferAllow").prop("disabled", true);
-                            $("#rdZoneTransferAllowOnlyZoneNameServers").prop("disabled", true);
-                            $("#rdZoneTransferUseSpecifiedNetworkACL").prop("disabled", true);
-                            $("#rdZoneTransferAllowZoneNameServersAndUseSpecifiedNetworkACL").prop("disabled", true);
-                            $("#txtZoneTransferNetworkACL").prop("disabled", true);
-                            $("#txtZoneOptionsZoneTransferTsigKeyNames").prop("disabled", true);
-                            $("#optZoneOptionsQuickTsigKeyNames").prop("disabled", true);
-
-                            $("#tabListZoneOptionsZoneTranfer").show();
-                            break;
-                    }
-
+                    $("#tabListZoneOptionsZoneTranfer").show();
                     break;
 
                 default:
@@ -2194,7 +1696,6 @@ function showZoneOptionsModal(zone) {
                 case "Primary":
                 case "Secondary":
                 case "Forwarder":
-                case "Catalog":
                     switch (responseJSON.response.notify) {
                         case "ZoneNameServers":
                             $("#rdZoneNotifyZoneNameServers").prop("checked", true);
@@ -2208,12 +1709,6 @@ function showZoneOptionsModal(zone) {
                         case "BothZoneAndSpecifiedNameServers":
                             $("#rdZoneNotifyBothZoneAndSpecifiedNameServers").prop("checked", true);
                             $("#txtZoneNotifyNameServers").prop("disabled", false);
-                            break;
-
-                        case "SeparateNameServersForCatalogAndMemberZones":
-                            $("#rdZoneNotifySeparateNameServersForCatalogAndMemberZones").prop("checked", true);
-                            $("#txtZoneNotifyNameServers").prop("disabled", false);
-                            $("#txtZoneNotifySecondaryCatalogNameServers").prop("disabled", false);
                             break;
 
                         case "None":
@@ -2231,18 +1726,6 @@ function showZoneOptionsModal(zone) {
                         $("#txtZoneNotifyNameServers").val(value);
                     }
 
-                    if (responseJSON.response.notifySecondaryCatalogsNameServers != null) {
-                        var value = "";
-
-                        for (var i = 0; i < responseJSON.response.notifySecondaryCatalogsNameServers.length; i++)
-                            value += responseJSON.response.notifySecondaryCatalogsNameServers[i] + "\r\n";
-
-                        $("#txtZoneNotifySecondaryCatalogNameServers").val(value);
-                    }
-                    else {
-                        $("#txtZoneNotifySecondaryCatalogNameServers").val("");
-                    }
-
                     if (responseJSON.response.notifyFailed) {
                         var value = "";
 
@@ -2251,11 +1734,6 @@ function showZoneOptionsModal(zone) {
                                 value = responseJSON.response.notifyFailedFor[i];
                             else
                                 value += ", " + responseJSON.response.notifyFailedFor[i];
-                        }
-
-                        if ((responseJSON.response.catalog != null) && !responseJSON.response.overrideCatalogNotify) {
-                            $("#divZoneOptionsCatalogNotifyFailedNameServers").show();
-                            $("#lblZoneOptionsCatalogNotifyFailedNameServers").text(value);
                         }
 
                         $("#divZoneNotifyFailedNameServers").show();
@@ -2269,40 +1747,15 @@ function showZoneOptionsModal(zone) {
                         case "Forwarder":
                             $("#divZoneNotifyZoneNameServers").hide();
                             $("#divZoneNotifyBothZoneAndSpecifiedNameServers").hide();
-                            $("#divZoneNotifySeparateNameServersForCatalogAndMemberZones").hide();
-                            $("#divZoneNotifySecondaryCatalogNameServers").hide();
-                            break;
-
-                        case "Catalog":
-                            $("#divZoneNotifyZoneNameServers").hide();
-                            $("#divZoneNotifyBothZoneAndSpecifiedNameServers").hide();
-                            $("#divZoneNotifySeparateNameServersForCatalogAndMemberZones").show();
-                            $("#divZoneNotifySecondaryCatalogNameServers").show();
                             break;
 
                         default:
                             $("#divZoneNotifyZoneNameServers").show();
                             $("#divZoneNotifyBothZoneAndSpecifiedNameServers").show();
-                            $("#divZoneNotifySeparateNameServersForCatalogAndMemberZones").hide();
-                            $("#divZoneNotifySecondaryCatalogNameServers").hide();
                             break;
                     }
 
-                    switch (responseJSON.response.type) {
-                        case "Primary":
-                        case "Forwarder":
-                            if ((responseJSON.response.catalog == null) || responseJSON.response.overrideCatalogNotify)
-                                $("#tabListZoneOptionsNotify").show();
-                            else
-                                $("#tabListZoneOptionsNotify").hide();
-
-                            break;
-
-                        case "Secondary":
-                        case "Catalog":
-                            $("#tabListZoneOptionsNotify").show();
-                            break;
-                    }
+                    $("#tabListZoneOptionsNotify").show();
                     break;
 
                 default:
@@ -2397,7 +1850,6 @@ function showZoneOptionsModal(zone) {
             switch (responseJSON.response.type) {
                 case "Secondary":
                 case "SecondaryForwarder":
-                case "SecondaryCatalog":
                 case "Stub":
                     $("#tabListZoneOptionsGeneral").addClass("active");
                     $("#tabPaneZoneOptionsGeneral").addClass("active");
@@ -2411,7 +1863,8 @@ function showZoneOptionsModal(zone) {
                     $("#tabPaneZoneOptionsUpdate").removeClass("active");
                     break;
 
-                case "Catalog":
+                case "Primary":
+                case "Forwarder":
                     $("#tabListZoneOptionsGeneral").removeClass("active");
                     $("#tabPaneZoneOptionsGeneral").removeClass("active");
                     $("#tabListZoneOptionsQueryAccess").addClass("active");
@@ -2422,34 +1875,6 @@ function showZoneOptionsModal(zone) {
                     $("#tabPaneZoneOptionsNotify").removeClass("active");
                     $("#tabListZoneOptionsUpdate").removeClass("active");
                     $("#tabPaneZoneOptionsUpdate").removeClass("active");
-                    break;
-
-                case "Primary":
-                case "Forwarder":
-                    if (responseJSON.response.availableCatalogZoneNames.length > 0) {
-                        $("#tabListZoneOptionsGeneral").addClass("active");
-                        $("#tabPaneZoneOptionsGeneral").addClass("active");
-                        $("#tabListZoneOptionsQueryAccess").removeClass("active");
-                        $("#tabPaneZoneOptionsQueryAccess").removeClass("active");
-                        $("#tabListZoneOptionsZoneTranfer").removeClass("active");
-                        $("#tabPaneZoneOptionsZoneTransfer").removeClass("active");
-                        $("#tabListZoneOptionsNotify").removeClass("active");
-                        $("#tabPaneZoneOptionsNotify").removeClass("active");
-                        $("#tabListZoneOptionsUpdate").removeClass("active");
-                        $("#tabPaneZoneOptionsUpdate").removeClass("active");
-                    }
-                    else {
-                        $("#tabListZoneOptionsGeneral").removeClass("active");
-                        $("#tabPaneZoneOptionsGeneral").removeClass("active");
-                        $("#tabListZoneOptionsQueryAccess").addClass("active");
-                        $("#tabPaneZoneOptionsQueryAccess").addClass("active");
-                        $("#tabListZoneOptionsZoneTranfer").removeClass("active");
-                        $("#tabPaneZoneOptionsZoneTransfer").removeClass("active");
-                        $("#tabListZoneOptionsNotify").removeClass("active");
-                        $("#tabPaneZoneOptionsNotify").removeClass("active");
-                        $("#tabListZoneOptionsUpdate").removeClass("active");
-                        $("#tabPaneZoneOptionsUpdate").removeClass("active");
-                    }
                     break;
             }
 
@@ -2474,21 +1899,11 @@ function saveZoneOptions() {
     var zone = $("#lblZoneOptionsZoneName").attr("data-zone");
     var zoneType = $("#lblZoneOptionsZoneName").attr("data-zone-type");
 
-    //general catalog zone name
-    var catalog = $("#optZoneOptionsCatalogZoneName").val();
-    if (catalog == null)
-        catalog = "";
-
-    var overrideCatalogQueryAccess = $("#chkZoneOptionsCatalogOverrideQueryAccess").prop("checked");
-    var overrideCatalogZoneTransfer = $("#chkZoneOptionsCatalogOverrideZoneTransfer").prop("checked");
-    var overrideCatalogNotify = $("#chkZoneOptionsCatalogOverrideNotify").prop("checked");
-
     //general primary name server for secondary & stub
     var primaryNameServerAddresses = cleanTextList($("#txtZoneOptionsPrimaryNameServerAddresses").val());
 
     switch (zoneType) {
         case "SecondaryForwarder":
-        case "SecondaryCatalog":
             if ((primaryNameServerAddresses.length === 0) || (primaryNameServerAddresses === ",")) {
                 showAlert("warning", "Missing!", "Please enter at least one primary name server address to proceed.", divZoneOptionsAlert);
                 $("#txtZoneOptionsPrimaryNameServerAddresses").trigger("focus");
@@ -2534,13 +1949,6 @@ function saveZoneOptions() {
     else
         $("#txtZoneNotifyNameServers").val(notifyNameServers.replace(/,/g, "\n"));
 
-    var notifySecondaryCatalogsNameServers = cleanTextList($("#txtZoneNotifySecondaryCatalogNameServers").val());
-
-    if ((notifySecondaryCatalogsNameServers.length === 0) || (notifySecondaryCatalogsNameServers === ","))
-        notifySecondaryCatalogsNameServers = false;
-    else
-        $("#txtZoneNotifySecondaryCatalogNameServers").val(notifySecondaryCatalogsNameServers.replace(/,/g, "\n"));
-
     //dynamic update
     var update = $("input[name=rdDynamicUpdate]:checked").val();
 
@@ -2558,63 +1966,21 @@ function saveZoneOptions() {
     if (updateSecurityPolicies.length === 0)
         updateSecurityPolicies = false;
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnSaveZoneOptions");
     btn.button("loading");
 
     HTTPRequest({
         url: "api/zones/options/set?zone=" + encodeURIComponent(zone)
-            + "&catalog=" + encodeURIComponent(catalog) + "&overrideCatalogQueryAccess=" + overrideCatalogQueryAccess + "&overrideCatalogZoneTransfer=" + overrideCatalogZoneTransfer + "&overrideCatalogNotify=" + overrideCatalogNotify
             + "&primaryNameServerAddresses=" + encodeURIComponent(primaryNameServerAddresses) + "&primaryZoneTransferProtocol=" + primaryZoneTransferProtocol + "&primaryZoneTransferTsigKeyName=" + encodeURIComponent(primaryZoneTransferTsigKeyName) + "&validateZone=" + validateZone
             + "&queryAccess=" + queryAccess + "&queryAccessNetworkACL=" + encodeURIComponent(queryAccessNetworkACL)
             + "&zoneTransfer=" + zoneTransfer + "&zoneTransferNetworkACL=" + encodeURIComponent(zoneTransferNetworkACL) + "&zoneTransferTsigKeyNames=" + encodeURIComponent(zoneTransferTsigKeyNames)
-            + "&notify=" + notify + "&notifyNameServers=" + encodeURIComponent(notifyNameServers) + "&notifySecondaryCatalogsNameServers=" + encodeURIComponent(notifySecondaryCatalogsNameServers)
+            + "&notify=" + notify + "&notifyNameServers=" + encodeURIComponent(notifyNameServers)
             + "&update=" + update + "&updateNetworkACL=" + encodeURIComponent(updateNetworkACL) + "&updateSecurityPolicies=" + encodeURIComponent(updateSecurityPolicies)
-            + "&node=" + encodeURIComponent(node),
+           ,
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");
             $("#modalZoneOptions").modal("hide");
-
-            var zonesRowId = $("#btnSaveZoneOptions").attr("data-zones-row-id");
-            if (zonesRowId == null) {
-                switch (zoneType) {
-                    case "Catalog":
-                    case "SecondaryCatalog":
-                        break;
-
-                    default:
-                        if ((catalog == null) || (catalog == "")) {
-                            $("#titleEditZoneCatalog").hide();
-                            $("#titleEditZoneCatalog").text("");
-                        }
-                        else {
-                            $("#titleEditZoneCatalog").attr("class", "label label-default");
-                            $("#titleEditZoneCatalog").text(catalog);
-                            $("#titleEditZoneCatalog").show();
-                        }
-
-                        break;
-                }
-            }
-            else {
-                switch (zoneType) {
-                    case "Catalog":
-                    case "SecondaryCatalog":
-                        break;
-
-                    default:
-                        if ((catalog == null) || (catalog == "")) {
-                            $("#tagZoneCatalogName" + zonesRowId).hide();
-                        }
-                        else {
-                            $("#tagZoneCatalogName" + zonesRowId).text(catalog);
-                            $("#tagZoneCatalogName" + zonesRowId).show();
-                        }
-                        break;
-                }
-            }
 
             showAlert("success", "Options Saved!", "Zone options were saved successfully.");
         },
@@ -2648,13 +2014,11 @@ function showZonePermissionsModal(zone) {
     btnEditPermissionsSave.attr("onclick", "saveZonePermissions(this); return false;");
     btnEditPermissionsSave.show();
 
-    var node = $("#optZonesClusterNode").val();
-
     var modalEditPermissions = $("#modalEditPermissions");
     modalEditPermissions.modal("show");
 
     HTTPRequest({
-        url: "api/zones/permissions/get?zone=" + encodeURIComponent(zone) + "&includeUsersAndGroups=true" + "&node=" + encodeURIComponent(node),
+        url: "api/zones/permissions/get?zone=" + encodeURIComponent(zone) + "&includeUsersAndGroups=true",
         token: sessionData.token,
         success: function (responseJSON) {
             $("#lblEditPermissionsName").text(responseJSON.response.section + " / " + (responseJSON.response.subItem == "." ? "<root>" : responseJSON.response.subItem));
@@ -2713,14 +2077,12 @@ function saveZonePermissions(objBtn) {
     var userPermissions = serializeTableData($("#tableEditPermissionsUser"), 4);
     var groupPermissions = serializeTableData($("#tableEditPermissionsGroup"), 4);
 
-    var node = $("#optZonesClusterNode").val();
-
     var apiUrl = "api/zones/permissions/set?zone=" + encodeURIComponent(zone) + "&userPermissions=" + encodeURIComponent(userPermissions) + "&groupPermissions=" + encodeURIComponent(groupPermissions);
 
     btn.button("loading");
 
     HTTPRequest({
-        url: apiUrl + "&node=" + encodeURIComponent(node),
+        url: apiUrl,
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");
@@ -2756,15 +2118,13 @@ function resyncZoneMenu(objMenuItem) {
             return;
     }
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnZoneRowOption" + id);
     var originalBtnHtml = btn.html();
     btn.prop("disabled", true);
     btn.html("<img src='/img/loader-small.gif'/>");
 
     HTTPRequest({
-        url: "api/zones/resync?zone=" + encodeURIComponent(zone) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/resync?zone=" + encodeURIComponent(zone),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.prop("disabled", false);
@@ -2792,13 +2152,11 @@ function resyncZone(objBtn, zone) {
             return;
     }
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $(objBtn);
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/resync?zone=" + encodeURIComponent(zone) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/resync?zone=" + encodeURIComponent(zone),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");
@@ -2844,7 +2202,6 @@ function showAddZoneModal() {
     $("#txtAddZoneForwarderProxyUsername").val("");
     $("#txtAddZoneForwarderProxyPassword").val("");
 
-    $("#divAddZoneCatalogZone").hide();
     $("#divAddZoneInitializeForwarder").hide();
     $("#divAddZoneImportZoneFile").show();
     $("#divAddZoneUseSoaSerialDateScheme").show();
@@ -2864,67 +2221,6 @@ function showAddZoneModal() {
     setTimeout(function () {
         $("#txtAddZone").trigger("focus");
     }, 1000);
-
-    var currentValue = null;
-
-    if (sessionData.info.clusterInitialized)
-        currentValue = "cluster-catalog." + sessionData.info.clusterDomain;
-
-    loadCatalogZoneNames($("#optAddZoneCatalogZoneName"), currentValue, $("#divAddZoneAlert"), $("#divAddZoneCatalogZone"));
-}
-
-function loadCatalogZoneNames(jqDropDown, currentValue, divAlertPlaceholder, divCatalogZone) {
-    jqDropDown.prop("disabled", true);
-    jqDropDown.attr("hasItems", false);
-
-    if (currentValue == null)
-        currentValue = "";
-
-    if (currentValue.length == 0) {
-        jqDropDown.html("<option selected></option>");
-    }
-    else {
-        jqDropDown.html("<option></option><option selected>" + htmlEncode(currentValue) + "</option>");
-        jqDropDown.val(currentValue);
-    }
-
-    var node = $("#optZonesClusterNode").val();
-
-    HTTPRequest({
-        url: "api/zones/catalogs/list?node=" + encodeURIComponent(node),
-        token: sessionData.token,
-        success: function (responseJSON) {
-            loadCatalogZoneNamesFrom(responseJSON.response.catalogZoneNames, jqDropDown, currentValue);
-
-            if ((divCatalogZone != null) && (responseJSON.response.catalogZoneNames.length > 0))
-                divCatalogZone.show();
-        },
-        error: function () {
-            jqDropDown.prop("disabled", false);
-        },
-        invalidToken: function () {
-            jqDropDown.prop("disabled", false);
-            showPageLogin();
-        },
-        objAlertPlaceholder: divAlertPlaceholder
-    });
-}
-
-function loadCatalogZoneNamesFrom(catalogZoneNames, jqDropDown, currentValue) {
-    var optionsHtml;
-
-    if ((currentValue == null) || (currentValue.length == 0))
-        optionsHtml = "<option selected></option>";
-    else
-        optionsHtml = "<option></option>";
-
-    for (var i = 0; i < catalogZoneNames.length; i++) {
-        optionsHtml += "<option" + (catalogZoneNames[i] === currentValue ? " selected" : "") + ">" + htmlEncode(catalogZoneNames[i]) + "</option>";
-    }
-
-    jqDropDown.html(optionsHtml);
-    jqDropDown.prop("disabled", false);
-    jqDropDown.attr("hasItems", catalogZoneNames.length > 0);
 }
 
 function loadTsigKeyNames(jqDropDown, currentValue, divAlertPlaceholder) {
@@ -2941,10 +2237,8 @@ function loadTsigKeyNames(jqDropDown, currentValue, divAlertPlaceholder) {
         jqDropDown.val(currentValue);
     }
 
-    var node = $("#optZonesClusterNode").val();
-
     HTTPRequest({
-        url: "api/settings/getTsigKeyNames?node=" + encodeURIComponent(node),
+        url: "api/settings/getTsigKeyNames",
         token: sessionData.token,
         success: function (responseJSON) {
             loadTsigKeyNamesFrom(responseJSON.response.tsigKeyNames, jqDropDown, currentValue);
@@ -3015,29 +2309,23 @@ function addZone() {
 
     switch (type) {
         case "Primary":
-            var catalog = $("#optAddZoneCatalogZoneName").val();
             var useSoaSerialDateScheme = $("#chkAddZoneUseSoaSerialDateScheme").prop("checked");
 
-            parameters = "&catalog=" + encodeURIComponent(catalog) + "&useSoaSerialDateScheme=" + useSoaSerialDateScheme;
+            parameters = "&useSoaSerialDateScheme=" + useSoaSerialDateScheme;
             break;
 
         case "Secondary":
-            var catalog = $("#optAddZoneCatalogZoneName").val();
-
-            parameters = "&catalog=" + encodeURIComponent(catalog) + "&primaryNameServerAddresses=" + encodeURIComponent(cleanTextList($("#txtAddZonePrimaryNameServerAddresses").val()));
+            parameters = "&primaryNameServerAddresses=" + encodeURIComponent(cleanTextList($("#txtAddZonePrimaryNameServerAddresses").val()));
             parameters += "&zoneTransferProtocol=" + $("input[name=rdAddZoneZoneTransferProtocol]:checked").val();
             parameters += "&tsigKeyName=" + encodeURIComponent($("#optAddZoneTsigKeyName").val());
             parameters += "&validateZone=" + $("#chkAddZoneValidateZone").prop("checked");
             break;
 
         case "Stub":
-            var catalog = $("#optAddZoneCatalogZoneName").val();
-
-            parameters = "&catalog=" + encodeURIComponent(catalog) + "&primaryNameServerAddresses=" + encodeURIComponent(cleanTextList($("#txtAddZonePrimaryNameServerAddresses").val()));
+            parameters = "&primaryNameServerAddresses=" + encodeURIComponent(cleanTextList($("#txtAddZonePrimaryNameServerAddresses").val()));
             break;
 
         case "Forwarder":
-            var catalog = $("#optAddZoneCatalogZoneName").val();
             var initializeForwarder = $("#chkAddZoneInitializeForwarder").prop("checked");
 
             if (initializeForwarder) {
@@ -3052,7 +2340,7 @@ function addZone() {
 
                 var dnssecValidation = $("#chkAddZoneForwarderDnssecValidation").prop("checked");
 
-                parameters = "&catalog=" + encodeURIComponent(catalog) + "&protocol=" + protocol + "&forwarder=" + encodeURIComponent(forwarder) + "&dnssecValidation=" + dnssecValidation;
+                parameters = "&protocol=" + protocol + "&forwarder=" + encodeURIComponent(forwarder) + "&dnssecValidation=" + dnssecValidation;
 
                 if (forwarder !== "this-server") {
                     var proxyType = $("input[name=rdAddZoneForwarderProxyType]:checked").val();
@@ -3092,7 +2380,6 @@ function addZone() {
             break;
 
         case "SecondaryForwarder":
-        case "SecondaryCatalog":
             var primaryNameServerAddresses = cleanTextList($("#txtAddZonePrimaryNameServerAddresses").val());
             if ((primaryNameServerAddresses.length === 0) || (primaryNameServerAddresses === ",")) {
                 showAlert("warning", "Missing!", "Please enter at least one primary name server address to proceed.", divAddZoneAlert);
@@ -3107,9 +2394,8 @@ function addZone() {
 
         case "SecondaryRoot":
             type = "Secondary";
-            var catalog = $("#optAddZoneCatalogZoneName").val();
 
-            parameters = "&catalog=" + encodeURIComponent(catalog) + "&primaryNameServerAddresses=199.9.14.201,192.33.4.12,199.7.91.13,192.5.5.241,192.112.36.4,193.0.14.129,192.0.47.132,192.0.32.132,[2001:500:200::b],[2001:500:2::c],[2001:500:2d::d],[2001:500:2f::f],[2001:500:12::d0d],[2001:7fd::1],[2620:0:2830:202::132],[2620:0:2d0:202::132]";
+            parameters = "&primaryNameServerAddresses=199.9.14.201,192.33.4.12,199.7.91.13,192.5.5.241,192.112.36.4,193.0.14.129,192.0.47.132,192.0.32.132,[2001:500:200::b],[2001:500:2::c],[2001:500:2d::d],[2001:500:2f::f],[2001:500:12::d0d],[2001:7fd::1],[2620:0:2830:202::132],[2620:0:2d0:202::132]";
             parameters += "&zoneTransferProtocol=Tcp";
             parameters += "&validateZone=true";
             break;
@@ -3133,13 +2419,11 @@ function addZone() {
             break;
     }
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnAddZone");
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/create?zone=" + encodeURIComponent(zone) + "&type=" + type + parameters + "&node=" + encodeURIComponent(node),
+        url: "api/zones/create?zone=" + encodeURIComponent(zone) + "&type=" + type + parameters,
         token: sessionData.token,
         method: "POST",
         data: formData,
@@ -3186,8 +2470,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
     if (zoneFilterType == null)
         zoneFilterType = "";
 
-    var node = $("#optZonesClusterNode").val();
-
     var divViewZonesLoader = $("#divViewZonesLoader");
     var divViewZones = $("#divViewZones");
     var divEditZone = $("#divEditZone");
@@ -3197,7 +2479,7 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
     divViewZonesLoader.show();
 
     HTTPRequest({
-        url: "api/zones/records/get?domain=" + encodeURIComponent(zone) + "&zone=" + encodeURIComponent(zone) + "&listZone=true" + "&node=" + encodeURIComponent(node),
+        url: "api/zones/records/get?domain=" + encodeURIComponent(zone) + "&zone=" + encodeURIComponent(zone) + "&listZone=true",
         token: sessionData.token,
         success: function (responseJSON) {
             zone = responseJSON.response.zone.name;
@@ -3236,27 +2518,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
             else
                 status = "Enabled";
 
-            if (responseJSON.response.zone.catalog != null) {
-                $("#titleEditZoneCatalog").attr("class", "label label-default");
-                $("#titleEditZoneCatalog").text(responseJSON.response.zone.catalog);
-                $("#titleEditZoneCatalog").show();
-            }
-            else {
-                switch (responseJSON.response.zone.type) {
-                    case "Catalog":
-                    case "SecondaryCatalog":
-                        $("#titleEditZoneCatalog").attr("class", "label label-info");
-                        $("#titleEditZoneCatalog").text(zone);
-                        $("#titleEditZoneCatalog").show();
-                        break;
-
-                    default:
-                        $("#titleEditZoneCatalog").hide();
-                        $("#titleEditZoneCatalog").text("");
-                        break;
-                }
-            }
-
             var expiry = responseJSON.response.zone.expiry;
             if (expiry == null)
                 expiry = "&nbsp;";
@@ -3266,10 +2527,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
             switch (responseJSON.response.zone.type) {
                 case "SecondaryForwarder":
                     $("#titleEditZoneType").html("Secondary Forwarder");
-                    break;
-
-                case "SecondaryCatalog":
-                    $("#titleEditZoneType").html("Secondary Catalog");
                     break;
 
                 default:
@@ -3305,9 +2562,7 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
             switch (responseJSON.response.zone.type) {
                 case "Secondary":
                 case "SecondaryForwarder":
-                case "SecondaryCatalog":
                 case "Stub":
-                case "Catalog":
                     $("#btnEditZoneAddRecord").hide();
                     break;
 
@@ -3360,7 +2615,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
             switch (responseJSON.response.zone.type) {
                 case "Secondary":
                 case "SecondaryForwarder":
-                case "SecondaryCatalog":
                 case "Stub":
                     $("#btnZoneResync").show();
                     break;
@@ -3374,10 +2628,8 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
                 case "Primary":
                 case "Secondary":
                 case "SecondaryForwarder":
-                case "SecondaryCatalog":
                 case "Stub":
                 case "Forwarder":
-                case "Catalog":
                     $("#divOptionsMenu").show();
                     break;
 
@@ -3396,8 +2648,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
 
                 case "Secondary":
                 case "SecondaryForwarder":
-                case "SecondaryCatalog":
-                case "Catalog":
                     $("#lnkEditZoneFile").hide();
                     $("#lnkImportZone").hide();
                     $("#lnkExportZone").show();
@@ -3415,7 +2665,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
                 case "Secondary":
                 case "SecondaryForwarder":
                 case "Forwarder":
-                case "SecondaryCatalog":
                     $("#lnkZoneConvert").show();
                     break;
 
@@ -3439,10 +2688,8 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
                 case "Primary":
                 case "Secondary":
                 case "SecondaryForwarder":
-                case "SecondaryCatalog":
                 case "Stub":
                 case "Forwarder":
-                case "Catalog":
                     $("#lnkZoneOptions").show();
                     break;
 
@@ -3455,10 +2702,8 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
                 case "Primary":
                 case "Secondary":
                 case "SecondaryForwarder":
-                case "SecondaryCatalog":
                 case "Stub":
                 case "Forwarder":
-                case "Catalog":
                     $("#btnZonePermissions").show();
                     break;
 
@@ -3560,8 +2805,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
                     }
                 }
             }
-
-            $("#optEditZoneClusterNode").val(node);
 
             if (responseJSON.response.zone.nameIdn == null)
                 $("#titleEditZone").text(zone === "." ? "<root>" : zone);
@@ -4292,21 +3535,8 @@ function getZoneRecordRowHtml(index, zone, zoneType, record) {
     switch (zoneType) {
         case "Secondary":
         case "SecondaryForwarder":
-        case "SecondaryCatalog":
         case "Stub":
             hideActionButtons = true;
-            break;
-
-        case "Catalog":
-            switch (record.type) {
-                case "SOA":
-                    disableEnableDisableDeleteButtons = true;
-                    break;
-
-                default:
-                    hideActionButtons = true;
-                    break;
-            }
             break;
 
         default:
@@ -4530,10 +3760,8 @@ function loadAddRecordModalAppNames() {
     optAddEditRecordDataClassPath.html("");
     txtAddEditRecordDataData.val("");
 
-    var node = $("#optZonesClusterNode").val();
-
     HTTPRequest({
-        url: "api/apps/list?node=" + encodeURIComponent(node),
+        url: "api/apps/list",
         token: sessionData.token,
         success: function (responseJSON) {
             appsList = responseJSON.response.apps;
@@ -5263,14 +4491,12 @@ function addRecord() {
             break;
     }
 
-    var node = $("#optZonesClusterNode").val();
-
     formData = "zone=" + encodeURIComponent(zone) + "&domain=" + encodeURIComponent(domain) + "&type=" + encodeURIComponent(type) + "&ttl=" + ttl + "&overwrite=" + overwrite + "&comments=" + encodeURIComponent(comments) + "&expiryTtl=" + expiryTtl + formData;
 
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/records/add?node=" + encodeURIComponent(node),
+        url: "api/zones/records/add",
         token: sessionData.token,
         method: "POST",
         data: formData,
@@ -5393,7 +4619,6 @@ function showEditRecordModal(objBtn) {
 
     var zone = $("#titleEditZone").attr("data-zone");
     var zoneType = $("#titleEditZone").attr("data-zone-type");
-    var catalogZone = $("#titleEditZoneCatalog").text();
     var name = divData.attr("data-record-name");
     var type = divData.attr("data-record-type");
     var ttl = divData.attr("data-record-ttl");
@@ -5429,13 +4654,6 @@ function showEditRecordModal(objBtn) {
             break;
 
         case "NS":
-            if ((zoneType == "Primary") && (name == "@") && sessionData.info.clusterInitialized && (catalogZone == "cluster-catalog." + sessionData.info.clusterDomain)) {
-                $("#txtAddEditRecordName").prop("disabled", true);
-                $("#txtAddEditRecordDataNsNameServer").prop("disabled", true);
-                $("#txtAddEditRecordDataNsGlue").prop("disabled", true);
-                $("#txtAddEditRecordExpiryTtl").prop("disabled", true);
-            }
-
             $("#txtAddEditRecordDataNsNameServer").val(divData.attr("data-record-name-server"));
             $("#txtAddEditRecordDataNsGlue").val(divData.attr("data-record-glue").replace(/, /g, "\n"));
             break;
@@ -5460,10 +4678,7 @@ function showEditRecordModal(objBtn) {
 
             switch (zoneType) {
                 case "Primary":
-                    if (sessionData.info.clusterInitialized && (catalogZone == "cluster-catalog." + sessionData.info.clusterDomain))
-                        $("#txtEditRecordDataSoaPrimaryNameServer").prop("disabled", true);
-                    else
-                        $("#txtEditRecordDataSoaPrimaryNameServer").prop("disabled", false);
+                    $("#txtEditRecordDataSoaPrimaryNameServer").prop("disabled", false);
 
                     $("#txtAddEditRecordTtl").prop("disabled", false);
                     $("#txtEditRecordDataSoaResponsiblePerson").prop("disabled", false);
@@ -5471,12 +4686,6 @@ function showEditRecordModal(objBtn) {
 
                 case "Forwarder":
                     $("#txtAddEditRecordTtl").prop("disabled", true);
-                    $("#txtEditRecordDataSoaResponsiblePerson").prop("disabled", true);
-                    break;
-
-                case "Catalog":
-                    $("#txtAddEditRecordTtl").prop("disabled", true);
-                    $("#txtEditRecordDataSoaPrimaryNameServer").prop("disabled", true);
                     $("#txtEditRecordDataSoaResponsiblePerson").prop("disabled", true);
                     break;
 
@@ -6268,14 +5477,12 @@ function updateRecord() {
             break;
     }
 
-    var node = $("#optZonesClusterNode").val();
-
     formData = "zone=" + encodeURIComponent(zone) + "&type=" + encodeURIComponent(type) + "&domain=" + encodeURIComponent(domain) + "&newDomain=" + encodeURIComponent(newDomain) + "&ttl=" + ttl + "&disable=" + disable + "&comments=" + encodeURIComponent(comments) + "&expiryTtl=" + expiryTtl + formData;
 
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/records/update?node=" + encodeURIComponent(node),
+        url: "api/zones/records/update",
         token: sessionData.token,
         method: "POST",
         data: formData,
@@ -6334,8 +5541,6 @@ function updateRecordState(objBtn, disable) {
 
     if (disable && !confirm("Are you sure to disable the " + type + " record '" + domain + "'?"))
         return;
-
-    var node = $("#optZonesClusterNode").val();
 
     var formData = "zone=" + encodeURIComponent(zone) + "&type=" + encodeURIComponent(type) + "&domain=" + encodeURIComponent(domain) + "&ttl=" + ttl + "&disable=" + disable + "&comments=" + encodeURIComponent(comments) + "&expiryTtl=" + expiryTtl;
 
@@ -6459,7 +5664,7 @@ function updateRecordState(objBtn, disable) {
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/records/update?node=" + encodeURIComponent(node),
+        url: "api/zones/records/update",
         token: sessionData.token,
         method: "POST",
         data: formData,
@@ -6506,8 +5711,6 @@ function deleteRecord(objBtn) {
 
     if (!confirm("Are you sure to permanently delete the " + type + " record '" + domain + "'?"))
         return;
-
-    var node = $("#optZonesClusterNode").val();
 
     var formData = "zone=" + encodeURIComponent(zone) + "&domain=" + encodeURIComponent(domain) + "&type=" + encodeURIComponent(type);
 
@@ -6606,7 +5809,7 @@ function deleteRecord(objBtn) {
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/records/delete?node=" + encodeURIComponent(node),
+        url: "api/zones/records/delete",
         token: sessionData.token,
         method: "POST",
         data: formData,
@@ -6710,13 +5913,11 @@ function signPrimaryZone() {
             break;
     }
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnDnssecSignZone");
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/dnssec/sign?zone=" + encodeURIComponent(zone) + "&algorithm=" + algorithm + "&pemKskPrivateKey=" + encodeURIComponent(pemKskPrivateKey) + "&pemZskPrivateKey=" + encodeURIComponent(pemZskPrivateKey) + "&dnsKeyTtl=" + dnsKeyTtl + "&zskRolloverDays=" + zskRolloverDays + "&nxProof=" + nxProof + additionalParameters + "&node=" + encodeURIComponent(node),
+        url: "api/zones/dnssec/sign?zone=" + encodeURIComponent(zone) + "&algorithm=" + algorithm + "&pemKskPrivateKey=" + encodeURIComponent(pemKskPrivateKey) + "&pemZskPrivateKey=" + encodeURIComponent(pemZskPrivateKey) + "&dnsKeyTtl=" + dnsKeyTtl + "&zskRolloverDays=" + zskRolloverDays + "&nxProof=" + nxProof + additionalParameters,
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");
@@ -6776,13 +5977,11 @@ function unsignPrimaryZone() {
     var divDnssecUnsignZoneAlert = $("#divDnssecUnsignZoneAlert");
     var zone = $("#lblDnssecUnsignZoneZoneName").attr("data-zone");
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnDnssecUnsignZone");
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/dnssec/unsign?zone=" + encodeURIComponent(zone) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/dnssec/unsign?zone=" + encodeURIComponent(zone),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");
@@ -6837,12 +6036,10 @@ function showViewDsModal(zoneName) {
     divDnssecViewDsLoader.show();
     divDnssecViewDs.hide();
 
-    var node = $("#optZonesClusterNode").val();
-
     $("#modalDnssecViewDs").modal("show");
 
     HTTPRequest({
-        url: "api/zones/dnssec/viewDS?zone=" + encodeURIComponent(zoneName) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/dnssec/viewDS?zone=" + encodeURIComponent(zoneName),
         token: sessionData.token,
         success: function (responseJSON) {
             var tableHtmlRows = "";
@@ -6934,14 +6131,12 @@ function refreshDnssecProperties(divDnssecPropertiesLoader) {
     var divDnssecPropertiesNoteActiveBy = $("#divDnssecPropertiesNoteActiveBy");
     var divDnssecPropertiesNoteRetiredRevoked = $("#divDnssecPropertiesNoteRetiredRevoked");
 
-    var node = $("#optZonesClusterNode").val();
-
     divDnssecPropertiesNoteReadyBy.hide();
     divDnssecPropertiesNoteActiveBy.hide();
     divDnssecPropertiesNoteRetiredRevoked.hide();
 
     HTTPRequest({
-        url: "api/zones/dnssec/properties/get?zone=" + encodeURIComponent(zone) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/dnssec/properties/get?zone=" + encodeURIComponent(zone),
         token: sessionData.token,
         success: function (responseJSON) {
             var tableHtmlRows = "";
@@ -7095,12 +6290,10 @@ function updateDnssecPrivateKey(keyTag, objBtn) {
     var zone = $("#lblDnssecPropertiesZoneName").attr("data-zone");
     var rolloverDays = $("#txtDnssecPropertiesPrivateKeyAutomaticRollover" + id).val();
 
-    var node = $("#optZonesClusterNode").val();
-
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/dnssec/properties/updatePrivateKey?zone=" + encodeURIComponent(zone) + "&keyTag=" + keyTag + "&rolloverDays=" + rolloverDays + "&node=" + encodeURIComponent(node),
+        url: "api/zones/dnssec/properties/updatePrivateKey?zone=" + encodeURIComponent(zone) + "&keyTag=" + keyTag + "&rolloverDays=" + rolloverDays,
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");
@@ -7125,15 +6318,13 @@ function deleteDnssecPrivateKey(keyTag, id) {
     var divDnssecPropertiesAlert = $("#divDnssecPropertiesAlert");
     var zone = $("#lblDnssecPropertiesZoneName").attr("data-zone");
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnDnssecPropertiesDnsKeyRowOption" + id);
     var originalBtnHtml = btn.html();
     btn.prop("disabled", true);
     btn.html("<img src='/img/loader-small.gif'/>");
 
     HTTPRequest({
-        url: "api/zones/dnssec/properties/deletePrivateKey?zone=" + encodeURIComponent(zone) + "&keyTag=" + keyTag + "&node=" + encodeURIComponent(node),
+        url: "api/zones/dnssec/properties/deletePrivateKey?zone=" + encodeURIComponent(zone) + "&keyTag=" + keyTag,
         token: sessionData.token,
         success: function (responseJSON) {
             $("#trDnssecPropertiesPrivateKey" + id).remove();
@@ -7158,15 +6349,13 @@ function activateDnssecKskDnsKey(keyTag, id) {
     var divDnssecPropertiesAlert = $("#divDnssecPropertiesAlert");
     var zone = $("#lblDnssecPropertiesZoneName").attr("data-zone");
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnDnssecPropertiesDnsKeyRowOption" + id);
     var originalBtnHtml = btn.html();
     btn.prop("disabled", true);
     btn.html("<img src='/img/loader-small.gif'/>");
 
     HTTPRequest({
-        url: "api/zones/dnssec/properties/activateKskDnsKey?zone=" + encodeURIComponent(zone) + "&keyTag=" + keyTag + "&node=" + encodeURIComponent(node),
+        url: "api/zones/dnssec/properties/activateKskDnsKey?zone=" + encodeURIComponent(zone) + "&keyTag=" + keyTag,
         token: sessionData.token,
         success: function (responseJSON) {
             refreshDnssecProperties();
@@ -7191,15 +6380,13 @@ function rolloverDnssecDnsKey(keyTag, id) {
     var divDnssecPropertiesAlert = $("#divDnssecPropertiesAlert");
     var zone = $("#lblDnssecPropertiesZoneName").attr("data-zone");
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnDnssecPropertiesDnsKeyRowOption" + id);
     var originalBtnHtml = btn.html();
     btn.prop("disabled", true);
     btn.html("<img src='/img/loader-small.gif'/>");
 
     HTTPRequest({
-        url: "api/zones/dnssec/properties/rolloverDnsKey?zone=" + encodeURIComponent(zone) + "&keyTag=" + keyTag + "&node=" + encodeURIComponent(node),
+        url: "api/zones/dnssec/properties/rolloverDnsKey?zone=" + encodeURIComponent(zone) + "&keyTag=" + keyTag,
         token: sessionData.token,
         success: function (responseJSON) {
             refreshDnssecProperties();
@@ -7224,15 +6411,13 @@ function retireDnssecDnsKey(keyTag, id) {
     var divDnssecPropertiesAlert = $("#divDnssecPropertiesAlert");
     var zone = $("#lblDnssecPropertiesZoneName").attr("data-zone");
 
-    var node = $("#optZonesClusterNode").val();
-
     var btn = $("#btnDnssecPropertiesDnsKeyRowOption" + id);
     var originalBtnHtml = btn.html();
     btn.prop("disabled", true);
     btn.html("<img src='/img/loader-small.gif'/>");
 
     HTTPRequest({
-        url: "api/zones/dnssec/properties/retireDnsKey?zone=" + encodeURIComponent(zone) + "&keyTag=" + keyTag + "&node=" + encodeURIComponent(node),
+        url: "api/zones/dnssec/properties/retireDnsKey?zone=" + encodeURIComponent(zone) + "&keyTag=" + keyTag,
         token: sessionData.token,
         success: function (responseJSON) {
             refreshDnssecProperties();
@@ -7258,12 +6443,10 @@ function publishAllDnssecPrivateKeys(objBtn) {
     var divDnssecPropertiesAlert = $("#divDnssecPropertiesAlert");
     var zone = $("#lblDnssecPropertiesZoneName").attr("data-zone");
 
-    var node = $("#optZonesClusterNode").val();
-
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/dnssec/properties/publishAllPrivateKeys?zone=" + encodeURIComponent(zone) + "&node=" + encodeURIComponent(node),
+        url: "api/zones/dnssec/properties/publishAllPrivateKeys?zone=" + encodeURIComponent(zone),
         token: sessionData.token,
         success: function (responseJSON) {
             refreshDnssecProperties();
@@ -7314,12 +6497,10 @@ function addDnssecPrivateKey(objBtn) {
             break;
     }
 
-    var node = $("#optZonesClusterNode").val();
-
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/dnssec/properties/addPrivateKey?zone=" + encodeURIComponent(zone) + "&keyType=" + keyType + "&algorithm=" + algorithm + "&pemPrivateKey=" + encodeURIComponent(pemPrivateKey) + "&rolloverDays=" + rolloverDays + additionalParameters + "&node=" + encodeURIComponent(node),
+        url: "api/zones/dnssec/properties/addPrivateKey?zone=" + encodeURIComponent(zone) + "&keyType=" + keyType + "&algorithm=" + algorithm + "&pemPrivateKey=" + encodeURIComponent(pemPrivateKey) + "&rolloverDays=" + rolloverDays + additionalParameters,
         token: sessionData.token,
         success: function (responseJSON) {
             $("#divDnssecPropertiesAddKey").collapse("hide");
@@ -7395,12 +6576,10 @@ function changeDnssecNxProof(objBtn) {
     if (!confirm("Are you sure you want to change the proof of non-existence options for the zone?"))
         return;
 
-    var node = $("#optZonesClusterNode").val();
-
     btn.button("loading");
 
     HTTPRequest({
-        url: apiUrl + "&node=" + encodeURIComponent(node),
+        url: apiUrl,
         token: sessionData.token,
         success: function (responseJSON) {
             btn.attr("data-nx-proof", nxProof);
@@ -7437,12 +6616,10 @@ function updateDnssecDnsKeyTtl(objBtn) {
     var zone = $("#lblDnssecPropertiesZoneName").attr("data-zone");
     var ttl = $("#txtDnssecPropertiesDnsKeyTtl").val();
 
-    var node = $("#optZonesClusterNode").val();
-
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/zones/dnssec/properties/updateDnsKeyTtl?zone=" + encodeURIComponent(zone) + "&ttl=" + ttl + "&node=" + encodeURIComponent(node),
+        url: "api/zones/dnssec/properties/updateDnsKeyTtl?zone=" + encodeURIComponent(zone) + "&ttl=" + ttl,
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");

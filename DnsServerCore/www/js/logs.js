@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 $(function () {
     $(".stats-panel").on("click", "a", function () {
-        showQueryLogs(null, null, null, $(this).attr("data-rcode"), $(this).attr("data-response-type"));
+        showQueryLogs(null, null, $(this).attr("data-rcode"), $(this).attr("data-response-type"));
         return false;
     });
 
@@ -98,28 +98,11 @@ function refreshLogsTab() {
         refreshQueryLogsTab();
 }
 
-function logsClusterNodeChanged() {
-    if ($("#logsTabListLogViewer").hasClass("active")) {
-        if ($("#divLogViewer").is(":visible"))
-            refreshLogFilesList($("#txtLogViewerTitle").text());
-        else
-            refreshLogFilesList();
-    }
-    else if ($("#logsTabListQueryLogs").hasClass("active")) {
-        refreshQueryLogsTab();
-
-        if ($("#divQueryLogsTable").is(":visible"))
-            queryLogs();
-    }
-}
-
 function refreshLogFilesList(selectedFileName) {
     var lstLogFiles = $("#lstLogFiles");
 
-    var node = $("#optLogsClusterNode").val();
-
     HTTPRequest({
-        url: "api/logs/list?node=" + encodeURIComponent(node),
+        url: "api/logs/list",
         token: sessionData.token,
         success: function (responseJSON) {
             var logFiles = responseJSON.response.logFiles;
@@ -168,14 +151,12 @@ function viewLog(logFile) {
 
     txtLogViewerTitle.text(logFile);
 
-    var node = $("#optLogsClusterNode").val();
-
     preLogViewerBody.hide();
     divLogViewerLoader.show();
     divLogViewer.show();
 
     HTTPRequest({
-        url: "api/logs/download?fileName=" + encodeURIComponent(logFile) + "&limit=2" + "&node=" + encodeURIComponent(node),
+        url: "api/logs/download?fileName=" + encodeURIComponent(logFile) + "&limit=2",
         token: sessionData.token,
         isTextResponse: true,
         success: function (response) {
@@ -193,7 +174,6 @@ function viewLog(logFile) {
 
 function downloadLog(objBtn) {
     var logFile = $("#txtLogViewerTitle").text();
-    var node = $("#optLogsClusterNode").val();
 
     var btn = $(objBtn);
     btn.button("loading");
@@ -204,7 +184,7 @@ function downloadLog(objBtn) {
         success: function (responseJSON) {
             btn.button("reset");
 
-            window.open("api/logs/download?token=" + responseJSON.response.token + "&fileName=" + encodeURIComponent(logFile) + "&node=" + encodeURIComponent(node) + "&ts=" + (new Date().getTime()), "_blank");
+            window.open("api/logs/download?token=" + responseJSON.response.token + "&fileName=" + encodeURIComponent(logFile) + "&ts=" + (new Date().getTime()), "_blank");
         },
         error: function () {
             btn.button("reset");
@@ -222,13 +202,11 @@ function deleteLog() {
     if (!confirm("Are you sure you want to permanently delete the log file '" + logFile + "'?"))
         return;
 
-    var node = $("#optLogsClusterNode").val();
-
     var btn = $("#btnDeleteLog");
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/logs/delete?log=" + encodeURIComponent(logFile) + "&node=" + encodeURIComponent(node),
+        url: "api/logs/delete?log=" + encodeURIComponent(logFile),
         token: sessionData.token,
         success: function (responseJSON) {
             refreshLogFilesList();
@@ -252,10 +230,8 @@ function deleteAllLogs() {
     if (!confirm("Are you sure you want to permanently delete all log files?"))
         return;
 
-    var node = $("#optLogsClusterNode").val();
-
     HTTPRequest({
-        url: "api/logs/deleteAll?node=" + encodeURIComponent(node),
+        url: "api/logs/deleteAll",
         token: sessionData.token,
         success: function (responseJSON) {
             refreshLogFilesList();
@@ -274,10 +250,8 @@ function deleteAllStats() {
     if (!confirm("Are you sure you want to permanently delete all stats files?"))
         return;
 
-    var node = $("#optLogsClusterNode").val();
-
     HTTPRequest({
-        url: "api/dashboard/stats/deleteAll?node=" + encodeURIComponent(node),
+        url: "api/dashboard/stats/deleteAll",
         token: sessionData.token,
         success: function (responseJSON) {
             showAlert("success", "Stats Deleted!", "All stats files were deleted successfully.");
@@ -442,8 +416,6 @@ function queryLogs(pageNumber, liveUpdate) {
     var qtype = $("#txtQueryLogQType").val();
     var qclass = $("#optQueryLogQClass").val();
 
-    var node = $("#optLogsClusterNode").val();
-
     if (!liveUpdate) {
         divQueryLogsTable.hide();
         divQueryLogsLoader.show();
@@ -454,8 +426,7 @@ function queryLogs(pageNumber, liveUpdate) {
     HTTPRequest({
         url: "api/logs/query?name=" + encodeURIComponent(name) + "&classPath=" + encodeURIComponent(classPath) + "&pageNumber=" + pageNumber + "&entriesPerPage=" + entriesPerPage + "&descendingOrder=" + descendingOrder +
             "&start=" + encodeURIComponent(start) + "&end=" + encodeURIComponent(end) + "&clientIpAddress=" + encodeURIComponent(clientIpAddress) + "&protocol=" + protocol + "&responseType=" + responseType + "&rcode=" + rcode +
-            "&qname=" + encodeURIComponent(qname) + "&qtype=" + qtype + "&qclass=" + qclass +
-            "&node=" + encodeURIComponent(node),
+            "&qname=" + encodeURIComponent(qname) + "&qtype=" + qtype + "&qclass=" + qclass,
         token: sessionData.token,
         success: function (responseJSON) {
             var tableHtml = "";
@@ -527,7 +498,7 @@ function queryLogs(pageNumber, liveUpdate) {
                     htmlEncode(responseJSON.response.entries[i].answer) +
                     "</td><td align=\"right\"><div class=\"dropdown\"><a href=\"#\" id=\"btnQueryLogsRowOption" + i + "\" class=\"dropdown-toggle\" data-toggle=\"dropdown\" aria-haspopup=\"true\" aria-expanded=\"true\"><span class=\"glyphicon glyphicon-option-vertical\" aria-hidden=\"true\"></span></a><ul class=\"dropdown-menu dropdown-menu-right\">";
 
-                tableHtml += "<li><a href=\"#\" data-id=\"" + i + "\" data-domain=\"" + htmlEncode(responseJSON.response.entries[i].qname) + "\" onclick=\"queryDnsServer($(this).attr('data-domain'), '" + responseJSON.response.entries[i].qtype + "', '" + node + "'); return false;\">Query DNS Server</a></li>";
+                tableHtml += "<li><a href=\"#\" data-id=\"" + i + "\" data-domain=\"" + htmlEncode(responseJSON.response.entries[i].qname) + "\" onclick=\"queryDnsServer($(this).attr('data-domain'), '" + responseJSON.response.entries[i].qtype + "'); return false;\">Query DNS Server</a></li>";
 
                 switch (responseJSON.response.entries[i].responseType.toLowerCase()) {
                     case "blocked":
@@ -626,7 +597,7 @@ function queryLogs(pageNumber, liveUpdate) {
     });
 }
 
-function showQueryLogs(domain, clientIp, node, rcode, responseType) {
+function showQueryLogs(domain, clientIp, rcode, responseType) {
     $("#frmQueryLogs").trigger("reset");
     resetQueryLogsForm();
 
@@ -635,9 +606,6 @@ function showQueryLogs(domain, clientIp, node, rcode, responseType) {
 
     if (clientIp != null)
         $("#txtQueryLogClientIpAddress").val(clientIp);
-
-    if ((node != null) && (node != "cluster"))
-        $("#optLogsClusterNode").val(node);
 
     if (rcode != null)
         $("#optQueryLogsResponseCode").val(rcode);
@@ -693,8 +661,6 @@ function exportQueryLogsCsv(objBtn) {
     var qtype = $("#txtQueryLogQType").val();
     var qclass = $("#optQueryLogQClass").val();
 
-    var node = $("#optLogsClusterNode").val();
-
     var btn = $(objBtn);
     btn.button("loading");
 
@@ -706,8 +672,7 @@ function exportQueryLogsCsv(objBtn) {
 
             window.open("api/logs/export?token=" + responseJSON.response.token + "&name=" + encodeURIComponent(name) + "&classPath=" + encodeURIComponent(classPath) +
                 "&start=" + encodeURIComponent(start) + "&end=" + encodeURIComponent(end) + "&clientIpAddress=" + encodeURIComponent(clientIpAddress) +
-                "&protocol=" + protocol + "&responseType=" + responseType + "&rcode=" + rcode + "&qname=" + encodeURIComponent(qname) + "&qtype=" + qtype + "&qclass=" + qclass +
-                "&node=" + encodeURIComponent(node)
+                "&protocol=" + protocol + "&responseType=" + responseType + "&rcode=" + rcode + "&qname=" + encodeURIComponent(qname) + "&qtype=" + qtype + "&qclass=" + qclass
                 , "_blank");
         },
         error: function () {

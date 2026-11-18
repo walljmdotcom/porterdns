@@ -87,7 +87,6 @@
 		<None Remove="www\js\auth.js" />
 		<None Remove="www\js\bootstrap.min.js" />
 		<None Remove="www\js\Chart.min.js" />
-		<None Remove="www\js\cluster.js" />
 		<None Remove="www\js\common.js" />
 		<None Remove="www\js\dhcp.js" />
 		<None Remove="www\js\dnsclient.js" />
@@ -225,9 +224,6 @@
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</Content>
 		<Content Include="www\js\Chart.min.js">
-			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-		</Content>
-		<Content Include="www\js\cluster.js">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</Content>
 		<Content Include="www\js\common.js">

@@ -390,23 +390,6 @@ namespace DnsServerCore.Dns.Zones
 
         #endregion
 
-        #region catalog zones
-
-        protected IEnumerable<KeyValuePair<string, string>> EnumerateCatalogMemberZones(DnsServer dnsServer)
-        {
-            List<string> subDomains = new List<string>();
-            dnsServer.AuthZoneManager.ListSubDomains("zones." + _name, subDomains);
-
-            foreach (string subDomain in subDomains)
-            {
-                IReadOnlyList<DnsResourceRecord> ptrRecords = dnsServer.AuthZoneManager.GetRecords(_name, subDomain + ".zones." + _name, DnsResourceRecordType.PTR);
-                if (ptrRecords.Count > 0)
-                    yield return new KeyValuePair<string, string>((ptrRecords[0].RDATA as DnsPTRRecordData).Domain, ptrRecords[0].Name);
-            }
-        }
-
-        #endregion
-
         #region DNSSEC
 
         internal IReadOnlyList<DnsResourceRecord> SignAllRRSets()

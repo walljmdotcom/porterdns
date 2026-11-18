@@ -295,10 +295,6 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DNS application '" + name + "' was installed successfully from: " + url);
 
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
-
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
 
                 jsonWriter.WritePropertyName("installedApp");
@@ -323,10 +319,6 @@ namespace DnsServerCore
                 DnsApplication application = await _dnsWebService._dnsServer.DnsApplicationManager.DownloadAndUpdateAppAsync(name, new Uri(url));
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DNS application '" + name + "' was updated successfully from: " + url);
-
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
 
@@ -361,10 +353,6 @@ namespace DnsServerCore
                         DnsApplication application = await _dnsWebService._dnsServer.DnsApplicationManager.InstallApplicationAsync(name, fS);
 
                         _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DNS application '" + name + "' was installed successfully.");
-
-                        //trigger cluster update
-                        if (_dnsWebService._clusterManager.ClusterInitialized)
-                            _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
 
                         Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
 
@@ -413,10 +401,6 @@ namespace DnsServerCore
 
                         _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DNS application '" + name + "' was updated successfully.");
 
-                        //trigger cluster update
-                        if (_dnsWebService._clusterManager.ClusterInitialized)
-                            _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
-
                         Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
 
                         jsonWriter.WritePropertyName("updatedApp");
@@ -449,10 +433,6 @@ namespace DnsServerCore
 
                 await _dnsWebService._dnsServer.DnsApplicationManager.UninstallApplicationAsync(name);
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DNS application '" + name + "' was uninstalled successfully.");
-
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
             }
 
             public async Task GetAppConfigAsync(HttpContext context)
@@ -499,10 +479,6 @@ namespace DnsServerCore
                 await application.SetConfigAsync(config);
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DNS application '" + name + "' app config was saved successfully.");
-
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
             }
 
             #endregion

@@ -73,7 +73,6 @@ The following is a list of RFCs that Technitium DNS Server implements.
 | RFC 9156 | DNS Query Name Minimisation to Improve Privacy
 | RFC 9250 | DNS over Dedicated QUIC Connections 
 | RFC 9276 | Guidance for NSEC3 Parameter Settings
-| RFC 9432 | DNS Catalog Zones
 | RFC 9520 | Negative Caching of DNS Resolution Failures
 | RFC 9460 | Service Binding and Parameter Specification via the DNS (SVCB and HTTPS Resource Records) 
 | RFC 9609 | Initializing a DNS Resolver with Priming Queries

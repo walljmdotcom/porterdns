@@ -54,8 +54,7 @@ namespace DnsServerCore.Dns.Zones
         None = 0,
         ZoneNameServers = 1,
         SpecifiedNameServers = 2,
-        BothZoneAndSpecifiedNameServers = 3,
-        SeparateNameServersForCatalogAndMemberZones = 4
+        BothZoneAndSpecifiedNameServers = 3
     }
 
     public enum AuthZoneUpdate : byte
@@ -74,11 +73,6 @@ namespace DnsServerCore.Dns.Zones
         protected readonly DnsServer _dnsServer;
         protected DateTime _lastModified;
 
-        string _catalogZoneName;
-        bool _overrideCatalogQueryAccess;
-        bool _overrideCatalogZoneTransfer;
-        bool _overrideCatalogNotify;
-
         protected AuthZoneQueryAccess _queryAccess;
         IReadOnlyCollection<NetworkAccessControl> _queryAccessNetworkACL;
 
@@ -89,7 +83,6 @@ namespace DnsServerCore.Dns.Zones
 
         AuthZoneNotify _notify;
         IReadOnlyCollection<IPAddress> _notifyNameServers;
-        IReadOnlyCollection<IPAddress> _notifySecondaryCatalogNameServers;
 
         AuthZoneUpdate _update;
         IReadOnlyCollection<NetworkAccessControl> _updateNetworkACL;
@@ -113,9 +106,6 @@ namespace DnsServerCore.Dns.Zones
         uint _recordExpiryTimerTtl;
         bool _recordExpiryTimerRunning;
 
-        CatalogZone _catalogZone;
-        SecondaryCatalogZone _secondaryCatalogZone;
-
         #endregion
 
         #region constructor
@@ -124,11 +114,6 @@ namespace DnsServerCore.Dns.Zones
             : base(zoneInfo)
         {
             _dnsServer = dnsServer;
-
-            _catalogZoneName = zoneInfo.CatalogZoneName;
-            _overrideCatalogQueryAccess = zoneInfo.OverrideCatalogQueryAccess;
-            _overrideCatalogZoneTransfer = zoneInfo.OverrideCatalogZoneTransfer;
-            _overrideCatalogNotify = zoneInfo.OverrideCatalogNotify;
 
             _queryAccess = zoneInfo.QueryAccess;
             _queryAccessNetworkACL = zoneInfo.QueryAccessNetworkACL;
@@ -144,7 +129,6 @@ namespace DnsServerCore.Dns.Zones
 
             _notify = zoneInfo.Notify;
             _notifyNameServers = zoneInfo.NotifyNameServers;
-            _notifySecondaryCatalogNameServers = zoneInfo.NotifySecondaryCatalogNameServers;
 
             _update = zoneInfo.Update;
             _updateNetworkACL = zoneInfo.UpdateNetworkACL;
@@ -221,9 +205,6 @@ namespace DnsServerCore.Dns.Zones
 
             ApexZone apexZone = this;
 
-            if ((apexZone.CatalogZone is not null) && !apexZone.OverrideCatalogNotify)
-                apexZone = apexZone.CatalogZone;
-
             List<string> notifiedNameServers = new List<string>();
 
             async Task NotifyZoneNameServersAsync()
@@ -286,15 +267,6 @@ namespace DnsServerCore.Dns.Zones
                 return Task.CompletedTask;
             }
 
-            Task NotifySecondaryCatalogNameServersAsync()
-            {
-                IReadOnlyCollection<IPAddress> secondaryCatalogNameServers = apexZone._notifySecondaryCatalogNameServers;
-                if (secondaryCatalogNameServers is not null)
-                    return NotifyNameServersAsync(secondaryCatalogNameServers);
-
-                return Task.CompletedTask;
-            }
-
             async Task NotifyNameServersAsync(IReadOnlyCollection<IPAddress> nameServerIpAddresses)
             {
                 List<Task> tasks = new List<Task>();
@@ -340,14 +312,6 @@ namespace DnsServerCore.Dns.Zones
                                 Task t2 = NotifySpecifiedNameServersAsync();
 
                                 await Task.WhenAll(t1, t2);
-                                break;
-
-                            case AuthZoneNotify.SeparateNameServersForCatalogAndMemberZones:
-                                if (this is CatalogZone)
-                                    await NotifySecondaryCatalogNameServersAsync();
-                                else
-                                    await NotifySpecifiedNameServersAsync();
-
                                 break;
                         }
 
@@ -485,9 +449,6 @@ namespace DnsServerCore.Dns.Zones
                 return;
 
             ApexZone apexZone = this;
-
-            if ((apexZone.CatalogZone is not null) && !apexZone.OverrideCatalogNotify)
-                apexZone = apexZone.CatalogZone;
 
             if (apexZone._notify == AuthZoneNotify.None)
             {
@@ -900,102 +861,6 @@ namespace DnsServerCore.Dns.Zones
 
         #endregion
 
-        #region catalog zone
-
-        private IReadOnlyCollection<NetworkAccessControl> GetQueryAccessACL()
-        {
-            switch (_queryAccess)
-            {
-                case AuthZoneQueryAccess.Allow:
-                    return [
-                                new NetworkAccessControl(IPAddress.Any, 0),
-                                new NetworkAccessControl(IPAddress.IPv6Any, 0)
-                           ];
-
-                case AuthZoneQueryAccess.AllowOnlyPrivateNetworks:
-                    return [
-                                new NetworkAccessControl(IPAddress.Parse("127.0.0.0"), 8),
-                                new NetworkAccessControl(IPAddress.Parse("10.0.0.0"), 8),
-                                new NetworkAccessControl(IPAddress.Parse("100.64.0.0"), 10),
-                                new NetworkAccessControl(IPAddress.Parse("169.254.0.0"), 16),
-                                new NetworkAccessControl(IPAddress.Parse("172.16.0.0"), 12),
-                                new NetworkAccessControl(IPAddress.Parse("192.168.0.0"), 16),
-                                new NetworkAccessControl(IPAddress.Parse("2000::"), 3, true),
-                                new NetworkAccessControl(IPAddress.IPv6Any, 0)
-                           ];
-
-                case AuthZoneQueryAccess.AllowOnlyZoneNameServers:
-                    return [
-                                new NetworkAccessControl(IPAddress.Parse("224.0.0.0"), 32)
-                           ];
-
-                case AuthZoneQueryAccess.UseSpecifiedNetworkACL:
-                    return _queryAccessNetworkACL;
-
-                case AuthZoneQueryAccess.AllowZoneNameServersAndUseSpecifiedNetworkACL:
-                    if (_queryAccessNetworkACL is null)
-                    {
-                        return [
-                                    new NetworkAccessControl(IPAddress.Parse("224.0.0.0"), 32)
-                                ];
-                    }
-
-                    return [
-                                new NetworkAccessControl(IPAddress.Parse("224.0.0.0"), 32),
-                                .._queryAccessNetworkACL
-                           ];
-
-                case AuthZoneQueryAccess.Deny:
-                default:
-                    return [
-                                new NetworkAccessControl(IPAddress.Parse("127.0.0.0"), 8),
-                                new NetworkAccessControl(IPAddress.Parse("::1"), 128)
-                           ];
-            }
-        }
-
-        private IReadOnlyCollection<NetworkAccessControl> GetZoneTranferACL()
-        {
-            switch (_zoneTransfer)
-            {
-                case AuthZoneTransfer.Allow:
-                    return [
-                                new NetworkAccessControl(IPAddress.Any, 0),
-                                new NetworkAccessControl(IPAddress.IPv6Any, 0)
-                           ];
-
-                case AuthZoneTransfer.AllowOnlyZoneNameServers:
-                    return [
-                                new NetworkAccessControl(IPAddress.Parse("224.0.0.0"), 32)
-                           ];
-
-                case AuthZoneTransfer.UseSpecifiedNetworkACL:
-                    return _zoneTransferNetworkACL;
-
-                case AuthZoneTransfer.AllowZoneNameServersAndUseSpecifiedNetworkACL:
-                    if (_zoneTransferNetworkACL is null)
-                    {
-                        return [
-                                    new NetworkAccessControl(IPAddress.Parse("224.0.0.0"), 32)
-                                ];
-                    }
-
-                    return [
-                                new NetworkAccessControl(IPAddress.Parse("224.0.0.0"), 32),
-                                .._zoneTransferNetworkACL
-                           ];
-
-                case AuthZoneTransfer.Deny:
-                default:
-                    return [
-                                new NetworkAccessControl(IPAddress.Any, 0, true),
-                                new NetworkAccessControl(IPAddress.IPv6Any, 0, true)
-                           ];
-            }
-        }
-
-        #endregion
-
         #region public
 
         public uint GetZoneSoaSerial()
@@ -1195,63 +1060,8 @@ namespace DnsServerCore.Dns.Zones
 
         #region properties
 
-        public override bool Disabled
-        {
-            get { return base.Disabled; }
-            set
-            {
-                if (base.Disabled == value)
-                    return;
-
-                base.Disabled = value; //set value early to be able to use it for setting catalog properties
-
-                CatalogZone catalogZone = CatalogZone;
-                if (catalogZone is not null)
-                {
-                    if (value)
-                        _dnsServer.AuthZoneManager.RemoveCatalogMemberZone(new AuthZoneInfo(this), true); //remove catalog zone membership without removing it from zone's options
-                    else
-                        _dnsServer.AuthZoneManager.AddCatalogMemberZone(_catalogZoneName, new AuthZoneInfo(this), true); //add catalog zone membership
-                }
-            }
-        }
-
         public DateTime LastModified
         { get { return _lastModified; } }
-
-        public virtual string CatalogZoneName
-        {
-            get { return _catalogZoneName; }
-            set
-            {
-                if (string.IsNullOrEmpty(value))
-                    _catalogZoneName = null;
-                else
-                    _catalogZoneName = value;
-
-                //reset
-                _catalogZone = null;
-                _secondaryCatalogZone = null;
-            }
-        }
-
-        public virtual bool OverrideCatalogQueryAccess
-        {
-            get { return _overrideCatalogQueryAccess; }
-            set { _overrideCatalogQueryAccess = value; }
-        }
-
-        public virtual bool OverrideCatalogZoneTransfer
-        {
-            get { return _overrideCatalogZoneTransfer; }
-            set { _overrideCatalogZoneTransfer = value; }
-        }
-
-        public virtual bool OverrideCatalogNotify
-        {
-            get { return _overrideCatalogNotify; }
-            set { _overrideCatalogNotify = value; }
-        }
 
         public virtual AuthZoneQueryAccess QueryAccess
         {
@@ -1259,24 +1069,6 @@ namespace DnsServerCore.Dns.Zones
             set
             {
                 _queryAccess = value;
-
-                //update catalog zone property
-                if (this is CatalogZone thisCatalogZone)
-                {
-                    //update global custom property
-                    thisCatalogZone.SetAllowQueryProperty(GetQueryAccessACL());
-                }
-                else if (!Disabled && ((this is PrimaryZone) || (this is SecondaryZone && this is not SecondaryForwarderZone) || (this is StubZone) || (this is ForwarderZone)))
-                {
-                    CatalogZone catalogZone = CatalogZone;
-                    if (catalogZone is not null)
-                    {
-                        if (_overrideCatalogQueryAccess)
-                            catalogZone.SetAllowQueryProperty(GetQueryAccessACL(), _name); //update member zone custom property
-                        else
-                            catalogZone.SetAllowQueryProperty(null, _name); //remove member zone custom property
-                    }
-                }
             }
         }
 
@@ -1300,24 +1092,6 @@ namespace DnsServerCore.Dns.Zones
             set
             {
                 _zoneTransfer = value;
-
-                //update catalog zone property
-                if (this is CatalogZone thisCatalogZone)
-                {
-                    //update global custom property
-                    thisCatalogZone.SetAllowTransferProperty(GetZoneTranferACL());
-                }
-                else if (!Disabled && ((this is PrimaryZone) || (this is SecondaryZone && this is not SecondaryForwarderZone)))
-                {
-                    CatalogZone catalogZone = CatalogZone;
-                    if (catalogZone is not null)
-                    {
-                        if (_overrideCatalogZoneTransfer)
-                            catalogZone.SetAllowTransferProperty(GetZoneTranferACL(), _name); //update member zone custom property
-                        else
-                            catalogZone.SetAllowTransferProperty(null, _name); //remove member zone custom property
-                    }
-                }
             }
         }
 
@@ -1346,24 +1120,6 @@ namespace DnsServerCore.Dns.Zones
                     throw new ArgumentOutOfRangeException(nameof(ZoneTransferTsigKeyNames), "Zone transfer TSIG key names cannot have more than 255 entries.");
                 else
                     _zoneTransferTsigKeyNames = value;
-
-                //update catalog zone property
-                if (this is CatalogZone thisCatalogZone)
-                {
-                    //update global custom property
-                    thisCatalogZone.SetZoneTransferTsigKeyNamesProperty(_zoneTransferTsigKeyNames);
-                }
-                else if (!Disabled && ((this is PrimaryZone) || (this is SecondaryZone && this is not SecondaryForwarderZone)))
-                {
-                    CatalogZone catalogZone = CatalogZone;
-                    if (catalogZone is not null)
-                    {
-                        if (_overrideCatalogZoneTransfer)
-                            catalogZone.SetZoneTransferTsigKeyNamesProperty(_zoneTransferTsigKeyNames, _name); //update member zone custom property
-                        else
-                            catalogZone.SetZoneTransferTsigKeyNamesProperty(null, _name); //remove member zone custom property
-                    }
-                }
             }
         }
 
@@ -1392,25 +1148,6 @@ namespace DnsServerCore.Dns.Zones
                     throw new ArgumentOutOfRangeException(nameof(NotifyNameServers), "Name server addresses cannot have more than 255 entries.");
                 else
                     _notifyNameServers = value;
-
-                lock (_notifyFailed)
-                {
-                    _notifyFailed.Clear();
-                }
-            }
-        }
-
-        public IReadOnlyCollection<IPAddress> NotifySecondaryCatalogNameServers
-        {
-            get { return _notifySecondaryCatalogNameServers; }
-            set
-            {
-                if ((value is null) || (value.Count == 0))
-                    _notifySecondaryCatalogNameServers = null;
-                else if (value.Count > byte.MaxValue)
-                    throw new ArgumentOutOfRangeException(nameof(NotifySecondaryCatalogNameServers), "Secondary Catalog name server addresses cannot have more than 255 entries.");
-                else
-                    _notifySecondaryCatalogNameServers = value;
 
                 lock (_notifyFailed)
                 {
@@ -1467,70 +1204,6 @@ namespace DnsServerCore.Dns.Zones
 
         public bool SyncFailed
         { get { return _syncFailed; } }
-
-        public CatalogZone CatalogZone
-        {
-            get
-            {
-                if (_catalogZoneName is null)
-                    return null;
-
-                if (_secondaryCatalogZone is not null)
-                    return null;
-
-                if (_catalogZone is null)
-                {
-                    if ((this is PrimaryZone) || (this is ForwarderZone))
-                    {
-                        ApexZone apexZone = _dnsServer.AuthZoneManager.GetApexZone(_catalogZoneName);
-                        if (apexZone is CatalogZone catalogZone)
-                            _catalogZone = catalogZone;
-                    }
-                    else if ((this is StubZone) || (this is SecondaryZone && this is not SecondaryForwarderZone))
-                    {
-                        ApexZone apexZone = _dnsServer.AuthZoneManager.GetApexZone(_catalogZoneName);
-                        if (apexZone is CatalogZone catalogZone)
-                            _catalogZone = catalogZone;
-                        else if (apexZone is SecondaryCatalogZone secondaryCatalogZone)
-                            _secondaryCatalogZone = secondaryCatalogZone;
-                    }
-                }
-
-                return _catalogZone;
-            }
-        }
-
-        public SecondaryCatalogZone SecondaryCatalogZone
-        {
-            get
-            {
-                if (_catalogZoneName is null)
-                    return null;
-
-                if (_catalogZone is not null)
-                    return null;
-
-                if (_secondaryCatalogZone is null)
-                {
-                    if (this is SecondaryZone)
-                    {
-                        ApexZone apexZone = _dnsServer.AuthZoneManager.GetApexZone(_catalogZoneName);
-                        if (apexZone is SecondaryCatalogZone secondaryCatalogZone)
-                            _secondaryCatalogZone = secondaryCatalogZone;
-                    }
-                    else if (this is StubZone)
-                    {
-                        ApexZone apexZone = _dnsServer.AuthZoneManager.GetApexZone(_catalogZoneName);
-                        if (apexZone is SecondaryCatalogZone secondaryCatalogZone)
-                            _secondaryCatalogZone = secondaryCatalogZone;
-                        else if (apexZone is CatalogZone catalogZone)
-                            _catalogZone = catalogZone;
-                    }
-                }
-
-                return _secondaryCatalogZone;
-            }
-        }
 
         #endregion
     }

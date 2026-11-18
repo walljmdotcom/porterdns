@@ -35,8 +35,6 @@ function refreshDhcpTab() {
 }
 
 function refreshDhcpLeases() {
-    var node = $("#optDhcpClusterNode").val();
-
     var divDhcpLeasesLoader = $("#divDhcpLeasesLoader");
     var divDhcpLeases = $("#divDhcpLeases");
 
@@ -44,7 +42,7 @@ function refreshDhcpLeases() {
     divDhcpLeasesLoader.show();
 
     HTTPRequest({
-        url: "api/dhcp/leases/list?node=" + encodeURIComponent(node),
+        url: "api/dhcp/leases/list",
         token: sessionData.token,
         success: function (responseJSON) {
             var dhcpLeases = responseJSON.response.leases;
@@ -87,15 +85,13 @@ function convertToReservedLease(id, scopeName, clientIdentifier) {
     if (!confirm("Are you sure you want to convert the dynamic lease to reserved lease?"))
         return;
 
-    var node = $("#optDhcpClusterNode").val();
-
     var btn = $("#btnDhcpLeaseRowOption" + id);
     var originalBtnHtml = btn.html();
     btn.prop("disabled", true);
     btn.html("<img src='/img/loader-small.gif'/>");
 
     HTTPRequest({
-        url: "api/dhcp/leases/convertToReserved?name=" + encodeURIComponent(scopeName) + "&clientIdentifier=" + encodeURIComponent(clientIdentifier) + "&node=" + encodeURIComponent(node),
+        url: "api/dhcp/leases/convertToReserved?name=" + encodeURIComponent(scopeName) + "&clientIdentifier=" + encodeURIComponent(clientIdentifier),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.prop("disabled", false);
@@ -124,15 +120,13 @@ function convertToDynamicLease(id, scopeName, clientIdentifier) {
     if (!confirm("Are you sure you want to convert the reserved lease to dynamic lease?"))
         return;
 
-    var node = $("#optDhcpClusterNode").val();
-
     var btn = $("#btnDhcpLeaseRowOption" + id);
     var originalBtnHtml = btn.html();
     btn.prop("disabled", true);
     btn.html("<img src='/img/loader-small.gif'/>");
 
     HTTPRequest({
-        url: "api/dhcp/leases/convertToDynamic?name=" + encodeURIComponent(scopeName) + "&clientIdentifier=" + encodeURIComponent(clientIdentifier) + "&node=" + encodeURIComponent(node),
+        url: "api/dhcp/leases/convertToDynamic?name=" + encodeURIComponent(scopeName) + "&clientIdentifier=" + encodeURIComponent(clientIdentifier),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.prop("disabled", false);
@@ -172,13 +166,11 @@ function showRemoveLeaseModal(index, scopeName, clientIdentifier) {
 function removeLease(objBtn, index, scopeName, clientIdentifier) {
     var divDhcpRemoveLeaseAlert = $("#divDhcpRemoveLeaseAlert");
 
-    var node = $("#optDhcpClusterNode").val();
-
     var btn = $(objBtn);
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/dhcp/leases/remove?name=" + encodeURIComponent(scopeName) + "&clientIdentifier=" + encodeURIComponent(clientIdentifier) + "&node=" + encodeURIComponent(node),
+        url: "api/dhcp/leases/remove?name=" + encodeURIComponent(scopeName) + "&clientIdentifier=" + encodeURIComponent(clientIdentifier),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");
@@ -213,9 +205,6 @@ function refreshDhcpScopes(checkDisplay) {
     if (checkDisplay && (divDhcpEditScope.css("display") != "none"))
         return;
 
-    var node = $("#optDhcpClusterNode").val();
-    $("#optDhcpClusterNode").prop("disabled", false);
-
     var divDhcpViewScopes = $("#divDhcpViewScopes");
     var divDhcpViewScopesLoader = $("#divDhcpViewScopesLoader");
 
@@ -224,7 +213,7 @@ function refreshDhcpScopes(checkDisplay) {
     divDhcpViewScopesLoader.show();
 
     HTTPRequest({
-        url: "api/dhcp/scopes/list?node=" + encodeURIComponent(node),
+        url: "api/dhcp/scopes/list",
         token: sessionData.token,
         success: function (responseJSON) {
             var dhcpScopes = responseJSON.response.scopes;
@@ -369,8 +358,6 @@ function showAddDhcpScope() {
 function showEditDhcpScope(scopeName) {
     clearDhcpScopeForm();
 
-    var node = $("#optDhcpClusterNode").val();
-
     $("#titleDhcpEditScope").html("Edit Scope");
     var divDhcpViewScopesLoader = $("#divDhcpViewScopesLoader");
     var divDhcpViewScopes = $("#divDhcpViewScopes");
@@ -381,7 +368,7 @@ function showEditDhcpScope(scopeName) {
     divDhcpViewScopesLoader.show();
 
     HTTPRequest({
-        url: "api/dhcp/scopes/get?name=" + encodeURIComponent(scopeName) + "&node=" + encodeURIComponent(node),
+        url: "api/dhcp/scopes/get?name=" + encodeURIComponent(scopeName),
         token: sessionData.token,
         success: function (responseJSON) {
             $("#txtDhcpScopeName").attr("data-name", responseJSON.response.name);
@@ -476,8 +463,6 @@ function showEditDhcpScope(scopeName) {
             $("#chkBlockLocallyAdministeredMacAddresses").prop("checked", responseJSON.response.blockLocallyAdministeredMacAddresses);
             $("#chkIgnoreClientIdentifierOption").prop("checked", responseJSON.response.ignoreClientIdentifierOption);
 
-            $("#optDhcpClusterNode").prop("disabled", true);
-
             divDhcpViewScopesLoader.hide();
             divDhcpEditScope.show();
         },
@@ -556,13 +541,11 @@ function saveDhcpScope() {
     var blockLocallyAdministeredMacAddresses = $("#chkBlockLocallyAdministeredMacAddresses").prop('checked');
     var ignoreClientIdentifierOption = $("#chkIgnoreClientIdentifierOption").prop('checked');
 
-    var node = $("#optDhcpClusterNode").val();
-
     var btn = $("#btnSaveDhcpScope");
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/dhcp/scopes/set?node=" + encodeURIComponent(node),
+        url: "api/dhcp/scopes/set",
         token: sessionData.token,
         method: "POST",
         data: "name=" + encodeURIComponent(name) + (newName == null ? "" : "&newName=" + encodeURIComponent(newName)) + "&startingAddress=" + encodeURIComponent(startingAddress) + "&endingAddress=" + encodeURIComponent(endingAddress) + "&subnetMask=" + encodeURIComponent(subnetMask) +
@@ -590,8 +573,6 @@ function disableDhcpScope(scopeName) {
     if (!confirm("Are you sure you want to disable the DHCP scope '" + scopeName + "'?"))
         return;
 
-    var node = $("#optDhcpClusterNode").val();
-
     var divDhcpViewScopesLoader = $("#divDhcpViewScopesLoader");
     var divDhcpViewScopes = $("#divDhcpViewScopes");
     var divDhcpEditScope = $("#divDhcpEditScope");
@@ -601,7 +582,7 @@ function disableDhcpScope(scopeName) {
     divDhcpViewScopesLoader.show();
 
     HTTPRequest({
-        url: "api/dhcp/scopes/disable?name=" + encodeURIComponent(scopeName) + "&node=" + encodeURIComponent(node),
+        url: "api/dhcp/scopes/disable?name=" + encodeURIComponent(scopeName),
         token: sessionData.token,
         success: function (responseJSON) {
             refreshDhcpScopes();
@@ -619,8 +600,6 @@ function disableDhcpScope(scopeName) {
 }
 
 function enableDhcpScope(scopeName) {
-    var node = $("#optDhcpClusterNode").val();
-
     var divDhcpViewScopesLoader = $("#divDhcpViewScopesLoader");
     var divDhcpViewScopes = $("#divDhcpViewScopes");
     var divDhcpEditScope = $("#divDhcpEditScope");
@@ -630,7 +609,7 @@ function enableDhcpScope(scopeName) {
     divDhcpViewScopesLoader.show();
 
     HTTPRequest({
-        url: "api/dhcp/scopes/enable?name=" + encodeURIComponent(scopeName) + "&node=" + encodeURIComponent(node),
+        url: "api/dhcp/scopes/enable?name=" + encodeURIComponent(scopeName),
         token: sessionData.token,
         success: function (responseJSON) {
             refreshDhcpScopes();
@@ -651,8 +630,6 @@ function deleteDhcpScope(index, scopeName) {
     if (!confirm("Are you sure you want to delete the DHCP scope '" + scopeName + "'?"))
         return;
 
-    var node = $("#optDhcpClusterNode").val();
-
     var divDhcpViewScopesLoader = $("#divDhcpViewScopesLoader");
     var divDhcpViewScopes = $("#divDhcpViewScopes");
     var divDhcpEditScope = $("#divDhcpEditScope");
@@ -662,7 +639,7 @@ function deleteDhcpScope(index, scopeName) {
     divDhcpViewScopesLoader.show();
 
     HTTPRequest({
-        url: "api/dhcp/scopes/delete?name=" + encodeURIComponent(scopeName) + "&node=" + encodeURIComponent(node),
+        url: "api/dhcp/scopes/delete?name=" + encodeURIComponent(scopeName),
         token: sessionData.token,
         success: function (responseJSON) {
             $("#trDhcpScopeRow" + index).remove();

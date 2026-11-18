@@ -456,18 +456,6 @@ namespace DnsServerCore.Dns.Zones
             }
         }
 
-        public override bool OverrideCatalogZoneTransfer
-        {
-            get { throw new InvalidOperationException(); }
-            set { throw new InvalidOperationException(); }
-        }
-
-        public override bool OverrideCatalogNotify
-        {
-            get { throw new InvalidOperationException(); }
-            set { throw new InvalidOperationException(); }
-        }
-
         public override AuthZoneQueryAccess QueryAccess
         {
             get { return base.QueryAccess; }
@@ -525,10 +513,6 @@ namespace DnsServerCore.Dns.Zones
 
                     _primaryNameServerAddresses = value;
                 }
-
-                //update catalog zone property
-                if (!Disabled)
-                    CatalogZone?.SetPrimaryAddressesProperty(_primaryNameServerAddresses, _name);
             }
         }
 

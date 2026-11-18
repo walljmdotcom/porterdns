@@ -18,7 +18,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 using DnsServerCore.Auth;
-using DnsServerCore.Cluster;
 using DnsServerCore.Dns;
 using DnsServerCore.Dns.Dnssec;
 using DnsServerCore.Dns.ResourceRecords;
@@ -227,7 +226,6 @@ namespace DnsServerCore
                                 {
                                     case AuthZoneType.Primary:
                                     case AuthZoneType.Forwarder:
-                                    case AuthZoneType.Catalog:
                                         jsonWriter.WriteBoolean("useSerialDateScheme", record.GetAuthSOARecordInfo().UseSoaSerialDateScheme);
                                         break;
                                 }
@@ -944,17 +942,6 @@ namespace DnsServerCore
                 {
                     case AuthZoneType.Primary:
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.Stub:
-                    case AuthZoneType.Forwarder:
-                    case AuthZoneType.SecondaryForwarder:
-                        jsonWriter.WriteString("catalog", zoneInfo.CatalogZoneName);
-                        break;
-                }
-
-                switch (zoneInfo.Type)
-                {
-                    case AuthZoneType.Primary:
-                    case AuthZoneType.Secondary:
                         jsonWriter.WriteString("dnssecStatus", zoneInfo.ApexZone.DnssecStatus.ToString());
                         jsonWriter.WriteBoolean("hasDnssecPrivateKeys", (zoneInfo.DnssecPrivateKeys is not null) && (zoneInfo.DnssecPrivateKeys.Count > 0));
                         break;
@@ -972,7 +959,6 @@ namespace DnsServerCore
                     case AuthZoneType.Secondary:
                     case AuthZoneType.Stub:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                         jsonWriter.WriteString("expiry", zoneInfo.Expiry);
                         jsonWriter.WriteBoolean("isExpired", zoneInfo.IsExpired);
                         jsonWriter.WriteBoolean("syncFailed", zoneInfo.SyncFailed);
@@ -984,7 +970,6 @@ namespace DnsServerCore
                     case AuthZoneType.Primary:
                     case AuthZoneType.Secondary:
                     case AuthZoneType.Forwarder:
-                    case AuthZoneType.Catalog:
                         string[] notifyFailed = zoneInfo.NotifyFailed;
 
                         jsonWriter.WriteBoolean("notifyFailed", notifyFailed.Length > 0);
@@ -1236,7 +1221,7 @@ namespace DnsServerCore
                 }
             }
 
-            private async Task<List<DnsResourceRecord>> ReadRecordsToImportFromAsync(string zoneName, AuthZoneType zoneType, string catalogZoneName, bool overwriteRecords, TextReader zoneFile)
+            private async Task<List<DnsResourceRecord>> ReadRecordsToImportFromAsync(string zoneName, TextReader zoneFile)
             {
                 List<DnsResourceRecord> records = await ZoneFile.ReadZoneFileFromAsync(zoneFile, zoneName, _dnsWebService._dnsServer.AuthZoneManager.DefaultRecordTtl);
                 List<DnsResourceRecord> newRecords = new List<DnsResourceRecord>(records.Count);
@@ -1387,67 +1372,6 @@ namespace DnsServerCore
                     }
                 }
 
-                //validate records
-                if ((zoneType == AuthZoneType.Primary) && _dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterCatalogZone(catalogZoneName))
-                {
-                    int nsCount = 0;
-
-                    foreach (DnsResourceRecord newRecord in newRecords)
-                    {
-                        switch (newRecord.Type)
-                        {
-                            case DnsResourceRecordType.NS:
-                                if (zoneName.Equals(newRecord.Name, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    NSRecordInfo recordInfo = newRecord.GetAuthNSRecordInfo();
-
-                                    if (recordInfo.Disabled)
-                                        throw new DnsWebServiceException("Cannot import disabled NS records for Primary zones that are members of the Cluster Catalog zone. These NS records are automatically managed by the Cluster and only their TTL values can be updated.");
-
-                                    if (recordInfo.GlueRecords is not null)
-                                        throw new DnsWebServiceException("Cannot import NS records with glue addresses for Primary zones that are members of the Cluster Catalog zone. These NS records are automatically managed by the Cluster and only their TTL values can be updated.");
-
-                                    string nsDomain = (newRecord.RDATA as DnsNSRecordData).NameServer;
-                                    bool found = false;
-
-                                    foreach (KeyValuePair<int, ClusterNode> clusterNode in _dnsWebService._clusterManager.ClusterNodes)
-                                    {
-                                        if (nsDomain.Equals(clusterNode.Value.Name, StringComparison.OrdinalIgnoreCase))
-                                        {
-                                            found = true;
-                                            break;
-                                        }
-                                    }
-
-                                    if (!found)
-                                        throw new DnsWebServiceException("Cannot import NS records for Primary zones that are members of the Cluster Catalog zone. These NS records are automatically managed by the Cluster and only their TTL values can be updated.");
-                                }
-
-                                nsCount++;
-                                break;
-
-                            case DnsResourceRecordType.SOA:
-                                DnsSOARecordData soa = newRecord.RDATA as DnsSOARecordData;
-
-                                if (!soa.PrimaryNameServer.Equals(_dnsWebService._dnsServer.ServerDomain, StringComparison.OrdinalIgnoreCase))
-                                    throw new DnsWebServiceException("Cannot import SOA record for Primary zones that are members of the Cluster Catalog zone. The SOA primary name server field must match the Cluster Primary node's domain name.");
-
-                                break;
-                        }
-                    }
-
-                    if (overwriteRecords)
-                    {
-                        if ((nsCount > 0) && (nsCount != _dnsWebService._clusterManager.ClusterNodes.Count)) //check attempt to replace NS records
-                            throw new DnsWebServiceException("Cannot import NS records for Primary zones that are members of the Cluster Catalog zone. These NS records are automatically managed by the Cluster and only their TTL values can be updated.");
-                    }
-                    else
-                    {
-                        if (nsCount > 0) //check attempt to add NS records
-                            throw new DnsWebServiceException("Cannot import NS records for Primary zones that are members of the Cluster Catalog zone. These NS records are automatically managed by the Cluster and only their TTL values can be updated.");
-                    }
-                }
-
                 return newRecords;
             }
 
@@ -1553,29 +1477,6 @@ namespace DnsServerCore
                 jsonWriter.WriteEndArray();
             }
 
-            public void ListCatalogZones(HttpContext context)
-            {
-                User sessionUser = _dnsWebService.GetSessionUser(context);
-
-                if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, sessionUser, PermissionFlag.View))
-                    throw new DnsWebServiceException("Access was denied.");
-
-                Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
-
-                IReadOnlyList<AuthZoneInfo> catalogZoneInfoList = _dnsWebService._dnsServer.AuthZoneManager.GetCatalogZones(delegate (AuthZoneInfo catalogZoneInfo)
-                {
-                    return !catalogZoneInfo.Disabled && _dnsWebService._authManager.IsPermitted(PermissionSection.Zones, catalogZoneInfo.Name, sessionUser, PermissionFlag.Modify);
-                });
-
-                jsonWriter.WritePropertyName("catalogZoneNames");
-                jsonWriter.WriteStartArray();
-
-                foreach (AuthZoneInfo catalogZoneInfo in catalogZoneInfoList)
-                    jsonWriter.WriteStringValue(catalogZoneInfo.Name);
-
-                jsonWriter.WriteEndArray();
-            }
-
             public async Task CreateZoneAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
@@ -1611,7 +1512,6 @@ namespace DnsServerCore
                 DnsClient.IsDomainNameValid(zoneName, true);
 
                 AuthZoneType type = request.GetQueryOrFormEnum("type", AuthZoneType.Primary);
-                string catalogZoneName = request.GetQueryOrForm("catalog", null);
 
                 //read records to import, if any
                 List<DnsResourceRecord> importRecords = null;
@@ -1624,7 +1524,7 @@ namespace DnsServerCore
                         {
                             using (TextReader zoneFile = new StreamReader(request.Form.Files[0].OpenReadStream()))
                             {
-                                importRecords = await ReadRecordsToImportFromAsync(zoneName, type, catalogZoneName, false, zoneFile);
+                                importRecords = await ReadRecordsToImportFromAsync(zoneName, zoneFile);
                             }
                         }
 
@@ -1640,18 +1540,6 @@ namespace DnsServerCore
                         {
                             bool useSoaSerialDateScheme = request.GetQueryOrForm("useSoaSerialDateScheme", bool.Parse, _dnsWebService._dnsServer.AuthZoneManager.UseSoaSerialDateScheme);
 
-                            AuthZoneInfo catalogZoneInfo = null;
-
-                            if (catalogZoneName is not null)
-                            {
-                                catalogZoneInfo = _dnsWebService._dnsServer.AuthZoneManager.GetAuthZoneInfo(catalogZoneName);
-                                if (catalogZoneInfo is null)
-                                    throw new DnsWebServiceException("No such Catalog zone was found: " + catalogZoneName);
-
-                                if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, catalogZoneInfo.Name, sessionUser, PermissionFlag.Modify))
-                                    throw new DnsWebServiceException("Access was denied to use Catalog zone: " + catalogZoneInfo.Name);
-                            }
-
                             zoneInfo = _dnsWebService._dnsServer.AuthZoneManager.CreatePrimaryZone(zoneName, useSoaSerialDateScheme);
                             if (zoneInfo is null)
                                 throw new DnsWebServiceException("Zone already exists: " + zoneName);
@@ -1661,15 +1549,6 @@ namespace DnsServerCore
                             _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
                             _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
                             _dnsWebService._authManager.SaveConfigFile();
-
-                            //add membership for catalog zone
-                            if (catalogZoneInfo is not null)
-                            {
-                                _dnsWebService._dnsServer.AuthZoneManager.AddCatalogMemberZone(catalogZoneInfo.Name, zoneInfo);
-
-                                if (_dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterCatalogZone(catalogZoneInfo.Name))
-                                    _dnsWebService._clusterManager.UpdateClusterRecordsFor(zoneInfo);
-                            }
 
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Authoritative Primary zone was created: " + zoneInfo.DisplayName);
                         }
@@ -1685,18 +1564,6 @@ namespace DnsServerCore
                             if (primaryZoneTransferProtocol == DnsTransportProtocol.Quic)
                                 DnsServer.ValidateQuicSupport();
 
-                            AuthZoneInfo catalogZoneInfo = null;
-
-                            if (catalogZoneName is not null)
-                            {
-                                catalogZoneInfo = _dnsWebService._dnsServer.AuthZoneManager.GetAuthZoneInfo(catalogZoneName);
-                                if (catalogZoneInfo is null)
-                                    throw new DnsWebServiceException("No such Catalog zone was found: " + catalogZoneName);
-
-                                if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, catalogZoneInfo.Name, sessionUser, PermissionFlag.Modify))
-                                    throw new DnsWebServiceException("Access was denied to use Catalog zone: " + catalogZoneInfo.Name);
-                            }
-
                             zoneInfo = await _dnsWebService._dnsServer.AuthZoneManager.CreateSecondaryZoneAsync(zoneName, primaryNameServerAddresses, primaryZoneTransferProtocol, primaryZoneTransferTsigKeyName, validateZone);
                             if (zoneInfo is null)
                                 throw new DnsWebServiceException("Zone already exists: " + zoneName);
@@ -1707,14 +1574,6 @@ namespace DnsServerCore
                             _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
                             _dnsWebService._authManager.SaveConfigFile();
 
-                            //add membership for catalog zone
-                            if (catalogZoneInfo is not null)
-                            {
-                                _dnsWebService._dnsServer.AuthZoneManager.AddCatalogMemberZone(catalogZoneInfo.Name, zoneInfo);
-
-                                zoneInfo.OverrideCatalogPrimaryNameServers = true; //always true for secondary member zones
-                            }
-
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Authoritative Secondary zone was created: " + zoneInfo.DisplayName);
                         }
                         break;
@@ -1722,18 +1581,6 @@ namespace DnsServerCore
                     case AuthZoneType.Stub:
                         {
                             string primaryNameServerAddresses = request.GetQueryOrForm("primaryNameServerAddresses", null);
-
-                            AuthZoneInfo catalogZoneInfo = null;
-
-                            if (catalogZoneName is not null)
-                            {
-                                catalogZoneInfo = _dnsWebService._dnsServer.AuthZoneManager.GetAuthZoneInfo(catalogZoneName);
-                                if (catalogZoneInfo is null)
-                                    throw new DnsWebServiceException("No such Catalog zone was found: " + catalogZoneName);
-
-                                if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, catalogZoneInfo.Name, sessionUser, PermissionFlag.Modify))
-                                    throw new DnsWebServiceException("Access was denied to use Catalog zone: " + catalogZoneInfo.Name);
-                            }
 
                             zoneInfo = await _dnsWebService._dnsServer.AuthZoneManager.CreateStubZoneAsync(zoneName, primaryNameServerAddresses);
                             if (zoneInfo is null)
@@ -1745,10 +1592,6 @@ namespace DnsServerCore
                             _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
                             _dnsWebService._authManager.SaveConfigFile();
 
-                            //add membership for catalog zone
-                            if (catalogZoneInfo is not null)
-                                _dnsWebService._dnsServer.AuthZoneManager.AddCatalogMemberZone(catalogZoneInfo.Name, zoneInfo);
-
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Stub zone was created: " + zoneInfo.DisplayName);
                         }
                         break;
@@ -1756,18 +1599,6 @@ namespace DnsServerCore
                     case AuthZoneType.Forwarder:
                         {
                             bool initializeForwarder = request.GetQueryOrForm("initializeForwarder", bool.Parse, true);
-
-                            AuthZoneInfo catalogZoneInfo = null;
-
-                            if (catalogZoneName is not null)
-                            {
-                                catalogZoneInfo = _dnsWebService._dnsServer.AuthZoneManager.GetAuthZoneInfo(catalogZoneName);
-                                if (catalogZoneInfo is null)
-                                    throw new DnsWebServiceException("No such Catalog zone was found: " + catalogZoneName);
-
-                                if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, catalogZoneInfo.Name, sessionUser, PermissionFlag.Modify))
-                                    throw new DnsWebServiceException("Access was denied to use Catalog zone: " + catalogZoneInfo.Name);
-                            }
 
                             if (initializeForwarder)
                             {
@@ -1812,10 +1643,6 @@ namespace DnsServerCore
                             _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
                             _dnsWebService._authManager.SaveConfigFile();
 
-                            //add membership for catalog zone
-                            if (catalogZoneInfo is not null)
-                                _dnsWebService._dnsServer.AuthZoneManager.AddCatalogMemberZone(catalogZoneInfo.Name, zoneInfo);
-
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Forwarder zone was created: " + zoneInfo.DisplayName);
                         }
                         break;
@@ -1840,45 +1667,6 @@ namespace DnsServerCore
                             _dnsWebService._authManager.SaveConfigFile();
 
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Secondary Forwarder zone was created: " + zoneInfo.DisplayName);
-                        }
-                        break;
-
-                    case AuthZoneType.Catalog:
-                        {
-                            zoneInfo = _dnsWebService._dnsServer.AuthZoneManager.CreateCatalogZone(zoneName);
-                            if (zoneInfo is null)
-                                throw new DnsWebServiceException("Zone already exists: " + zoneName);
-
-                            //set permissions
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SaveConfigFile();
-
-                            _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Catalog zone was created: " + zoneInfo.DisplayName);
-                        }
-                        break;
-
-                    case AuthZoneType.SecondaryCatalog:
-                        {
-                            string primaryNameServerAddresses = request.GetQueryOrForm("primaryNameServerAddresses");
-                            DnsTransportProtocol primaryZoneTransferProtocol = request.GetQueryOrFormEnum("zoneTransferProtocol", DnsTransportProtocol.Tcp);
-                            string primaryZoneTransferTsigKeyName = request.GetQueryOrForm("tsigKeyName", null);
-
-                            if (primaryZoneTransferProtocol == DnsTransportProtocol.Quic)
-                                DnsServer.ValidateQuicSupport();
-
-                            zoneInfo = _dnsWebService._dnsServer.AuthZoneManager.CreateSecondaryCatalogZone(zoneName, primaryNameServerAddresses, primaryZoneTransferProtocol, primaryZoneTransferTsigKeyName);
-                            if (zoneInfo is null)
-                                throw new DnsWebServiceException("Zone already exists: " + zoneName);
-
-                            //set permissions
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SaveConfigFile();
-
-                            _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Secondary Catalog zone was created: " + zoneInfo.DisplayName);
                         }
                         break;
 
@@ -1961,7 +1749,7 @@ namespace DnsServerCore
 
                 using (TextReader zoneFile = textReader)
                 {
-                    records = await ReadRecordsToImportFromAsync(zoneInfo.Name, zoneInfo.Type, zoneInfo.CatalogZoneName, overwriteRecords, zoneFile);
+                    records = await ReadRecordsToImportFromAsync(zoneInfo.Name, zoneFile);
                 }
 
                 _dnsWebService._dnsServer.AuthZoneManager.ImportRecords(zoneInfo.Name, records, overwriteRecords, overwriteZone, overwriteSoaSerial);
@@ -2112,9 +1900,6 @@ namespace DnsServerCore
 
                 if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.Delete))
                     throw new DnsWebServiceException("Access was denied.");
-
-                if ((zoneInfo.Type == AuthZoneType.Primary) && _dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterPrimaryZone(zoneInfo.Name))
-                    throw new DnsWebServiceException("Cannot convert the Cluster Primary zone '" + zoneInfo.DisplayName + "'.");
 
                 _dnsWebService._dnsServer.AuthZoneManager.ConvertZoneTypeTo(zoneInfo.Name, type);
 
@@ -2310,9 +2095,6 @@ namespace DnsServerCore
 
                 if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.Delete))
                     throw new DnsWebServiceException("Access was denied.");
-
-                if ((zoneInfo.Type == AuthZoneType.Primary) && _dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterPrimaryZone(zoneInfo.Name))
-                    throw new DnsWebServiceException("Cannot unsign the Cluster Primary zone '" + zoneInfo.DisplayName + "'.");
 
                 _dnsWebService._dnsServer.AuthZoneManager.UnsignPrimaryZone(zoneInfo.Name);
 
@@ -2936,21 +2718,6 @@ namespace DnsServerCore
                     if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.Delete))
                         throw new DnsWebServiceException("Access was denied.");
 
-                    switch (zoneInfo.Type)
-                    {
-                        case AuthZoneType.Primary:
-                            if (_dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterPrimaryZone(zoneInfo.Name))
-                                throw new DnsWebServiceException("Cannot delete the Cluster Primary zone '" + zoneInfo.DisplayName + "'.");
-
-                            break;
-
-                        case AuthZoneType.Catalog:
-                            if (_dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterCatalogZone(zoneInfo.Name))
-                                throw new DnsWebServiceException("Cannot delete the Cluster Catalog zone '" + zoneInfo.DisplayName + "'.");
-
-                            break;
-                    }
-
                     if (!_dnsWebService._dnsServer.AuthZoneManager.DeleteZone(zoneInfo, true))
                         throw new DnsWebServiceException("Failed to delete the zone '" + zoneInfo.DisplayName + "': no such zone exists.");
 
@@ -3011,21 +2778,6 @@ namespace DnsServerCore
                 if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.Modify))
                     throw new DnsWebServiceException("Access was denied.");
 
-                switch (zoneInfo.Type)
-                {
-                    case AuthZoneType.Primary:
-                        if (_dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterPrimaryZone(zoneInfo.Name))
-                            throw new DnsWebServiceException("Cannot disable the Cluster Primary zone '" + zoneInfo.DisplayName + "'.");
-
-                        break;
-
-                    case AuthZoneType.Catalog:
-                        if (_dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterCatalogZone(zoneInfo.Name))
-                            throw new DnsWebServiceException("Cannot disable the Cluster Catalog zone '" + zoneInfo.DisplayName + "'.");
-
-                        break;
-                }
-
                 zoneInfo.Disabled = true;
                 _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(zoneInfo.Name);
 
@@ -3049,7 +2801,6 @@ namespace DnsServerCore
                 if (DnsClient.IsDomainNameUnicode(zoneName))
                     zoneName = DnsClient.ConvertDomainNameToAscii(zoneName);
 
-                bool includeAvailableCatalogZoneNames = request.GetQueryOrForm("includeAvailableCatalogZoneNames", bool.Parse, false);
                 bool includeAvailableTsigKeyNames = request.GetQueryOrForm("includeAvailableTsigKeyNames", bool.Parse, false);
 
                 AuthZoneInfo zoneInfo = _dnsWebService._dnsServer.AuthZoneManager.GetAuthZoneInfo(zoneName);
@@ -3081,7 +2832,6 @@ namespace DnsServerCore
                     case AuthZoneType.Primary:
                     case AuthZoneType.Secondary:
                     case AuthZoneType.Forwarder:
-                    case AuthZoneType.Catalog:
                         string[] notifyFailed = zoneInfo.NotifyFailed;
 
                         jsonWriter.WriteBoolean("notifyFailed", notifyFailed.Length > 0);
@@ -3098,59 +2848,11 @@ namespace DnsServerCore
 
                 jsonWriter.WriteBoolean("disabled", zoneInfo.Disabled);
 
-                //catalog zone
-                switch (zoneInfo.Type)
-                {
-                    case AuthZoneType.Primary:
-                    case AuthZoneType.Forwarder:
-                        jsonWriter.WriteString("catalog", zoneInfo.CatalogZoneName);
-
-                        if (zoneInfo.CatalogZoneName is not null)
-                        {
-                            jsonWriter.WriteBoolean("overrideCatalogQueryAccess", zoneInfo.OverrideCatalogQueryAccess);
-                            jsonWriter.WriteBoolean("overrideCatalogZoneTransfer", zoneInfo.OverrideCatalogZoneTransfer);
-                            jsonWriter.WriteBoolean("overrideCatalogNotify", zoneInfo.OverrideCatalogNotify);
-                        }
-
-                        break;
-
-                    case AuthZoneType.Stub:
-                        jsonWriter.WriteString("catalog", zoneInfo.CatalogZoneName);
-
-                        if (zoneInfo.CatalogZoneName is not null)
-                        {
-                            jsonWriter.WriteBoolean("isSecondaryCatalogMember", zoneInfo.ApexZone.SecondaryCatalogZone is not null);
-                            jsonWriter.WriteBoolean("overrideCatalogQueryAccess", zoneInfo.OverrideCatalogQueryAccess);
-                        }
-                        break;
-
-                    case AuthZoneType.Secondary:
-                        jsonWriter.WriteString("catalog", zoneInfo.CatalogZoneName);
-
-                        if (zoneInfo.CatalogZoneName is not null)
-                        {
-                            jsonWriter.WriteBoolean("isSecondaryCatalogMember", zoneInfo.ApexZone.SecondaryCatalogZone is not null);
-                            jsonWriter.WriteBoolean("overrideCatalogQueryAccess", zoneInfo.OverrideCatalogQueryAccess);
-                            jsonWriter.WriteBoolean("overrideCatalogZoneTransfer", zoneInfo.OverrideCatalogZoneTransfer);
-                            jsonWriter.WriteBoolean("overrideCatalogPrimaryNameServers", zoneInfo.OverrideCatalogPrimaryNameServers);
-                        }
-                        break;
-
-                    case AuthZoneType.SecondaryForwarder:
-                        jsonWriter.WriteString("catalog", zoneInfo.CatalogZoneName);
-
-                        if (zoneInfo.CatalogZoneName is not null)
-                            jsonWriter.WriteBoolean("overrideCatalogQueryAccess", zoneInfo.OverrideCatalogQueryAccess);
-
-                        break;
-                }
-
                 //primary server
                 switch (zoneInfo.Type)
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                     case AuthZoneType.Stub:
                         jsonWriter.WriteStartArray("primaryNameServerAddresses");
 
@@ -3169,7 +2871,6 @@ namespace DnsServerCore
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                         if (zoneInfo.PrimaryZoneTransferProtocol == DnsTransportProtocol.Udp)
                             jsonWriter.WriteString("primaryZoneTransferProtocol", "Tcp");
                         else
@@ -3202,8 +2903,6 @@ namespace DnsServerCore
                     case AuthZoneType.Primary:
                     case AuthZoneType.Secondary:
                     case AuthZoneType.Forwarder:
-                    case AuthZoneType.Catalog:
-                    case AuthZoneType.SecondaryCatalog:
                         jsonWriter.WriteString("zoneTransfer", zoneInfo.ZoneTransfer.ToString());
 
                         jsonWriter.WritePropertyName("zoneTransferNetworkACL");
@@ -3241,7 +2940,6 @@ namespace DnsServerCore
                     case AuthZoneType.Primary:
                     case AuthZoneType.Secondary:
                     case AuthZoneType.Forwarder:
-                    case AuthZoneType.Catalog:
                         jsonWriter.WriteString("notify", zoneInfo.Notify.ToString());
 
                         jsonWriter.WritePropertyName("notifyNameServers");
@@ -3251,19 +2949,6 @@ namespace DnsServerCore
                             if (zoneInfo.NotifyNameServers is not null)
                             {
                                 foreach (IPAddress nameServer in zoneInfo.NotifyNameServers)
-                                    jsonWriter.WriteStringValue(nameServer.ToString());
-                            }
-
-                            jsonWriter.WriteEndArray();
-                        }
-
-                        if (zoneInfo.Type == AuthZoneType.Catalog)
-                        {
-                            jsonWriter.WriteStartArray("notifySecondaryCatalogsNameServers");
-
-                            if (zoneInfo.NotifySecondaryCatalogNameServers is not null)
-                            {
-                                foreach (IPAddress nameServer in zoneInfo.NotifySecondaryCatalogNameServers)
                                     jsonWriter.WriteStringValue(nameServer.ToString());
                             }
 
@@ -3333,22 +3018,6 @@ namespace DnsServerCore
                         break;
                 }
 
-                if (includeAvailableCatalogZoneNames)
-                {
-                    IReadOnlyList<AuthZoneInfo> catalogZoneInfoList = _dnsWebService._dnsServer.AuthZoneManager.GetCatalogZones(delegate (AuthZoneInfo catalogZoneInfo)
-                    {
-                        return !catalogZoneInfo.Disabled && _dnsWebService._authManager.IsPermitted(PermissionSection.Zones, catalogZoneInfo.Name, sessionUser, PermissionFlag.Modify);
-                    });
-
-                    jsonWriter.WritePropertyName("availableCatalogZoneNames");
-                    jsonWriter.WriteStartArray();
-
-                    foreach (AuthZoneInfo catalogZoneInfo in catalogZoneInfoList)
-                        jsonWriter.WriteStringValue(catalogZoneInfo.Name);
-
-                    jsonWriter.WriteEndArray();
-                }
-
                 if (includeAvailableTsigKeyNames)
                 {
                     jsonWriter.WritePropertyName("availableTsigKeyNames");
@@ -3390,57 +3059,12 @@ namespace DnsServerCore
                 if (request.TryGetQueryOrForm("disabled", bool.Parse, out bool disabled))
                     zoneInfo.Disabled = disabled;
 
-                //catalog zone override options
-                switch (zoneInfo.Type)
-                {
-                    case AuthZoneType.Primary:
-                    case AuthZoneType.Forwarder:
-                        {
-                            if (request.TryGetQueryOrForm("overrideCatalogQueryAccess", bool.Parse, out bool overrideCatalogQueryAccess))
-                                zoneInfo.OverrideCatalogQueryAccess = overrideCatalogQueryAccess;
-
-                            if (request.TryGetQueryOrForm("overrideCatalogZoneTransfer", bool.Parse, out bool overrideCatalogZoneTransfer))
-                                zoneInfo.OverrideCatalogZoneTransfer = overrideCatalogZoneTransfer;
-
-                            if (request.TryGetQueryOrForm("overrideCatalogNotify", bool.Parse, out bool overrideCatalogNotify))
-                                zoneInfo.OverrideCatalogNotify = overrideCatalogNotify;
-                        }
-                        break;
-
-                    case AuthZoneType.Secondary:
-                        {
-                            if (zoneInfo.ApexZone.SecondaryCatalogZone is not null)
-                                break; //cannot set option for Secondary zone that is a member of Secondary Catalog Zone
-
-                            if (request.TryGetQueryOrForm("overrideCatalogQueryAccess", bool.Parse, out bool overrideCatalogQueryAccess))
-                                zoneInfo.OverrideCatalogQueryAccess = overrideCatalogQueryAccess;
-
-                            if (request.TryGetQueryOrForm("overrideCatalogZoneTransfer", bool.Parse, out bool overrideCatalogZoneTransfer))
-                                zoneInfo.OverrideCatalogZoneTransfer = overrideCatalogZoneTransfer;
-                        }
-                        break;
-
-                    case AuthZoneType.Stub:
-                        {
-                            if (zoneInfo.ApexZone.SecondaryCatalogZone is not null)
-                                break; //cannot set option for Stub zone that is a member of Secondary Catalog Zone
-
-                            if (request.TryGetQueryOrForm("overrideCatalogQueryAccess", bool.Parse, out bool overrideCatalogQueryAccess))
-                                zoneInfo.OverrideCatalogQueryAccess = overrideCatalogQueryAccess;
-                        }
-                        break;
-                }
-
                 //primary server
                 switch (zoneInfo.Type)
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                         {
-                            if (zoneInfo.ApexZone.SecondaryCatalogZone is not null)
-                                break; //cannot set option for zone that is a member of Secondary Catalog Zone
-
                             if (request.TryGetQueryOrFormEnum("primaryZoneTransferProtocol", out DnsTransportProtocol primaryZoneTransferProtocol))
                             {
                                 if (primaryZoneTransferProtocol == DnsTransportProtocol.Quic)
@@ -3483,9 +3107,6 @@ namespace DnsServerCore
 
                     case AuthZoneType.Stub:
                         {
-                            if (zoneInfo.ApexZone.SecondaryCatalogZone is not null)
-                                break; //cannot set option for Stub zone that is a member of Secondary Catalog Zone
-
                             string primaryNameServerAddresses = request.QueryOrForm("primaryNameServerAddresses");
                             if (primaryNameServerAddresses is not null)
                             {
@@ -3512,11 +3133,7 @@ namespace DnsServerCore
 
                 if (zoneInfo.Type == AuthZoneType.Secondary)
                 {
-                    if (zoneInfo.ApexZone.SecondaryCatalogZone is not null)
-                    {
-                        //cannot set option for zone that is a member of Secondary Catalog Zone
-                    }
-                    else if (request.TryGetQueryOrForm("validateZone", bool.Parse, out bool validateZone))
+                    if (request.TryGetQueryOrForm("validateZone", bool.Parse, out bool validateZone))
                     {
                         zoneInfo.ValidateZone = validateZone;
                     }
@@ -3530,10 +3147,6 @@ namespace DnsServerCore
                     case AuthZoneType.Stub:
                     case AuthZoneType.Forwarder:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.Catalog:
-                        if (zoneInfo.ApexZone.SecondaryCatalogZone is not null)
-                            break; //cannot set option for zone that is a member of Secondary Catalog Zone
-
                         string queryAccessNetworkACL = request.QueryOrForm("queryAccessNetworkACL");
                         if (queryAccessNetworkACL is not null)
                         {
@@ -3555,10 +3168,6 @@ namespace DnsServerCore
                     case AuthZoneType.Primary:
                     case AuthZoneType.Secondary:
                     case AuthZoneType.Forwarder:
-                    case AuthZoneType.Catalog:
-                        if (zoneInfo.ApexZone.SecondaryCatalogZone is not null)
-                            break; //cannot set option for zone that is a member of Secondary Catalog Zone
-
                         string strZoneTransferNetworkACL = request.QueryOrForm("zoneTransferNetworkACL");
                         if (strZoneTransferNetworkACL is not null)
                         {
@@ -3599,7 +3208,6 @@ namespace DnsServerCore
                     case AuthZoneType.Primary:
                     case AuthZoneType.Secondary:
                     case AuthZoneType.Forwarder:
-                    case AuthZoneType.Catalog:
                         if (request.TryGetQueryOrFormEnum("notify", out AuthZoneNotify notify))
                             zoneInfo.Notify = notify;
 
@@ -3610,18 +3218,6 @@ namespace DnsServerCore
                                 zoneInfo.NotifyNameServers = null;
                             else
                                 zoneInfo.NotifyNameServers = strNotifyNameServers.Split(IPAddress.Parse, ',');
-                        }
-
-                        if (zoneInfo.Type == AuthZoneType.Catalog)
-                        {
-                            string strNotifySecondaryCatalogNameServers = request.QueryOrForm("notifySecondaryCatalogsNameServers");
-                            if (strNotifySecondaryCatalogNameServers is not null)
-                            {
-                                if ((strNotifySecondaryCatalogNameServers.Length == 0) || strNotifySecondaryCatalogNameServers.Equals("false", StringComparison.OrdinalIgnoreCase))
-                                    zoneInfo.NotifySecondaryCatalogNameServers = null;
-                                else
-                                    zoneInfo.NotifySecondaryCatalogNameServers = strNotifySecondaryCatalogNameServers.Split(IPAddress.Parse, ',');
-                            }
                         }
 
                         break;
@@ -3695,67 +3291,6 @@ namespace DnsServerCore
                         break;
                 }
 
-                //catalog zone; done last to allow using updated properties when there is change of ownership
-                switch (zoneInfo.Type)
-                {
-                    case AuthZoneType.Primary:
-                    case AuthZoneType.Secondary:
-                    case AuthZoneType.Stub:
-                    case AuthZoneType.Forwarder:
-                        if (zoneInfo.ApexZone.SecondaryCatalogZone is not null)
-                            break; //cannot set option for Stub zone that is a member of Secondary Catalog Zone
-
-                        string catalogZoneName = request.QueryOrForm("catalog");
-                        if (catalogZoneName is not null)
-                        {
-                            string oldCatalogZoneName = zoneInfo.CatalogZoneName;
-
-                            if (catalogZoneName.Length == 0)
-                            {
-                                if (!string.IsNullOrEmpty(oldCatalogZoneName))
-                                    _dnsWebService._dnsServer.AuthZoneManager.RemoveCatalogMemberZone(zoneInfo);
-                            }
-                            else
-                            {
-                                if (string.IsNullOrEmpty(oldCatalogZoneName))
-                                {
-                                    //check catalog permissions
-                                    AuthZoneInfo catalogZoneInfo = _dnsWebService._dnsServer.AuthZoneManager.GetAuthZoneInfo(catalogZoneName);
-                                    if (catalogZoneInfo is null)
-                                        throw new DnsWebServiceException("No such Catalog zone was found: " + catalogZoneName);
-
-                                    if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, catalogZoneInfo.Name, sessionUser, PermissionFlag.Modify))
-                                        throw new DnsWebServiceException("Access was denied to use Catalog zone: " + catalogZoneInfo.Name);
-
-                                    _dnsWebService._dnsServer.AuthZoneManager.AddCatalogMemberZone(catalogZoneInfo.Name, zoneInfo);
-
-                                    if ((zoneInfo.Type == AuthZoneType.Primary) && _dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterCatalogZone(catalogZoneInfo.Name))
-                                        _dnsWebService._clusterManager.UpdateClusterRecordsFor(zoneInfo);
-                                }
-                                else if (!catalogZoneName.Equals(oldCatalogZoneName, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    //check catalog permissions
-                                    AuthZoneInfo catalogZoneInfo = _dnsWebService._dnsServer.AuthZoneManager.GetAuthZoneInfo(catalogZoneName);
-                                    if (catalogZoneInfo is null)
-                                        throw new DnsWebServiceException("No such Catalog zone was found: " + catalogZoneName);
-
-                                    if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, catalogZoneInfo.Name, sessionUser, PermissionFlag.Modify))
-                                        throw new DnsWebServiceException("Access was denied to use Catalog zone: " + catalogZoneInfo.Name);
-
-                                    _dnsWebService._dnsServer.AuthZoneManager.ChangeCatalogMemberZoneOwnership(zoneInfo, catalogZoneInfo.Name);
-
-                                    if ((zoneInfo.Type == AuthZoneType.Primary) && _dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterCatalogZone(catalogZoneInfo.Name))
-                                        _dnsWebService._clusterManager.UpdateClusterRecordsFor(zoneInfo);
-                                }
-                            }
-                        }
-
-                        if (zoneInfo.ApexZone.CatalogZone is not null)
-                            _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(zoneInfo.ApexZone.CatalogZoneName);
-
-                        break;
-                }
-
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] " + zoneInfo.TypeName + " zone options were updated successfully: " + zoneInfo.DisplayName);
 
                 _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(zoneInfo.Name);
@@ -3784,13 +3319,12 @@ namespace DnsServerCore
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                     case AuthZoneType.Stub:
                         zoneInfo.TriggerResync();
                         break;
 
                     default:
-                        throw new DnsWebServiceException("Only Secondary, Secondary Forwarder, Secondary Catalog, and Stub zones support resync.");
+                        throw new DnsWebServiceException("Only Secondary, Secondary Forwarder, and Stub zones support resync.");
                 }
             }
 
@@ -3909,9 +3443,6 @@ namespace DnsServerCore
 
                     case DnsResourceRecordType.NS:
                         {
-                            if ((zoneInfo.Type == AuthZoneType.Primary) && zoneInfo.Name.Equals(domain, StringComparison.OrdinalIgnoreCase) && _dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterCatalogZone(zoneInfo.CatalogZoneName))
-                                throw new DnsWebServiceException("Cannot add NS records for Primary zones that are members of the Cluster Catalog zone. These NS records are automatically managed by the Cluster and only their TTL values can be updated.");
-
                             string nameServer = request.GetQueryOrFormAlt("nameServer", "value").Trim('.');
                             string glueAddresses = request.GetQueryOrForm("glue", null);
 
@@ -4376,9 +3907,6 @@ namespace DnsServerCore
 
                     case DnsResourceRecordType.NS:
                         {
-                            if ((zoneInfo.Type == AuthZoneType.Primary) && zoneInfo.Name.Equals(domain, StringComparison.OrdinalIgnoreCase) && _dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterCatalogZone(zoneInfo.CatalogZoneName))
-                                throw new DnsWebServiceException("Cannot delete NS records for Primary zones that are members of the Cluster Catalog zone. These NS records are automatically managed by the Cluster and only their TTL values can be updated.");
-
                             string nameServer = request.GetQueryOrFormAlt("nameServer", "value").Trim('.');
 
                             if (!_dnsWebService._dnsServer.AuthZoneManager.DeleteRecord(zoneInfo.Name, domain, type, new DnsNSRecordData(nameServer, false)))
@@ -4761,21 +4289,6 @@ namespace DnsServerCore
 
                                 newRecord.SetGlueRecords(glueAddresses);
                             }
-
-                            if ((zoneInfo.Type == AuthZoneType.Primary) && zoneInfo.Name.Equals(domain, StringComparison.OrdinalIgnoreCase) && _dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterCatalogZone(zoneInfo.CatalogZoneName))
-                            {
-                                if (disable)
-                                    throw new DnsWebServiceException("Cannot disable NS records for Primary zones that are members of the Cluster Catalog zone. These NS records are automatically managed by the Cluster and only their TTL values can be updated.");
-
-                                if (expiryTtl > 0)
-                                    throw new DnsWebServiceException("Cannot set automatic expiry TTL for NS records for Primary zones that are members of the Cluster Catalog zone. These NS records are automatically managed by the Cluster and only their TTL values can be updated.");
-
-                                if (!nameServer.Equals(newNameServer, StringComparison.OrdinalIgnoreCase))
-                                    throw new DnsWebServiceException("Cannot update NS records for Primary zones that are members of the Cluster Catalog zone. These NS records are automatically managed by the Cluster and only their TTL values can be updated.");
-
-                                if (!string.IsNullOrEmpty(glueAddresses))
-                                    throw new DnsWebServiceException("Cannot update NS records for Primary zones that are members of the Cluster Catalog zone. These NS records are automatically managed by the Cluster and only their TTL values can be updated.");
-                            }
                         }
                         break;
 
@@ -4801,19 +4314,12 @@ namespace DnsServerCore
                             uint expire = request.GetQueryOrForm("expire", ZoneFile.ParseTtl);
                             uint minimum = request.GetQueryOrForm("minimum", ZoneFile.ParseTtl);
 
-                            if ((zoneInfo.Type == AuthZoneType.Primary) && _dnsWebService._clusterManager.ClusterInitialized && _dnsWebService._clusterManager.IsClusterCatalogZone(zoneInfo.CatalogZoneName))
-                            {
-                                if (!primaryNameServer.Equals(_dnsWebService._dnsServer.ServerDomain, StringComparison.OrdinalIgnoreCase))
-                                    throw new DnsWebServiceException("Cannot update SOA record for Primary zones that are members of the Cluster Catalog zone. The SOA primary name server field must match the Cluster Primary node's domain name.");
-                            }
-
                             newRecord = new DnsResourceRecord(domain, type, DnsClass.IN, ttl, new DnsSOARecordData(primaryNameServer, responsiblePerson, serial, refresh, retry, expire, minimum));
 
                             switch (zoneInfo.Type)
                             {
                                 case AuthZoneType.Primary:
                                 case AuthZoneType.Forwarder:
-                                case AuthZoneType.Catalog:
                                     {
                                         if (request.TryGetQueryOrForm("useSerialDateScheme", bool.Parse, out bool useSerialDateScheme))
                                             newRecord.GetAuthSOARecordInfo().UseSoaSerialDateScheme = useSerialDateScheme;
@@ -5216,7 +4722,6 @@ namespace DnsServerCore
                     {
                         case AuthZoneType.Primary:
                         case AuthZoneType.Forwarder:
-                        case AuthZoneType.Catalog:
                             _dnsWebService._dnsServer.AuthZoneManager.SetRecord(zoneInfo.Name, newRecord);
                             break;
                     }

@@ -2984,7 +2984,7 @@ namespace DnsServerCore.Dns
         private async Task<DnsDatagram> ProcessNotifyQueryAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol)
         {
             AuthZoneInfo zoneInfo = _authZoneManager.GetAuthZoneInfo(request.Question[0].Name);
-            if ((zoneInfo is null) || ((zoneInfo.Type != AuthZoneType.Secondary) && (zoneInfo.Type != AuthZoneType.SecondaryForwarder) && (zoneInfo.Type != AuthZoneType.SecondaryCatalog)) || zoneInfo.Disabled)
+            if ((zoneInfo is null) || ((zoneInfo.Type != AuthZoneType.Secondary) && (zoneInfo.Type != AuthZoneType.SecondaryForwarder)) || zoneInfo.Disabled)
                 return new DnsDatagram(request.Identifier, true, DnsOpcode.Notify, false, false, request.RecursionDesired, false, false, false, DnsResponseCode.Refused, request.Question) { Tag = DnsServerResponseType.Authoritative };
 
             async Task<bool> RemoteVerifiedAsync(IPAddress remoteAddress)
@@ -3000,12 +3000,7 @@ namespace DnsServerCore.Dns
 
                 IReadOnlyList<NameServerAddress> primaryNameServerAddresses;
 
-                SecondaryCatalogZone secondaryCatalogZone = zoneInfo.ApexZone.SecondaryCatalogZone;
-
-                if ((secondaryCatalogZone is not null) && !zoneInfo.OverrideCatalogPrimaryNameServers)
-                    primaryNameServerAddresses = await zoneInfo.ApexZone.GetResolvedNameServerAddressesAsync(secondaryCatalogZone.PrimaryNameServerAddresses);
-                else
-                    primaryNameServerAddresses = await zoneInfo.ApexZone.GetResolvedPrimaryNameServerAddressesAsync();
+                primaryNameServerAddresses = await zoneInfo.ApexZone.GetResolvedPrimaryNameServerAddressesAsync();
 
                 foreach (NameServerAddress primaryNameServer in primaryNameServerAddresses)
                 {
@@ -3552,14 +3547,6 @@ namespace DnsServerCore.Dns
                         IReadOnlyList<NameServerAddress> primaryNameServerAddresses;
                         DnsTransportProtocol primaryZoneTransferProtocol;
 
-                        SecondaryCatalogZone secondaryCatalogZone = zoneInfo.ApexZone.SecondaryCatalogZone;
-
-                        if ((secondaryCatalogZone is not null) && !zoneInfo.OverrideCatalogPrimaryNameServers)
-                        {
-                            primaryNameServerAddresses = await zoneInfo.ApexZone.GetResolvedNameServerAddressesAsync(secondaryCatalogZone.PrimaryNameServerAddresses);
-                            primaryZoneTransferProtocol = secondaryCatalogZone.PrimaryZoneTransferProtocol;
-                        }
-                        else
                         {
                             primaryNameServerAddresses = await zoneInfo.ApexZone.GetResolvedPrimaryNameServerAddressesAsync();
                             primaryZoneTransferProtocol = zoneInfo.PrimaryZoneTransferProtocol;
@@ -3648,7 +3635,6 @@ namespace DnsServerCore.Dns
                 case AuthZoneType.Primary:
                 case AuthZoneType.Secondary:
                 case AuthZoneType.Forwarder:
-                case AuthZoneType.Catalog:
                     break;
 
                 default:
@@ -3721,22 +3707,6 @@ namespace DnsServerCore.Dns
             if (!isInZoneTransferAllowedList)
             {
                 ApexZone apexZone = zoneInfo.ApexZone;
-
-                CatalogZone catalogZone = apexZone.CatalogZone;
-                if (catalogZone is not null)
-                {
-                    if (!apexZone.OverrideCatalogZoneTransfer)
-                        apexZone = catalogZone; //use catalog zone transfer options
-                }
-                else
-                {
-                    SecondaryCatalogZone secondaryCatalogZone = apexZone.SecondaryCatalogZone;
-                    if (secondaryCatalogZone is not null)
-                    {
-                        if (!apexZone.OverrideCatalogZoneTransfer)
-                            apexZone = secondaryCatalogZone; //use secondary zone transfer options
-                    }
-                }
 
                 if (!await IsZoneTransferAllowed(apexZone))
                 {

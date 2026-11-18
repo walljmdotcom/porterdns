@@ -457,13 +457,11 @@ function updateAppsFooterCount() {
 }
 
 function showAppConfigModal(objBtn, appName) {
-    var node = getPrimaryClusterNodeName(); //always reading app config from primary node to avoid issues due to config propagation delays
-
     var btn = $(objBtn);
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/apps/config/get?name=" + encodeURIComponent(appName) + "&node=" + encodeURIComponent(node),
+        url: "api/apps/config/get?name=" + encodeURIComponent(appName),
         token: sessionData.token,
         success: function (responseJSON) {
             btn.button("reset");

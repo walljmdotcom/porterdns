@@ -87,18 +87,6 @@ namespace DnsServerCore.Dns.Zones
 
         #region properties
 
-        public override bool OverrideCatalogZoneTransfer
-        {
-            get { throw new InvalidOperationException(); }
-            set { throw new InvalidOperationException(); }
-        }
-
-        public override bool OverrideCatalogPrimaryNameServers
-        {
-            get { throw new InvalidOperationException(); }
-            set { throw new InvalidOperationException(); }
-        }
-
         public override AuthZoneQueryAccess QueryAccess
         {
             get { return base.QueryAccess; }

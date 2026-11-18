@@ -585,50 +585,6 @@ namespace DnsServerCore.Dns.Trees
             return zones;
         }
 
-        public IReadOnlyList<AuthZone> GetSubDomainZoneWithSubDomainZones(string domain)
-        {
-            List<AuthZone> zones = new List<AuthZone>();
-
-            byte[] key = ConvertToByteKey(domain);
-
-            NodeValue nodeValue = _root.FindNodeValue(key, out Node currentNode);
-            if (nodeValue is not null)
-            {
-                AuthZoneNode authZoneNode = nodeValue.Value;
-                if (authZoneNode is not null)
-                {
-                    SubDomainZone subDomainZone = authZoneNode.ParentSideZone;
-                    if (subDomainZone is not null)
-                    {
-                        zones.Add(subDomainZone);
-
-                        Node current = currentNode;
-                        byte[] currentKey = key;
-
-                        do
-                        {
-                            current = GetNextSubDomainZoneNode(currentKey, current, currentNode.Depth);
-                            if (current is null)
-                                break;
-
-                            NodeValue value = current.Value;
-                            if (value is not null)
-                            {
-                                authZoneNode = value.Value;
-                                if (authZoneNode is not null)
-                                    zones.Add(authZoneNode.ParentSideZone);
-
-                                currentKey = value.Key;
-                            }
-                        }
-                        while (true);
-                    }
-                }
-            }
-
-            return zones;
-        }
-
         public AuthZone GetOrAddSubDomainZone(string zoneName, string domain, Func<SubDomainZone> valueFactory)
         {
             bool isApex = zoneName.Equals(domain, StringComparison.OrdinalIgnoreCase);
@@ -658,14 +614,6 @@ namespace DnsServerCore.Dns.Trees
         {
             if (TryGet(domain, out AuthZoneNode authZoneNode))
                 return authZoneNode.GetAuthZone(zoneName);
-
-            return null;
-        }
-
-        public ApexZone GetApexZone(string zoneName)
-        {
-            if (TryGet(zoneName, out AuthZoneNode authZoneNode))
-                return authZoneNode.ApexZone;
 
             return null;
         }

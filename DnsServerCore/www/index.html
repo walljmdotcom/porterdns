@@ -44,7 +44,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <script src="js/common.js"></script>
     <script src="js/main.js"></script>
     <script src="js/auth.js"></script>
-    <script src="js/cluster.js"></script>
     <script src="js/zone.js"></script>
     <script src="js/other-zones.js"></script>
     <script src="js/apps.js"></script>
@@ -189,10 +188,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                 <span style="margin-right: 6px;"><label for="dpCustomDayWiseEnd">End</label> <input type="datetime-local" id="dpCustomDayWiseEnd" size="10"></span>
                                                 <button id="btnCustomDayWise" class="btn btn-default" type="button" style="font-size: 12px; padding: 3px 0px; width: 60px; vertical-align: top;">Show</button>
                                             </div>
-                                        </div>
-
-                                        <div class="pull-right">
-                                            <select id="optDashboardClusterNode" class="form-control cluster-node-dropdown" style="margin-left: 0px;" onchange="refreshDashboard();"></select>
                                         </div>
 
                                         <div class="clearfix"></div>
@@ -433,7 +428,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                 <div class="form-group" style="margin-right: 0px;">
                                                     <button type="button" class="btn btn-primary" style="padding: 2px 0px; width: 100px;" onclick="showAddZoneModal();">Add Zone</button>
                                                     <button type="button" class="btn btn-danger" style="padding: 2px 0px; width: 100px;" onclick="deleteSelectedZones(this);">Delete Zones</button>
-                                                    <select id="optZonesClusterNode" class="form-control cluster-node-dropdown" onchange="refreshZones();"></select>
                                                 </div>
                                             </div>
                                             <div class="clearfix"></div>
@@ -454,8 +448,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                         <option>Stub</option>
                                                         <option>Forwarder</option>
                                                         <option>SecondaryForwarder</option>
-                                                        <option>Catalog</option>
-                                                        <option>SecondaryCatalog</option>
                                                     </select>
                                                 </div>
                                             </div>
@@ -544,10 +536,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                 </ul>
                                             </div>
 
-                                            <div class="pull-right">
-                                                <select id="optEditZoneClusterNode" class="form-control cluster-node-dropdown" style="margin-left: 0px;" disabled></select>
-                                            </div>
-
                                             <div class="clearfix"></div>
                                         </div>
 
@@ -557,7 +545,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                 <span id="titleEditZoneType" class="label label-default">Primary</span>
                                                 <span id="titleEditZoneDnssecStatus" class="label label-default">DNSSEC</span>
                                                 <span id="titleEditZoneStatus" class="label label-success">Enabled</span>
-                                                <span id="titleEditZoneCatalog" class="label label-default">catalog</span>
                                                 <div id="titleEditZoneExpiry" style="padding-top: 4px; font-size: 10px; font-weight: bold;">Expiry: 01 Jan 2020 00:00:00</div>
                                             </div>
                                             <div style="float: right; padding: 2px 0px;">
@@ -576,7 +563,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                         <li id="lnkExportZone"><a href="#" onclick="exportZone($('#titleEditZone').attr('data-zone')); return false;">Export Zone</a></li>
                                                         <li id="lnkZoneConvert"><a href="#" onclick="showConvertZoneModal($('#titleEditZone').attr('data-zone'), $('#titleEditZone').attr('data-zone-type')); return false;">Convert Zone</a></li>
                                                         <li id="lnkCloneZone"><a href="#" onclick="showCloneZoneModal($('#titleEditZone').attr('data-zone')); return false;">Clone Zone</a></li>
-                                                        <li id="lnkZoneOptions"><a href="#" onclick="$('#btnSaveZoneOptions').attr('data-zones-row-id', null); showZoneOptionsModal($('#titleEditZone').attr('data-zone')); return false;">Zone Options</a></li>
+                                                        <li id="lnkZoneOptions"><a href="#" onclick="showZoneOptionsModal($('#titleEditZone').attr('data-zone')); return false;">Zone Options</a></li>
                                                     </ul>
                                                 </div>
                                                 <button id="btnZonePermissions" type="button" class="btn btn-primary" style="padding: 2px 0px; width: 100px;" onclick="showZonePermissionsModal($('#titleEditZone').attr('data-zone'));">Permissions</button>
@@ -709,8 +696,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                 <div id="txtCachedZoneViewerTitle" class="pull-left" style="padding: 4px;">technitium.com</div>
                                                 <div class="form-inline pull-right">
                                                     <button id="btnDeleteCachedZone" type="button" class="btn btn-warning" data-loading-text="Delete" onclick="deleteCachedZone();" style="font-size: 12px; padding: 4px 6px; width: 50px;">Delete</button>
-                                                    <button type="button" class="btn btn-danger" data-loading-text="Delete" onclick="flushDnsCache(this, $('#optCachedZonesClusterNode').val());" style="font-size: 12px; padding: 4px 6px; width: 50px;">Flush</button>
-                                                    <select id="optCachedZonesClusterNode" class="form-control cluster-node-dropdown" style="margin-left: 2px;" onchange="refreshCachedZonesList();"></select>
+                                                    <button type="button" class="btn btn-danger" data-loading-text="Delete" onclick="flushDnsCache(this);" style="font-size: 12px; padding: 4px 6px; width: 50px;">Flush</button>
                                                 </div>
                                                 <div class="clearfix"></div>
                                             </div>
@@ -914,7 +900,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                             <div class="form-group">
                                                 <button type="submit" class="btn btn-primary" id="btnDnsClientResolve" style="padding: 2px 0px; width: 100px;" data-loading-text="Resolving..." onclick="resolveQuery(); return false;">Resolve</button>
                                                 <button type="button" class="btn btn-warning" id="btnDnsClientImport" style="padding: 2px 0px; width: 100px;" data-loading-text="Importing..." onclick="resolveQuery(true);">Import</button>
-                                                <select id="optDnsClientClusterNode" class="form-control cluster-node-dropdown"></select>
                                             </div>
                                         </div>
                                     </form>
@@ -970,10 +955,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                 <li id="settingsTabListBlocking" role="presentation"><a href="#settingsTabPaneBlocking" aria-controls="settingsTabPaneBlocking" role="tab" data-toggle="tab">Blocking</a></li>
                                                 <li id="settingsTabListProxyForwarders" role="presentation"><a href="#settingsTabPaneProxyForwarders" aria-controls="settingsTabPaneProxyForwarders" role="tab" data-toggle="tab">Proxy &amp; Forwarders</a></li>
                                                 <li id="settingsTabListLogging" role="presentation"><a href="#settingsTabPaneLogging" aria-controls="settingsTabPaneLogging" role="tab" data-toggle="tab">Logging</a></li>
-
-                                                <li class="pull-right">
-                                                    <select id="optSettingsClusterNode" class="form-control pull-right cluster-node-dropdown" style="margin-left: 0px;" onchange="refreshDnsSettings();"></select>
-                                                </li>
                                             </ul>
 
                                             <div class="tab-content" style="min-height: 350px; padding-top: 15px;">
@@ -1071,7 +1052,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                                 <input type="text" class="form-control" id="txtMinSoaRefresh" placeholder="TTL" style="width: 100px; display: inline;">
                                                                 <span>seconds (default 300/5m)</span>
                                                             </div>
-                                                            <div class="col-sm-offset-3 col-sm-8" style="padding-top: 5px;">The minimum Refresh interval to be used by Secondary, Stub, Secondary Forwarder, and Secondary Catalog zones. This minimum value will be used if a zone's SOA Refresh value is less than it.</div>
+                                                            <div class="col-sm-offset-3 col-sm-8" style="padding-top: 5px;">The minimum Refresh interval to be used by Secondary, Stub, and Secondary Forwarder zones. This minimum value will be used if a zone's SOA Refresh value is less than it.</div>
                                                         </div>
 
                                                         <div class="form-group">
@@ -1080,7 +1061,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                                 <input type="text" class="form-control" id="txtMinSoaRetry" placeholder="TTL" style="width: 100px; display: inline;">
                                                                 <span>seconds (default 300/5m)</span>
                                                             </div>
-                                                            <div class="col-sm-offset-3 col-sm-8" style="padding-top: 5px;">The minimum Retry interval to be used by Secondary, Stub, Secondary Forwarder, and Secondary Catalog zones zones. This minimum value will be used if a zone's SOA Retry value is less than it.</div>
+                                                            <div class="col-sm-offset-3 col-sm-8" style="padding-top: 5px;">The minimum Retry interval to be used by Secondary, Stub, and Secondary Forwarder zones. This minimum value will be used if a zone's SOA Retry value is less than it.</div>
                                                         </div>
 
                                                         <div class="form-group">
@@ -2470,7 +2451,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                             <div class="form-group" style="margin-bottom: 0px;">
                                                 <div class="pull-left">
                                                     <button id="btnSaveSettings" type="button" class="btn btn-primary" data-loading-text="Saving..." onclick="saveDnsSettings(this);">Save Settings</button>
-                                                    <button id="btnSettingsFlushCache" type="button" class="btn btn-danger" data-loading-text="Flushing..." onclick="flushDnsCache(this, $('#optSettingsClusterNode').val());" style="margin-left: 6px;">Flush Cache</button>
+                                                    <button id="btnSettingsFlushCache" type="button" class="btn btn-danger" data-loading-text="Flushing..." onclick="flushDnsCache(this);" style="margin-left: 6px;">Flush Cache</button>
                                                 </div>
                                                 <div class="pull-right">
                                                     <button id="btnShowBackupSettingsModal" type="button" class="btn btn-success" onclick="resetBackupSettingsModal();" data-toggle="modal" data-target="#modalBackupSettings">Backup Settings</button>
@@ -2489,10 +2470,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     <ul class="nav nav-tabs" role="tablist">
                                         <li id="dhcpTabListLeases" role="presentation" class="active"><a href="#dhcpTabPaneLeases" aria-controls="dhcpTabPaneLeases" role="tab" data-toggle="tab" onclick="refreshDhcpLeases();">Leases</a></li>
                                         <li id="dhcpTabListScopes" role="presentation"><a href="#dhcpTabPaneScopes" aria-controls="dhcpTabPaneScopes" role="tab" data-toggle="tab" onclick="refreshDhcpScopes(true);">Scopes</a></li>
-
-                                        <li class="pull-right">
-                                            <select id="optDhcpClusterNode" class="form-control pull-right cluster-node-dropdown" style="margin-left: 0px;" onchange="refreshDhcpTab();"></select>
-                                        </li>
                                     </ul>
 
                                     <div class="tab-content">
@@ -2936,7 +2913,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                             <li id="adminTabListGroups" role="presentation"><a href="#adminTabPaneGroups" aria-controls="adminTabPaneGroups" role="tab" data-toggle="tab" onclick="refreshAdminGroups();">Groups</a></li>
                                             <li id="adminTabListPermissions" role="presentation"><a href="#adminTabPanePermissions" aria-controls="adminTabPanePermissions" role="tab" data-toggle="tab" onclick="refreshAdminPermissions();">Permissions</a></li>
                                             <li id="adminTabListSso" role="presentation"><a href="#adminTabPaneSso" aria-controls="adminTabPaneSso" role="tab" data-toggle="tab" onclick="refreshAdminSsoConfig();">Single Sign-On (SSO)</a></li>
-                                            <li id="adminTabListCluster" role="presentation"><a href="#adminTabPaneCluster" aria-controls="adminTabPaneCluster" role="tab" data-toggle="tab" onclick="refreshAdminCluster();">Cluster</a></li>
                                         </ul>
 
                                         <div class="clearfix"></div>
@@ -2950,7 +2926,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                             <div id="divAdminSessionsView" style="margin-top: 10px;">
                                                 <div class="form-inline pull-right" style="padding: 2px 0px;">
                                                     <button id="btnAdminSessionsCreateToken" type="button" class="btn btn-primary" style="padding: 2px 0px; width: 100px;" onclick="showCreateApiTokenModal();">Create Token</button>
-                                                    <select id="optAdminSessionsClusterNode" class="form-control cluster-node-dropdown" onchange="refreshAdminSessions();"></select>
                                                 </div>
 
                                                 <div style="clear: both;"></div>
@@ -3180,53 +3155,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                 </div>
                                             </div>
                                         </div>
-
-                                        <div id="adminTabPaneCluster" class="tab-pane">
-                                            <div id="divAdminClusterLoader" style="margin-top: 10px; height: 350px;"></div>
-
-                                            <div id="divAdminClusterView" style="margin-top: 10px;">
-                                                <div class="form-inline pull-right" style="padding: 2px 0px;">
-                                                    <div id="divAdminClusterInitialize" class="btn-group">
-                                                        <button type="button" class="btn btn-primary dropdown-toggle" style="padding: 2px 0px; width: 100px;" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                                                            Initialize <span class="caret"></span>
-                                                        </button>
-                                                        <ul class="dropdown-menu">
-                                                            <li id="lnkAdminClusterInitializeNewCluster"><a href="#" onclick="showInitializeClusterModal(); return false;">New Cluster</a></li>
-                                                            <li id="lnkAdminClusterInitializeJoinCluster"><a href="#" onclick="showInitializeJoinClusterModal();  return false;">Join Cluster</a></li>
-                                                        </ul>
-                                                    </div>
-
-                                                    <button id="btnClusterResync" type="button" class="btn btn-primary" style="padding: 2px 0px; width: 100px;" onclick="resyncCluster(this);" data-loading-text="Resyncing...">Resync</button>
-                                                    <button id="btnClusterOptions" type="button" class="btn btn-primary" style="padding: 2px 0px; width: 100px;" onclick="showClusterOptionsModal();">Options</button>
-                                                    <button id="btnClusterLeave" type="button" class="btn btn-warning" style="padding: 2px 0px; width: 100px;" onclick="showLeaveClusterModal();">Leave Cluster</button>
-                                                    <button id="btnClusterDelete" type="button" class="btn btn-danger" style="padding: 2px 0px; width: 100px;" onclick="showDeleteClusterModal();">Delete Cluster</button>
-                                                    <select id="optAdminClusterNode" class="form-control cluster-node-dropdown" onchange="refreshAdminCluster();"></select>
-                                                </div>
-
-                                                <div style="clear: both;"></div>
-
-                                                <table id="tableAdminCluster" class="table table-hover">
-                                                    <thead>
-                                                        <tr>
-                                                            <th><a href="#" onclick="sortTable('tbodyAdminCluster', 0); return false;">Node Name</a></th>
-                                                            <th><a href="#" onclick="sortTable('tbodyAdminCluster', 1); return false;">IP Address</a></th>
-                                                            <th><a href="#" onclick="sortTable('tbodyAdminCluster', 2); return false;">URL</a></th>
-                                                            <th><a href="#" onclick="sortTable('tbodyAdminCluster', 3); return false;">Type</a></th>
-                                                            <th><a href="#" onclick="sortTable('tbodyAdminCluster', 4); return false;">State</a></th>
-                                                            <th><a href="#" onclick="sortTable('tbodyAdminCluster', 5); return false;">Up Since</a></th>
-                                                            <th><a href="#" onclick="sortTable('tbodyAdminCluster', 6); return false;">Last Seen</a></th>
-                                                            <th><a href="#" onclick="sortTable('tbodyAdminCluster', 7); return false;">Last Synced</a></th>
-                                                            <th style="width: 36px;"></th>
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody id="tbodyAdminCluster">
-                                                    </tbody>
-                                                    <tfoot>
-                                                        <tr><th colspan="9" id="tfootAdminCluster"></th></tr>
-                                                    </tfoot>
-                                                </table>
-                                            </div>
-                                        </div>
                                     </div>
 
                                 </div>
@@ -3236,10 +3164,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     <ul class="nav nav-tabs" role="tablist">
                                         <li id="logsTabListLogViewer" role="presentation" class="active"><a href="#logsTabPaneLogViewer" aria-controls="logsTabPaneLogViewer" role="tab" data-toggle="tab" onclick="refreshLogFilesList();">View Logs</a></li>
                                         <li id="logsTabListQueryLogs" role="presentation"><a href="#logsTabPaneQueryLogs" aria-controls="logsTabPaneQueryLogs" role="tab" data-toggle="tab" onclick="refreshQueryLogsTab();">Query Logs</a></li>
-
-                                        <li class="pull-right">
-                                            <select id="optLogsClusterNode" class="form-control pull-right cluster-node-dropdown" style="margin-left: 0px;" onchange="logsClusterNodeChanged();"></select>
-                                        </li>
                                     </ul>
 
                                     <div class="tab-content">
@@ -3972,31 +3896,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     </div>
                                     <div class="radio">
                                         <label>
-                                            <input type="radio" name="rdAddZoneType" value="Catalog">
-                                            Catalog Zone
-                                        </label>
-                                    </div>
-                                    <div class="radio">
-                                        <label>
-                                            <input type="radio" name="rdAddZoneType" value="SecondaryCatalog">
-                                            Secondary Catalog Zone
-                                        </label>
-                                    </div>
-                                    <div class="radio">
-                                        <label>
                                             <input type="radio" name="rdAddZoneType" value="SecondaryRoot">
                                             Secondary ROOT Zone (<a href="https://datatracker.ietf.org/doc/rfc8806/" target="_blank">RFC 8806</a>)
                                         </label>
                                     </div>
-                                </div>
-                            </div>
-
-
-                            <div class="form-group" id="divAddZoneCatalogZone">
-                                <label class="col-sm-4 control-label">Catalog Zone</label>
-                                <div class="col-sm-7">
-                                    <select id="optAddZoneCatalogZoneName" class="form-control"></select>
-                                    <div style="padding-top: 5px;">Select a Catalog zone to register as its member zone.</div>
                                 </div>
                             </div>
 
@@ -5104,17 +5007,11 @@ MII...
                                         Conditional Forwarder Zone
                                     </label>
                                 </div>
-                                <div class="radio">
-                                    <label>
-                                        <input type="radio" name="rdConvertZoneToType" id="rdConvertZoneToTypeCatalog" value="Catalog" />
-                                        Catalog Zone
-                                    </label>
-                                </div>
                             </div>
                         </div>
 
                         <p>
-                            <b>Note!</b> The conversion process may take a while depending on the number of records the zone has. When converting a Secondary Catalog zone to a Catalog zone, all member zones too will be converted to either Primary or Conditional Forwarder zone depending on their existing zone type. Please be patient till the conversion process completes.
+                            <b>Note!</b> The conversion process may take a while depending on the number of records the zone has. Please be patient till the conversion process completes.
                         </p>
                     </div>
                 </div>
@@ -5151,49 +5048,6 @@ MII...
 
                             <div class="tab-content">
                                 <div id="tabPaneZoneOptionsGeneral" role="tabpanel" class="tab-pane active" style="padding: 0 6px 0 0; max-height: 450px; margin: 10px 0 0 0; overflow-y: auto; overflow-x: hidden;">
-                                    <div class="well well-sm form-horizontal" id="divZoneOptionsGeneralCatalogZone">
-                                        <div class="form-group">
-                                            <label for="optZoneOptionsCatalogZoneName" class="col-sm-4 control-label">Catalog Zone</label>
-                                            <div class="col-sm-7">
-                                                <select id="optZoneOptionsCatalogZoneName" class="form-control"></select>
-                                                <div style="padding-top: 5px;">Select a Catalog zone to register as its member zone.</div>
-                                            </div>
-                                        </div>
-
-                                        <div id="divZoneOptionsCatalogOverrideOptions" class="form-group">
-                                            <label class="col-sm-4 control-label">Override Options</label>
-                                            <div class="col-sm-7">
-                                                <div class="checkbox">
-                                                    <label>
-                                                        <input id="chkZoneOptionsCatalogOverrideQueryAccess" type="checkbox"> Override Query Access Option
-                                                    </label>
-                                                    <div style="padding-top: 5px; padding-left: 20px;">Enable to override Query Access option in the Catalog zone.</div>
-                                                </div>
-                                                <div class="checkbox" id="divZoneOptionsCatalogOverrideZoneTransfer">
-                                                    <label>
-                                                        <input id="chkZoneOptionsCatalogOverrideZoneTransfer" type="checkbox"> Override Zone Transfer Option
-                                                    </label>
-                                                    <div style="padding-top: 5px; padding-left: 20px;">Enable to override Zone Transfer option in the Catalog zone.</div>
-                                                </div>
-                                                <div class="checkbox" id="divZoneOptionsCatalogOverrideNotify">
-                                                    <label>
-                                                        <input id="chkZoneOptionsCatalogOverrideNotify" type="checkbox"> Override Notify Option
-                                                    </label>
-                                                    <div style="padding-top: 5px; padding-left: 20px;">Enable to override Notify option in the Catalog zone.</div>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <div id="divZoneOptionsCatalogNotifyFailedNameServers" class="form-group" style="display: none;">
-                                            <label class="col-sm-4 control-label">Notify Failed Name Servers</label>
-                                            <div class="col-sm-7">
-                                                <span id="lblZoneOptionsCatalogNotifyFailedNameServers" class="form-control" style="height: auto;"></span>
-                                            </div>
-                                        </div>
-
-                                        <div><b>Note!</b> When a zone becomes a member of a Catalog zone, all of the Catalog zone's Options are inherited unless they are explicitly overridden using the Override Options.</div>
-                                    </div>
-
                                     <div class="well well-sm form-horizontal" id="divZoneOptionsGeneralPrimaryServer">
                                         <div class="form-group">
                                             <label id="lblZoneOptionsPrimaryNameServerAddresses" for="txtZoneOptionsPrimaryNameServerAddresses" class="col-sm-4 control-label">Primary Name Server Addresses (Optional)</label>
@@ -5417,13 +5271,6 @@ ns1.example.com ([2001:db8::])
                                                     </label>
                                                     <div style="padding-top: 5px; padding-left: 20px;">Notifies both the zone's name servers and the specified name servers when the zone is updated.</div>
                                                 </div>
-                                                <div class="radio" id="divZoneNotifySeparateNameServersForCatalogAndMemberZones">
-                                                    <label>
-                                                        <input type="radio" name="rdZoneNotify" id="rdZoneNotifySeparateNameServersForCatalogAndMemberZones" value="SeparateNameServersForCatalogAndMemberZones">
-                                                        Separate Name Servers For Catalog And Member Zones
-                                                    </label>
-                                                    <div style="padding-top: 5px; padding-left: 20px;">Notifies specified name servers for member zone updates and secondary catalog name servers for catalog zone updates.</div>
-                                                </div>
                                             </div>
                                         </div>
 
@@ -5432,14 +5279,6 @@ ns1.example.com ([2001:db8::])
                                             <div class="col-sm-8">
                                                 <textarea id="txtZoneNotifyNameServers" class="form-control" rows="5" spellcheck="false"></textarea>
                                                 <div style="padding-top: 5px;">Enter only the IP addresses of the name servers above.</div>
-                                            </div>
-                                        </div>
-
-                                        <div id="divZoneNotifySecondaryCatalogNameServers" class="form-group">
-                                            <label for="txtZoneNotifySecondaryCatalogNameServers" class="col-sm-3 control-label">Secondary Catalog Name Servers</label>
-                                            <div class="col-sm-8">
-                                                <textarea id="txtZoneNotifySecondaryCatalogNameServers" class="form-control" rows="5" spellcheck="false"></textarea>
-                                                <div style="padding-top: 5px;">Enter only the IP addresses of the Secondary Catalog name servers above.</div>
                                             </div>
                                         </div>
 
@@ -6336,12 +6175,6 @@ MII...
 
                                 <div class="checkbox">
                                     <label>
-                                        <input id="chkBackupClusterConfig" type="checkbox" checked> Cluster Config File (cluster.config)
-                                    </label>
-                                </div>
-
-                                <div class="checkbox">
-                                    <label>
                                         <input id="chkBackupWebServiceConfig" type="checkbox" checked> Web Service Config And Certificate File (webservice.config, *.pfx &amp; *.p12)
                                     </label>
                                 </div>
@@ -6447,12 +6280,6 @@ MII...
                                 <div class="checkbox">
                                     <label>
                                         <input id="chkRestoreAuthConfig" type="checkbox" checked> Authentication Config File (auth.config)
-                                    </label>
-                                </div>
-
-                                <div class="checkbox">
-                                    <label>
-                                        <input id="chkRestoreClusterConfig" type="checkbox" checked> Cluster Config File (cluster.config)
                                     </label>
                                 </div>
 
@@ -6941,512 +6768,6 @@ MII...
                     </div>
                     <div class="modal-footer">
                         <button id="btnEditPermissionsSave" type="submit" class="btn btn-primary" data-loading-text="Saving...">Save</button>
-                        <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
-                    </div>
-                </div>
-            </div>
-        </form>
-    </div>
-
-    <div id="modalInitializeNewCluster" class="modal fade" tabindex="-1" role="dialog">
-        <form class="form-horizontal">
-            <div class="modal-dialog" role="document" style="width: 780px;">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-                        <h4 class="modal-title">Initialize New Cluster</h4>
-                    </div>
-                    <div class="modal-body">
-                        <div id="divInitializeNewClusterAlert"></div>
-
-                        <div id="divInitializeNewClusterLoader" style="height: 350px;"></div>
-
-                        <div id="divInitializeNewClusterView" style="max-height: 500px; overflow-y: auto; padding: 0 6px; overflow-x: hidden;">
-                            <p>
-                                The initialization of a new Cluster will make the current DNS Server its Primary node. You can add other DNS Servers to this Cluster later which will get added as Secondary nodes. No data will be lost on this DNS Server in this process.
-                            </p>
-
-                            <div class="form-group">
-                                <label for="txtInitializeNewClusterDomain" class="col-sm-4 control-label">Cluster Domain</label>
-                                <div class="col-sm-7">
-                                    <input id="txtInitializeNewClusterDomain" type="text" class="form-control" placeholder="domain name" maxlength="255">
-                                    <div style="padding-top: 5px;">The fully qualified domain name to be used to identify the new Cluster.</div>
-                                </div>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="txtInitializeNewClusterPrimaryNodeIpAddresses" class="col-sm-4 control-label">Primary Node IP Addresses</label>
-                                <div class="col-sm-7">
-                                    <textarea id="txtInitializeNewClusterPrimaryNodeIpAddresses" class="form-control" rows="3" spellcheck="false"></textarea>
-
-                                    <label for="optInitializeNewClusterQuickIpAddresses" class="control-label">Quick Add</label>
-                                    <select id="optInitializeNewClusterQuickIpAddresses" class="form-control"></select>
-
-                                    <div style="padding-top: 5px;">The static IP addresses of this DNS Server that will be accessible by all other DNS Servers to be added later as Secondary nodes.</div>
-                                    <div style="padding-top: 5px;">Enter IP addresses one below another in the above text field or use the Quick Add list to add available IP addresses on the server.</div>
-                                </div>
-                            </div>
-
-                            <p>
-                                <b>Note!</b> When the Cluster is initialized, the DNS Server Domain Name will be changed such that the current hostname is a subdomain name of the Cluster Domain name specified above. For example, if the current DNS Server Domain Name is <code>ns1.mydomain.tld</code> or just <code>ns1</code> then the new domain name will be <code>ns1.mycluster.tld</code>.
-                            </p>
-
-                            <p>
-                                <b>Note!</b> If the Web Service does not have HTTPS enabled, then the initialization process will enable it automatically with a self-signed certificate. However, it is recommended to manually configure HTTPS with a valid certificate before initializing the Cluster. This certificate must include the new expected DNS Server Domain Name, as mentioned in the above note, as the Subject Common Name or Subject Alternative Name (SAN) so that it validates when a Secondary node tries to join the Cluster. Once a node joins the Cluster, it uses DANE-EE for server authentication and the domain name in the certificate is no longer required to match the DNS Server Domain Name.
-                            </p>
-
-                            <p>
-                                <b>Note!</b> The initialization process will create two zones if they do not exist. The first zone will be the Cluster Primary zone named as the Cluster Domain name specified above where the Cluster will automatically manage domain name records for all the nodes. The second zone will be the Cluster Catalog zone that uses <code>cluster-catalog</code> as the subdomain name of the Cluster Domain name. Use this Cluster Catalog zone for automatic provisioning of Secondary zones on all of the Cluster Secondary nodes.
-                            </p>
-
-                            <p>
-                                <b>Warning!</b> The Cluster Domain name cannot be changed later. Make sure that you enter the correct domain name before proceeding. You can update the DNS Server Domain Name later if needed from Settings but it must always be a subdomain name of the Cluster Domain name.
-                            </p>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <div class="pull-left">
-                            <a href="https://blog.technitium.com/2025/11/understanding-clustering-and-how-to.html" target="_blank">Help: Understanding Clustering And How To Configure It</a>
-                        </div>
-                        <div class="pull-right">
-                            <button type="submit" class="btn btn-primary" data-loading-text="Working..." onclick="initializeNewCluster(this); return false;">Initialize</button>
-                            <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </form>
-    </div>
-
-    <div id="modalInitializeJoinCluster" class="modal fade" tabindex="-1" role="dialog">
-        <form class="form-horizontal">
-            <div class="modal-dialog" role="document" style="width: 780px;">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-                        <h4 class="modal-title">Join Cluster</h4>
-                    </div>
-                    <div class="modal-body">
-                        <div id="divInitializeJoinClusterAlert"></div>
-
-                        <div id="divInitializeJoinClusterLoader" style="height: 500px;"></div>
-
-                        <div id="divInitializeJoinClusterView" style="max-height: 500px; overflow-y: auto; padding: 0 6px; overflow-x: hidden;">
-                            <p>
-                                Joining a Cluster will make this DNS Server its Secondary node. This process will overwrite configuration on this DNS Server for Allowed, Blocked, Apps, Settings and Administration sections. The DNS Server will automatically synchronize its configuration with the Primary node in the Cluster.
-                            </p>
-
-                            <div class="form-group">
-                                <label for="txtInitializeJoinClusterSecondaryNodeIpAddresses" class="col-sm-4 control-label">Secondary Node IP Addresses</label>
-                                <div class="col-sm-7">
-                                    <textarea id="txtInitializeJoinClusterSecondaryNodeIpAddresses" class="form-control" rows="3" spellcheck="false"></textarea>
-
-                                    <label for="optInitializeJoinClusterQuickIpAddresses" class="control-label">Quick Add</label>
-                                    <select id="optInitializeJoinClusterQuickIpAddresses" class="form-control"></select>
-
-                                    <div style="padding-top: 5px;">The static IP addresses of this DNS Server that will be accessible by all other DNS Server nodes in the Cluster.</div>
-                                    <div style="padding-top: 5px;">Enter IP addresses one below another in the above text field or use the Quick Add list to add available IP addresses on the server.</div>
-                                </div>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="txtInitializeJoinClusterPrimaryNodeUrl" class="col-sm-4 control-label">Primary Node URL</label>
-                                <div class="col-sm-7">
-                                    <input id="txtInitializeJoinClusterPrimaryNodeUrl" type="text" class="form-control" placeholder="URL" maxlength="255">
-                                    <div style="padding-top: 5px;">The Web Service HTTPS URL of the Primary node in the Cluster.</div>
-                                </div>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="txtInitializeJoinClusterPrimaryNodeIpAddress" class="col-sm-4 control-label">Primary Node IP Address (Optional)</label>
-                                <div class="col-sm-7">
-                                    <input id="txtInitializeJoinClusterPrimaryNodeIpAddress" type="text" class="form-control" placeholder="IP address" maxlength="255">
-                                    <div style="padding-top: 5px;">The IP address of the Primary node in the Cluster. When unspecified, domain name in the Primary node URL will be resolved and used.</div>
-                                </div>
-                            </div>
-
-                            <div class="form-group">
-                                <label class="col-sm-4 control-label">Certificate Validation</label>
-                                <div class="col-sm-7">
-                                    <div class="radio">
-                                        <label>
-                                            <input type="radio" name="rdInitializeJoinClusterCertificateValidation" id="rdInitializeJoinClusterCertificateValidationDefault" value="false">
-                                            Validate Certificate With PKI and DANE (Recommended)
-                                        </label>
-                                        <div style="padding-top: 5px; padding-left: 20px;">
-                                            The Primary node Web Service TLS certificate will be validated using PKI and DANE to ensure that your connection is secure.
-                                        </div>
-                                    </div>
-                                    <div class="radio">
-                                        <label>
-                                            <input type="radio" name="rdInitializeJoinClusterCertificateValidation" id="rdInitializeJoinClusterCertificateValidationIgnore" value="true">
-                                            Ignore Certificate Validation Errors
-                                        </label>
-                                        <div style="padding-top: 5px; padding-left: 20px;">
-                                            Use this options only when you know that the Primary node Web Service is using a self-signed TLS certificate and is reachable on a private network.
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="txtInitializeJoinClusterPrimaryNodeUsername" class="col-sm-4 control-label">Primary Node Username</label>
-                                <div class="col-sm-7">
-                                    <input id="txtInitializeJoinClusterPrimaryNodeUsername" type="text" class="form-control" placeholder="username" maxlength="255">
-                                    <div style="padding-top: 5px;">The username of an administrator on the Primary node in the Cluster.</div>
-                                </div>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="txtInitializeJoinClusterPrimaryNodePassword" class="col-sm-4 control-label">Primary Node Password</label>
-                                <div class="col-sm-7">
-                                    <input id="txtInitializeJoinClusterPrimaryNodePassword" type="password" class="form-control" maxlength="255">
-                                    <div style="padding-top: 5px;">The password of the administrator user specified above.</div>
-                                </div>
-                            </div>
-
-                            <div id="divInitializeJoinClusterPrimaryNode2faTotp" class="form-group">
-                                <label for="txtInitializeJoinClusterPrimaryNode2faTotp" class="col-sm-4 control-label">Primary Node OTP</label>
-                                <div class="col-sm-7">
-                                    <input id="txtInitializeJoinClusterPrimaryNode2faTotp" type="text" class="form-control" placeholder="OTP" maxlength="6" autocomplete="off">
-                                    <div style="padding-top: 5px;">Enter the 6-digit code you see in your authenticator app for the administrator user specified above.</div>
-                                </div>
-                            </div>
-
-                            <p>
-                                <b>Note!</b> The process to join the Cluster may take a while to complete depending on the amount of initial config data that needs to be synchronized from the Primary node. Please be patient till the process completes.
-                            </p>
-
-                            <p>
-                                <b>Note!</b> If the Web Service does not have HTTPS enabled, then the joining process will enable it automatically with a self-signed certificate. However, its recommended to manually configure HTTPS with a valid certificate before joining the cluster. This certificate should optionally include the new expected DNS Server Domain Name, which will be a subdomain name of the Cluster Domain name, as the Subject Common Name or Subject Alternative Name (SAN).
-                            </p>
-
-                            <p>
-                                <b>Note!</b> The Ignore Certificate Validation Errors option when selected is used only for the initial connection to the Primary node during the joining process. Once the DNS Server joins the Cluster, it will always use DANE-EE for authentication using the TLSA records in the Cluster Primary zone that are added for each node in the Cluster.
-                            </p>
-
-                            <p>
-                                <b>Warning!</b> Joining a Cluster will cause configuration on this DNS Server to be overwritten permanently for Allowed, Blocked, Apps, Settings and Administration sections!
-                            </p>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <div class="pull-left">
-                            <a href="https://blog.technitium.com/2025/11/understanding-clustering-and-how-to.html" target="_blank">Help: Understanding Clustering And How To Configure It</a>
-                        </div>
-                        <div class="pull-right">
-                            <button type="submit" class="btn btn-primary" data-loading-text="Joining..." onclick="initializeJoinCluster(this); return false;">Join</button>
-                            <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </form>
-    </div>
-
-    <div id="modalClusterOptions" class="modal fade" tabindex="-1" role="dialog">
-        <form class="form-horizontal">
-            <div class="modal-dialog" role="document" style="width: 780px;">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-                        <h4 class="modal-title">Cluster Options</h4>
-                    </div>
-                    <div class="modal-body">
-                        <div id="divClusterOptionsAlert"></div>
-
-                        <div id="divClusterOptionsLoader" style="height: 100px;"></div>
-
-                        <div id="divClusterOptionsView" style="max-height: 500px; overflow-y: auto; padding: 0 6px; overflow-x: hidden;">
-                            <div class="form-group">
-                                <label for="txtClusterOptionsClusterDomain" class="col-sm-4 control-label">Cluster Domain</label>
-                                <div class="col-sm-7">
-                                    <input id="txtClusterOptionsClusterDomain" type="text" class="form-control" placeholder="domain name" maxlength="255" disabled>
-                                    <div style="padding-top: 5px;">The fully qualified domain name of the Cluster.</div>
-                                </div>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="txtClusterOptionsHeartbeatRefreshIntervalSeconds" class="col-sm-4 control-label">Heartbeat Refresh Interval</label>
-                                <div class="col-sm-7">
-                                    <div>
-                                        <input id="txtClusterOptionsHeartbeatRefreshIntervalSeconds" type="number" class="form-control" placeholder="seconds" maxlength="5" style="width: 100px; display: inline;">
-                                        <span>seconds (valid range 10-300; default 30)</span>
-                                    </div>
-                                    <div style="padding-top: 5px;">The interval in seconds in which the DNS Server must refresh the state of all nodes in the Cluster.</div>
-                                </div>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="txtClusterOptionsHeartbeatRetryIntervalSeconds" class="col-sm-4 control-label">Heartbeat Retry Interval</label>
-                                <div class="col-sm-7">
-                                    <div>
-                                        <input id="txtClusterOptionsHeartbeatRetryIntervalSeconds" type="number" class="form-control" placeholder="seconds" maxlength="5" style="width: 100px; display: inline;">
-                                        <span>seconds (valid range 10-300; default 10)</span>
-                                    </div>
-                                    <div style="padding-top: 5px;">The interval in seconds in which the DNS Server must retry the state refresh process for all nodes in case of a failure.</div>
-                                </div>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="txtClusterOptionsConfigRefreshIntervalSeconds" class="col-sm-4 control-label">Config Refresh Interval</label>
-                                <div class="col-sm-7">
-                                    <div>
-                                        <input id="txtClusterOptionsConfigRefreshIntervalSeconds" type="number" class="form-control" placeholder="seconds" maxlength="5" style="width: 100px; display: inline;">
-                                        <span>seconds (valid range 30-3600; default 900)</span>
-                                    </div>
-                                    <div style="padding-top: 5px;">The interval in seconds in which the DNS Server must refresh the configuration from the Primary node.</div>
-                                </div>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="txtClusterOptionsConfigRetryIntervalSeconds" class="col-sm-4 control-label">Config Retry Interval</label>
-                                <div class="col-sm-7">
-                                    <div>
-                                        <input id="txtClusterOptionsConfigRetryIntervalSeconds" type="number" class="form-control" placeholder="seconds" maxlength="5" style="width: 100px; display: inline;">
-                                        <span>seconds (valid range 30-3600; default 60)</span>
-                                    </div>
-                                    <div style="padding-top: 5px;">The interval in seconds in which the DNS Server must retry the configuration refresh process for the Primary node in case of a failure.</div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button id="btnClusterOptionsSave" type="submit" class="btn btn-primary" data-loading-text="Saving..." onclick="saveClusterOptions(this); return false;">Save</button>
-                        <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
-                    </div>
-                </div>
-            </div>
-        </form>
-    </div>
-
-    <div id="modalEditClusterNode" class="modal fade" tabindex="-1" role="dialog">
-        <form class="form-horizontal">
-            <div class="modal-dialog" role="document" style="width: 780px;">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-                        <h4 class="modal-title">Edit Node - <span id="lblEditClusterNodeName">node1.example.com</span></h4>
-                    </div>
-                    <div class="modal-body">
-                        <div id="divEditClusterNodeAlert"></div>
-
-                        <div id="divEditClusterNodeLoader" style="height: 100px;"></div>
-
-                        <div id="divEditClusterNodeView" style="max-height: 500px; overflow-y: auto; padding: 0 6px; overflow-x: hidden;">
-                            <div id="divEditClusterNodeSelfNode">
-                                <div class="form-group">
-                                    <label for="txtEditClusterNodeSelfNodeIpAddresses" class="col-sm-4 control-label">Node IP Addresses</label>
-                                    <div class="col-sm-7">
-                                        <textarea id="txtEditClusterNodeSelfNodeIpAddresses" class="form-control" rows="3" spellcheck="false"></textarea>
-
-                                        <label for="optEditClusterNodeQuickSelfIpAddresses" class="control-label">Quick Add</label>
-                                        <select id="optEditClusterNodeQuickSelfIpAddresses" class="form-control"></select>
-
-                                        <div style="padding-top: 5px;">The static IP addresses of this DNS Server that will be accessible by all other DNS Server nodes in the Cluster.</div>
-                                        <div style="padding-top: 5px;">Enter IP addresses one below another in the above text field or use the Quick Add list to add available IP addresses on the server.</div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div id="divEditClusterNodePrimaryNode">
-                                <div class="form-group">
-                                    <label for="txtEditClusterNodePrimaryNodeUrl" class="col-sm-4 control-label">Primary Node URL</label>
-                                    <div class="col-sm-7">
-                                        <input id="txtEditClusterNodePrimaryNodeUrl" type="text" class="form-control" placeholder="URL" maxlength="255">
-                                        <div style="padding-top: 5px;">The Web Service HTTPS URL of the Primary node in the Cluster.</div>
-                                    </div>
-                                </div>
-
-                                <div class="form-group">
-                                    <label for="txtEditClusterNodePrimaryNodeIpAddresses" class="col-sm-4 control-label">Primary Node IP Addresses (Optional)</label>
-                                    <div class="col-sm-7">
-                                        <textarea id="txtEditClusterNodePrimaryNodeIpAddresses" class="form-control" rows="3" spellcheck="false"></textarea>
-
-                                        <div style="padding-top: 5px;">The IP addresses of the Primary node in the Cluster. When unspecified, domain name in the Primary node URL will be resolved and used.</div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button id="btnEditClusterNodeSave" type="submit" class="btn btn-primary" data-loading-text="Saving...">Save</button>
-                        <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
-                    </div>
-                </div>
-            </div>
-        </form>
-    </div>
-
-    <div id="modalRemoveClusterNode" class="modal fade" tabindex="-1" role="dialog">
-        <form class="form-horizontal">
-            <div class="modal-dialog" role="document">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-                        <h4 class="modal-title">Remove Node - <span id="lblRemoveClusterNodeName">node1.example.com</span></h4>
-                    </div>
-                    <div class="modal-body">
-                        <div id="divRemoveClusterNodeAlert"></div>
-
-                        <p>
-                            The Remove Node process will ask the selected Secondary node to leave the Cluster gracefully. The Secondary will then initiate Leave Cluster process as if the Leave Cluster action was performed on that node itself.
-                        </p>
-
-                        <div class="form-group">
-                            <div class="col-sm-offset-1 col-sm-10">
-                                <div class="checkbox">
-                                    <label>
-                                        <input id="chkRemoveClusterNodeForceRemove" type="checkbox"> Force Remove Node
-                                    </label>
-                                </div>
-                                <div style="padding-top: 5px; padding-left: 20px;">Enabling this option will cause the Secondary node to be deleted from the Cluster without asking the node to leave gracefully.</div>
-                            </div>
-                        </div>
-
-                        <p>
-                            Are you sure you want to remove the Secondary node from the Cluster?
-                        </p>
-
-                        <p>
-                            <b>Note!</b> Use the Force Remove Node option only when the Secondary node is unreachable/decommissioned and cannot leave the Cluster gracefully.
-                        </p>
-                    </div>
-                    <div class="modal-footer">
-                        <button id="btnRemoveClusterNode" type="submit" class="btn btn-warning" data-loading-text="Removing..." onclick="removeSecondaryClusterNode(this); return false;">Remove</button>
-                        <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
-                    </div>
-                </div>
-            </div>
-        </form>
-    </div>
-
-    <div id="modalPromoteToPrimaryClusterNode" class="modal fade" tabindex="-1" role="dialog">
-        <form class="form-horizontal">
-            <div class="modal-dialog" role="document">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-                        <h4 class="modal-title">Promote To Primary Node - <span id="lblPromoteToPrimaryClusterNodeName"></span></h4>
-                    </div>
-                    <div class="modal-body">
-                        <div id="divPromoteToPrimaryClusterNodeAlert"></div>
-
-                        <p>
-                            The promote To Primary node process will resync complete configuration from the Primary node and then proceed to delete it from the Cluster followed by upgrading the selected Secondary node to become the Primary node in the Cluster. The former Primary node when deleted will cause it to delete all its own Cluster configuration leaving the Cluster without causing any other data loss.
-                        </p>
-
-                        <div class="form-group">
-                            <div class="col-sm-offset-1 col-sm-10">
-                                <div class="checkbox">
-                                    <label>
-                                        <input id="chkPromoteToPrimaryClusterNodeForceDeletePrimary" type="checkbox"> Force Delete Current Primary Node
-                                    </label>
-                                </div>
-                                <div style="padding-top: 5px; padding-left: 20px;">Enabling this option will cause the current Primary node to be deleted from the Cluster without resyncing complete configuration from it and without inform it.</div>
-                            </div>
-                        </div>
-
-                        <p>
-                            Are you sure you want to promote the selected Secondary node to become the Primary node in the Cluster?
-                        </p>
-
-                        <p>
-                            <b>Note!</b> Use the Force Delete Current Primary Node option only when the Primary node is unreachable/decommissioned and thus cannot be deleted from the Cluster gracefully.
-                        </p>
-
-                        <p>
-                            <b>Note!</b> The process to promote to Primary node may take a while to complete depending on the size of the complete configuration being resynced and the number of local zones that need to be converted. Please be patient till the process completes.
-                        </p>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="submit" class="btn btn-warning" data-loading-text="Promoting..." onclick="promoteToPrimaryClusterNode(this); return false;">Promote</button>
-                        <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
-                    </div>
-                </div>
-            </div>
-        </form>
-    </div>
-
-    <div id="modalLeaveCluster" class="modal fade" tabindex="-1" role="dialog">
-        <form class="form-horizontal">
-            <div class="modal-dialog" role="document">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-                        <h4 class="modal-title">Leave Cluster</h4>
-                    </div>
-                    <div class="modal-body">
-                        <div id="divLeaveClusterAlert"></div>
-
-                        <p>
-                            The Leave Cluster process will remove all Cluster configuration from this Secondary node and leave the Cluster gracefully. There will be no data loss except for the Cluster configuration. You will need to re-join the Cluster again to use this DNS Server as a Secondary node.
-                        </p>
-
-                        <div class="form-group">
-                            <div class="col-sm-offset-1 col-sm-10">
-                                <div class="checkbox">
-                                    <label>
-                                        <input id="chkLeaveClusterForceLeave" type="checkbox"> Force Leave Cluster
-                                    </label>
-                                </div>
-                                <div style="padding-top: 5px; padding-left: 20px;">Enabling this option will cause this Secondary node to leave the Cluster without informing the Primary node.</div>
-                            </div>
-                        </div>
-
-                        <p>
-                            Are you sure you want to leave the Cluster?
-                        </p>
-
-                        <p>
-                            <b>Note!</b> Use the Force Leave Cluster option only when the Primary node is unreachable/decommissioned and thus cannot leave the Cluster gracefully.
-                        </p>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="submit" class="btn btn-warning" data-loading-text="Leaving..." onclick="leaveCluster(this); return false;">Leave</button>
-                        <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
-                    </div>
-                </div>
-            </div>
-        </form>
-    </div>
-
-    <div id="modalDeleteCluster" class="modal fade" tabindex="-1" role="dialog">
-        <form class="form-horizontal">
-            <div class="modal-dialog" role="document">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-                        <h4 class="modal-title">Delete Cluster</h4>
-                    </div>
-                    <div class="modal-body">
-                        <div id="divDeleteClusterAlert"></div>
-
-                        <p>
-                            The Delete Cluster process will remove all Cluster configuration from this Primary node. There will be no data loss except for the Cluster configuration. You will need to re-initialize the Cluster again to use clustering features on this DNS Server.
-                        </p>
-
-                        <div class="form-group">
-                            <div class="col-sm-offset-1 col-sm-10">
-                                <div class="checkbox">
-                                    <label>
-                                        <input id="chkDeleteClusterForceDelete" type="checkbox"> Force Delete Cluster
-                                    </label>
-                                </div>
-                                <div style="padding-top: 5px; padding-left: 20px;">Enabling this option will cause this Primary node to delete the Cluster for itself even when other Secondary nodes still exist, orphaning them.</div>
-                            </div>
-                        </div>
-
-                        <p>
-                            Are you sure you want to delete the Cluster?
-                        </p>
-
-                        <p>
-                            <b>Note!</b> You can delete the Cluster only when there are no Secondary nodes in the Cluster. Use the Force Delete Cluster option only when you wish this Primary node to be removed from the Cluster even when there are Secondary nodes in the Cluster. In this case, the Secondary nodes will become orphaned and you will need to promote one of them to be the new Primary node manually.
-                        </p>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="submit" class="btn btn-danger" data-loading-text="Deleting..." onclick="deleteCluster(this); return false;">Delete</button>
                         <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
                     </div>
                 </div>

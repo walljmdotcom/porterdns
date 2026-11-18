@@ -27,7 +27,6 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using System.Threading;
 using System.Threading.Tasks;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
@@ -41,8 +40,6 @@ namespace DnsServerCore
             #region variables
 
             readonly DnsWebService _dnsWebService;
-
-            const int CLUSTER_NODE_DASHBOARD_STATS_API_TIMEOUT = 10000;
 
             #endregion
 
@@ -274,29 +271,6 @@ namespace DnsServerCore
                         throw new DnsWebServiceException("Start date must be less than or equal to end date.");
                 }
 
-                List<Task<DashboardStats>> tasks = null;
-
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                {
-                    string node = request.GetQueryOrForm("node", null);
-                    if ("cluster".Equals(node, StringComparison.OrdinalIgnoreCase))
-                    {
-                        IReadOnlyDictionary<int, Cluster.ClusterNode> clusterNodes = _dnsWebService._clusterManager.ClusterNodes;
-                        tasks = new List<Task<DashboardStats>>(clusterNodes.Count);
-
-                        foreach (KeyValuePair<int, Cluster.ClusterNode> clusterNode in clusterNodes)
-                        {
-                            if (clusterNode.Value.State == Cluster.ClusterNodeState.Self)
-                                continue;
-
-                            tasks.Add(TechnitiumLibrary.TaskExtensions.TimeoutAsync(delegate (CancellationToken cancellationToken1)
-                            {
-                                return clusterNode.Value.GetDashboardStatsAsync(sessionUser, type, utcFormat, acceptLanguage, true, startDate, endDate, cancellationToken1);
-                            }, CLUSTER_NODE_DASHBOARD_STATS_API_TIMEOUT));
-                        }
-                    }
-                }
-
                 DashboardStats dashboardStats;
                 string labelFormat;
 
@@ -387,21 +361,6 @@ namespace DnsServerCore
                     dashboardStats.Stats.BlockedZones = _dnsWebService._dnsServer.BlockedZoneManager.TotalZonesBlocked;
                     dashboardStats.Stats.AllowListZones = _dnsWebService._dnsServer.BlockListZoneManager.TotalZonesAllowed;
                     dashboardStats.Stats.BlockListZones = _dnsWebService._dnsServer.BlockListZoneManager.TotalZonesBlocked;
-                }
-
-                if (tasks is not null)
-                {
-                    foreach (Task<DashboardStats> task in tasks)
-                    {
-                        try
-                        {
-                            dashboardStats.Merge(await task, 10);
-                        }
-                        catch (Exception ex)
-                        {
-                            _dnsWebService._log.Write(ex);
-                        }
-                    }
                 }
 
                 if (!dontTrimQueryTypeData)
@@ -794,29 +753,6 @@ namespace DnsServerCore
                         throw new DnsWebServiceException("Start date must be less than or equal to end date.");
                 }
 
-                List<Task<DashboardStats>> tasks = null;
-
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                {
-                    string node = request.GetQueryOrForm("node", null);
-                    if ("cluster".Equals(node, StringComparison.OrdinalIgnoreCase))
-                    {
-                        IReadOnlyDictionary<int, Cluster.ClusterNode> clusterNodes = _dnsWebService._clusterManager.ClusterNodes;
-                        tasks = new List<Task<DashboardStats>>(clusterNodes.Count);
-
-                        foreach (KeyValuePair<int, Cluster.ClusterNode> clusterNode in clusterNodes)
-                        {
-                            if (clusterNode.Value.State == Cluster.ClusterNodeState.Self)
-                                continue;
-
-                            tasks.Add(TechnitiumLibrary.TaskExtensions.TimeoutAsync(delegate (CancellationToken cancellationToken1)
-                            {
-                                return clusterNode.Value.GetDashboardTopStatsAsync(sessionUser, statsType, limit, type, startDate, endDate, cancellationToken1);
-                            }, CLUSTER_NODE_DASHBOARD_STATS_API_TIMEOUT));
-                        }
-                    }
-                }
-
                 DashboardStats topStatsData;
 
                 switch (type)
@@ -855,21 +791,6 @@ namespace DnsServerCore
 
                     default:
                         throw new DnsWebServiceException("Unknown stats type requested: " + type.ToString());
-                }
-
-                if (tasks is not null)
-                {
-                    foreach (Task<DashboardStats> task in tasks)
-                    {
-                        try
-                        {
-                            topStatsData.Merge(await task, limit);
-                        }
-                        catch (Exception ex)
-                        {
-                            _dnsWebService._log.Write(ex);
-                        }
-                    }
                 }
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();

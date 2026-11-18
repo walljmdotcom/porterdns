@@ -376,10 +376,3 @@ th a {
 .about h3 a {
     color: rgb(51,51,51) !important;
 }
-
-.cluster-node-dropdown {
-    margin-left: 4px;
-    padding: 2px 8px;
-    height: 28px;
-    max-width: 250px;
-}

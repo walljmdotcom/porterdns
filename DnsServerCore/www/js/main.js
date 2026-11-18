@@ -123,8 +123,6 @@ function showPageMain() {
     $("#divLogViewer").hide();
     $("#divQueryLogsTable").hide();
 
-    updateAllClusterNodeDropDowns();
-
     if (sessionData.info.permissions.Dashboard.canView) {
         $("#mainPanelTabListDashboard").show();
         refreshDashboard();
@@ -901,18 +899,14 @@ function refreshDnsSettings() {
     var divDnsSettingsLoader = $("#divDnsSettingsLoader");
     var divDnsSettings = $("#divDnsSettings");
 
-    var node = $("#optSettingsClusterNode").val();
-    localStorage.setItem("settingsClusterNode", node);
-
     divDnsSettings.hide();
     divDnsSettingsLoader.show();
 
     HTTPRequest({
-        url: "api/settings/get?node=" + encodeURIComponent(node),
+        url: "api/settings/get",
         token: sessionData.token,
         success: function (responseJSON) {
-            if ((node == "") || (node == "cluster") || (node == sessionData.info.dnsServerDomain))
-                updateDnsSettingsDataAndGui(responseJSON);
+            updateDnsSettingsDataAndGui(responseJSON);
 
             loadDnsSettings(responseJSON);
             checkForReverseProxy(responseJSON);
@@ -936,200 +930,6 @@ function refreshDnsSettings() {
             else {
                 $("#btnShowBackupSettingsModal").hide();
                 $("#btnShowRestoreSettingsModal").hide();
-            }
-
-            if (node == "cluster") {
-                //cluster view
-                //general
-                $("#divSettingsGeneralLocalParameters").hide();
-                $("#divSettingsGeneralDefaultParameters").show();
-                $("#divSettingsGeneralSoftwareUpdate").show();
-                $("#divSettingsGeneralIpv6").hide();
-                $("#divSettingsGeneralUdpSocketPool").hide();
-                $("#divSettingsGeneralEDns").show();
-                $("#divSettingsGeneralDnssec").show();
-                $("#divSettingsGeneralEDnsClientSubnet").show();
-                $("#divSettingsGeneralRateLimiting").show();
-                $("#divSettingsGeneralAdvancedOptions").show();
-
-                //web service
-                $("#settingsTabListWebService").hide();
-
-                if ($("#settingsTabListWebService").hasClass("active")) {
-                    $("#settingsTabListWebService").removeClass("active");
-                    $("#settingsTabPaneWebService").removeClass("active");
-
-                    $("#settingsTabListGeneral").addClass("active");
-                    $("#settingsTabPaneGeneral").addClass("active");
-                }
-
-                //optional protocols
-                $("#settingsTabListOptionalProtocols").hide();
-
-                if ($("#settingsTabListOptionalProtocols").hasClass("active")) {
-                    $("#settingsTabListOptionalProtocols").removeClass("active");
-                    $("#settingsTabPaneOptionalProtocols").removeClass("active");
-
-                    $("#settingsTabListGeneral").addClass("active");
-                    $("#settingsTabPaneGeneral").addClass("active");
-                }
-
-                //tsig
-                $("#settingsTabListTsig").show();
-
-                //recursion
-                $("#settingsTabListRecursion").show();
-
-                //cache
-                $("#settingsTabListCache").hide();
-
-                if ($("#settingsTabListCache").hasClass("active")) {
-                    $("#settingsTabListCache").removeClass("active");
-                    $("#settingsTabPaneCache").removeClass("active");
-
-                    $("#settingsTabListGeneral").addClass("active");
-                    $("#settingsTabPaneGeneral").addClass("active");
-                }
-
-                //blocking
-                $("#settingsTabListBlocking").show();
-
-                //proxy & forwarders
-                $("#settingsTabListProxyForwarders").show();
-
-                //logging
-                $("#settingsTabListLogging").hide();
-
-                if ($("#settingsTabListLogging").hasClass("active")) {
-                    $("#settingsTabListLogging").removeClass("active");
-                    $("#settingsTabPaneLogging").removeClass("active");
-
-                    $("#settingsTabListGeneral").addClass("active");
-                    $("#settingsTabPaneGeneral").addClass("active");
-                }
-
-                //buttons
-                $("#btnSettingsFlushCache").prop("disabled", true);
-                $("#btnShowBackupSettingsModal").prop("disabled", true);
-                $("#btnShowRestoreSettingsModal").prop("disabled", true);
-            }
-            else if (node != "") {
-                //node view
-                //general
-                $("#divSettingsGeneralLocalParameters").show();
-                $("#divSettingsGeneralDefaultParameters").hide();
-                $("#divSettingsGeneralSoftwareUpdate").hide();
-                $("#divSettingsGeneralIpv6").show();
-                $("#divSettingsGeneralUdpSocketPool").show();
-                $("#divSettingsGeneralEDns").hide();
-                $("#divSettingsGeneralDnssec").hide();
-                $("#divSettingsGeneralEDnsClientSubnet").hide();
-                $("#divSettingsGeneralRateLimiting").hide();
-                $("#divSettingsGeneralAdvancedOptions").hide();
-
-                //web service
-                $("#settingsTabListWebService").show();
-
-                //optional protocols
-                $("#settingsTabListOptionalProtocols").show();
-
-                //tsig
-                $("#settingsTabListTsig").hide();
-
-                if ($("#settingsTabListTsig").hasClass("active")) {
-                    $("#settingsTabListTsig").removeClass("active");
-                    $("#settingsTabPaneTsig").removeClass("active");
-
-                    $("#settingsTabListGeneral").addClass("active");
-                    $("#settingsTabPaneGeneral").addClass("active");
-                }
-
-                //recursion
-                $("#settingsTabListRecursion").hide();
-
-                if ($("#settingsTabListRecursion").hasClass("active")) {
-                    $("#settingsTabListRecursion").removeClass("active");
-                    $("#settingsTabPaneRecursion").removeClass("active");
-
-                    $("#settingsTabListGeneral").addClass("active");
-                    $("#settingsTabPaneGeneral").addClass("active");
-                }
-
-                //cache
-                $("#settingsTabListCache").show();
-
-                //blocking
-                $("#settingsTabListBlocking").hide();
-
-                if ($("#settingsTabListBlocking").hasClass("active")) {
-                    $("#settingsTabListBlocking").removeClass("active");
-                    $("#settingsTabPaneBlocking").removeClass("active");
-
-                    $("#settingsTabListGeneral").addClass("active");
-                    $("#settingsTabPaneGeneral").addClass("active");
-                }
-
-                //proxy & forwarders
-                $("#settingsTabListProxyForwarders").hide();
-
-                if ($("#settingsTabListProxyForwarders").hasClass("active")) {
-                    $("#settingsTabListProxyForwarders").removeClass("active");
-                    $("#settingsTabPaneProxyForwarders").removeClass("active");
-
-                    $("#settingsTabListGeneral").addClass("active");
-                    $("#settingsTabPaneGeneral").addClass("active");
-                }
-
-                //logging
-                $("#settingsTabListLogging").show();
-
-                //buttons
-                $("#btnSettingsFlushCache").prop("disabled", false);
-                $("#btnShowBackupSettingsModal").prop("disabled", false);
-                $("#btnShowRestoreSettingsModal").prop("disabled", false);
-            }
-            else {
-                //clustering disabled
-                //general
-                $("#divSettingsGeneralLocalParameters").show();
-                $("#divSettingsGeneralDefaultParameters").show();
-                $("#divSettingsGeneralSoftwareUpdate").show();
-                $("#divSettingsGeneralIpv6").show();
-                $("#divSettingsGeneralUdpSocketPool").show();
-                $("#divSettingsGeneralEDns").show();
-                $("#divSettingsGeneralDnssec").show();
-                $("#divSettingsGeneralEDnsClientSubnet").show();
-                $("#divSettingsGeneralRateLimiting").show();
-                $("#divSettingsGeneralAdvancedOptions").show();
-
-                //web service
-                $("#settingsTabListWebService").show();
-
-                //optional protocols
-                $("#settingsTabListOptionalProtocols").show();
-
-                //tsig
-                $("#settingsTabListTsig").show();
-
-                //recursion
-                $("#settingsTabListRecursion").show();
-
-                //cache
-                $("#settingsTabListCache").show();
-
-                //blocking
-                $("#settingsTabListBlocking").show();
-
-                //proxy & forwarders
-                $("#settingsTabListProxyForwarders").show();
-
-                //logging
-                $("#settingsTabListLogging").show();
-
-                //buttons
-                $("#btnSettingsFlushCache").prop("disabled", false);
-                $("#btnShowBackupSettingsModal").prop("disabled", false);
-                $("#btnShowRestoreSettingsModal").prop("disabled", false);
             }
 
             divDnsSettingsLoader.hide();
@@ -1166,15 +966,6 @@ function updateDnsSettingsDataAndGui(responseJSON) {
 }
 
 function loadDnsSettings(responseJSON) {
-    //update cluster nodes
-    sessionData.info.clusterNodes = responseJSON.response.clusterNodes;
-    updateAllClusterNodeDropDowns();
-
-    if ($("#optSettingsClusterNode").val() == "cluster")
-        updateClusterNodeDropDown($("#optSettingsClusterNode"), true, "cluster");
-    else
-        updateClusterNodeDropDown($("#optSettingsClusterNode"), true, responseJSON.response.dnsServerDomain);
-
     //general
     $("#txtDnsServerDomain").val(responseJSON.response.dnsServerDomain);
 
@@ -1637,15 +1428,10 @@ function loadDnsSettings(responseJSON) {
 }
 
 function saveDnsSettings(objBtn) {
-    var node = $("#optSettingsClusterNode").val();
-
-    var includeClusterParameters = (node == "") || (node == "cluster");
-    var includeNodeParameters = (node == "") || !includeClusterParameters;
-
-    var formData = "node=" + encodeURIComponent(node);
+    var formData = "";
 
     //general
-    if (includeNodeParameters) {
+    {
         var dnsServerDomain = $("#txtDnsServerDomain").val();
 
         if ((dnsServerDomain === null) || (dnsServerDomain === "")) {
@@ -1672,7 +1458,7 @@ function saveDnsSettings(objBtn) {
         formData += "&dnsServerDomain=" + dnsServerDomain + "&dnsServerLocalEndPoints=" + encodeURIComponent(dnsServerLocalEndPoints) + "&dnsServerIPv4SourceAddresses=" + encodeURIComponent(dnsServerIPv4SourceAddresses) + "&dnsServerIPv6SourceAddresses=" + encodeURIComponent(dnsServerIPv6SourceAddresses)
     }
 
-    if (includeClusterParameters) {
+    {
         var defaultRecordTtl = $("#txtDefaultRecordTtl").val();
         var defaultNsRecordTtl = $("#txtDefaultNsRecordTtl").val();
         var defaultSoaRecordTtl = $("#txtDefaultSoaRecordTtl").val();
@@ -1699,7 +1485,7 @@ function saveDnsSettings(objBtn) {
         formData += "&defaultRecordTtl=" + encodeURIComponent(defaultRecordTtl) + "&defaultNsRecordTtl=" + encodeURIComponent(defaultNsRecordTtl) + "&defaultSoaRecordTtl=" + encodeURIComponent(defaultSoaRecordTtl) + "&defaultResponsiblePerson=" + encodeURIComponent(defaultResponsiblePerson) + "&useSoaSerialDateScheme=" + useSoaSerialDateScheme + "&minSoaRefresh=" + encodeURIComponent(minSoaRefresh) + "&minSoaRetry=" + encodeURIComponent(minSoaRetry) + "&zoneTransferAllowedNetworks=" + encodeURIComponent(zoneTransferAllowedNetworks) + "&notifyAllowedNetworks=" + encodeURIComponent(notifyAllowedNetworks) + "&dnsServerEnableCheckForUpdate=" + dnsServerEnableCheckForUpdate + "&dnsAppsEnableAutomaticUpdate=" + dnsAppsEnableAutomaticUpdate;
     }
 
-    if (includeNodeParameters) {
+    {
         var ipv6Mode = $("input[name=rdIPv6Mode]:checked").val();
         var enableUdpSocketPool = $("#chkEnableUdpSocketPool").prop("checked");
 
@@ -1712,7 +1498,7 @@ function saveDnsSettings(objBtn) {
         formData += "&ipv6Mode=" + ipv6Mode + "&enableUdpSocketPool=" + enableUdpSocketPool + "&socketPoolExcludedPorts=" + encodeURIComponent(socketPoolExcludedPorts);
     }
 
-    if (includeClusterParameters) {
+    {
         var udpPayloadSize = $("#txtEdnsUdpPayloadSize").val();
         var dnssecValidation = $("#chkDnssecValidation").prop("checked");
 
@@ -1839,7 +1625,7 @@ function saveDnsSettings(objBtn) {
     }
 
     //web service
-    if (includeNodeParameters) {
+    {
         var webServiceLocalAddresses = cleanTextList($("#txtWebServiceLocalAddresses").val());
 
         if ((webServiceLocalAddresses.length === 0) || (webServiceLocalAddresses === ","))
@@ -1881,7 +1667,7 @@ function saveDnsSettings(objBtn) {
     }
 
     //optional protocols
-    if (includeNodeParameters) {
+    {
         var enableEDnsClientSubnetSourceAddress = $("#chkEnableEDnsClientSubnetSourceAddress").prop("checked");
         var enableDnsOverUdpProxy = $("#chkEnableDnsOverUdpProxy").prop("checked");
         var enableDnsOverTcpProxy = $("#chkEnableDnsOverTcpProxy").prop("checked");
@@ -1956,7 +1742,7 @@ function saveDnsSettings(objBtn) {
     }
 
     //tsig
-    if (includeClusterParameters) {
+    {
         var tsigKeys = serializeTableData($("#tableTsigKeys"), 3);
         if (tsigKeys === false)
             return;
@@ -1968,7 +1754,7 @@ function saveDnsSettings(objBtn) {
     }
 
     //recursion
-    if (includeClusterParameters) {
+    {
         var recursion = $("input[name=rdRecursion]:checked").val();
 
         var recursionNetworkACL = cleanTextList($("#txtRecursionNetworkACL").val());
@@ -2014,7 +1800,7 @@ function saveDnsSettings(objBtn) {
     }
 
     //cache
-    if (includeNodeParameters) {
+    {
         var saveCache = $("#chkSaveCache").prop("checked");
 
         var serveStale = $("#chkServeStale").prop("checked");
@@ -2078,7 +1864,7 @@ function saveDnsSettings(objBtn) {
     }
 
     //blocking
-    if (includeClusterParameters) {
+    {
         var enableBlocking = $("#chkEnableBlocking").prop("checked");
         var allowTxtBlockingReport = $("#chkAllowTxtBlockingReport").prop("checked");
 
@@ -2111,7 +1897,7 @@ function saveDnsSettings(objBtn) {
     }
 
     //proxy & forwarders
-    if (includeClusterParameters) {
+    {
         var proxy;
 
         var proxyType = $("input[name=rdProxyType]:checked").val().toLowerCase();
@@ -2181,7 +1967,7 @@ function saveDnsSettings(objBtn) {
     }
 
     //logging
-    if (includeNodeParameters) {
+    {
         var loggingType = $("input[name=rdLoggingType]:checked").val();
         var ignoreResolverLogs = $("#chkIgnoreResolverLogs").prop("checked");
         var noStackTrace = $("#chkNoStackTrace").prop("checked");
@@ -2208,8 +1994,7 @@ function saveDnsSettings(objBtn) {
         processData: false,
         showInnerError: true,
         success: function (responseJSON) {
-            if ((node == "") || (node == sessionData.info.dnsServerDomain))
-                updateDnsSettingsDataAndGui(responseJSON);
+            updateDnsSettingsDataAndGui(responseJSON);
 
             loadDnsSettings(responseJSON);
 
@@ -2610,16 +2395,13 @@ function refreshDashboard(hideLoader) {
         custom = "&start=" + encodeURIComponent(start) + "&end=" + encodeURIComponent(end);
     }
 
-    var node = $("#optDashboardClusterNode").val();
-    localStorage.setItem("dashboardClusterNode", node);
-
     if (!hideLoader) {
         divDashboard.hide();
         divDashboardLoader.show();
     }
 
     HTTPRequest({
-        url: "api/dashboard/stats/get?type=" + type + "&utc=true" + custom + "&node=" + encodeURIComponent(node),
+        url: "api/dashboard/stats/get?type=" + type + "&utc=true" + custom,
         token: sessionData.token,
         success: function (responseJSON) {
 
@@ -2794,7 +2576,7 @@ function refreshDashboard(hideLoader) {
                     for (var i = 0; i < topClients.length; i++) {
                         tableHtmlRows += "<tr" + (topClients[i].rateLimited ? " style=\"color: orange;\"" : "") + "><td style=\"word-wrap: anywhere;\">" + htmlEncode(topClients[i].name) + (topClients[i].rateLimited ? " (rate limited)" : "") + "<br />" + htmlEncode(topClients[i].domain == "" ? "." : topClients[i].domain) + "</td><td>" + topClients[i].hits.toLocaleString();
                         tableHtmlRows += "</td><td align=\"right\"><div class=\"dropdown\"><a href=\"#\" id=\"btnDashboardTopClientsRowOption" + i + "\" class=\"dropdown-toggle\" data-toggle=\"dropdown\" aria-haspopup=\"true\" aria-expanded=\"true\"><span class=\"glyphicon glyphicon-option-vertical\" aria-hidden=\"true\"></span></a><ul class=\"dropdown-menu dropdown-menu-right\">";
-                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"showQueryLogs(null, '" + topClients[i].name + "', '" + node + "'); return false;\">Show Query Logs</a></li>";
+                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"showQueryLogs(null, '" + topClients[i].name + "'); return false;\">Show Query Logs</a></li>";
                         tableHtmlRows += "</ul></div></td></tr>";
                     }
                 }
@@ -2820,8 +2602,8 @@ function refreshDashboard(hideLoader) {
                             tableHtmlRows += "<tr><td style=\"word-wrap: anywhere;\">" + htmlEncode(topDomains[i].nameIdn) + "</td><td>" + topDomains[i].hits.toLocaleString();
 
                         tableHtmlRows += "</td><td align=\"right\"><div class=\"dropdown\"><a href=\"#\" id=\"btnDashboardTopDomainsRowOption" + i + "\" class=\"dropdown-toggle\" data-toggle=\"dropdown\" aria-haspopup=\"true\" aria-expanded=\"true\"><span class=\"glyphicon glyphicon-option-vertical\" aria-hidden=\"true\"></span></a><ul class=\"dropdown-menu dropdown-menu-right\">";
-                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"showQueryLogs('" + topDomains[i].name + "', null, '" + node + "'); return false;\">Show Query Logs</a></li>";
-                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"queryDnsServer('" + topDomains[i].name + "', null, '" + node + "'); return false;\">Query DNS Server</a></li>";
+                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"showQueryLogs('" + topDomains[i].name + "'); return false;\">Show Query Logs</a></li>";
+                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"queryDnsServer('" + topDomains[i].name + "'); return false;\">Query DNS Server</a></li>";
                         tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" data-domain=\"" + htmlEncode(topDomains[i].name) + "\" onclick=\"blockDomain(this, 'btnDashboardTopDomainsRowOption'); return false;\">Block Domain</a></li>";
                         tableHtmlRows += "</ul></div></td></tr>";
                     }
@@ -2848,8 +2630,8 @@ function refreshDashboard(hideLoader) {
                             tableHtmlRows += "<tr><td style=\"word-wrap: anywhere;\">" + htmlEncode(topBlockedDomains[i].nameIdn) + "</td><td>" + topBlockedDomains[i].hits.toLocaleString();
 
                         tableHtmlRows += "</td><td align=\"right\"><div class=\"dropdown\"><a href=\"#\" id=\"btnDashboardTopBlockedDomainsRowOption" + i + "\" class=\"dropdown-toggle\" data-toggle=\"dropdown\" aria-haspopup=\"true\" aria-expanded=\"true\"><span class=\"glyphicon glyphicon-option-vertical\" aria-hidden=\"true\"></span></a><ul class=\"dropdown-menu dropdown-menu-right\">";
-                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"showQueryLogs('" + topBlockedDomains[i].name + "', null, '" + node + "'); return false;\">Show Query Logs</a></li>";
-                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"queryDnsServer('" + topBlockedDomains[i].name + "', null, '" + node + "'); return false;\">Query DNS Server</a></li>";
+                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"showQueryLogs('" + topBlockedDomains[i].name + "'); return false;\">Show Query Logs</a></li>";
+                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"queryDnsServer('" + topBlockedDomains[i].name + "'); return false;\">Query DNS Server</a></li>";
                         tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" data-domain=\"" + htmlEncode(topBlockedDomains[i].name) + "\" onclick=\"allowDomain(this, 'btnDashboardTopBlockedDomainsRowOption'); return false;\">Allow Domain</a></li>";
                         tableHtmlRows += "</ul></div></td></tr>";
                     }
@@ -2929,10 +2711,8 @@ function showTopStats(statsType, limit) {
 
     $("#modalTopStats").modal("show");
 
-    var node = $("#optDashboardClusterNode").val();
-
     HTTPRequest({
-        url: "api/dashboard/stats/getTop?type=" + type + custom + "&statsType=" + statsType + "&limit=" + limit + "&node=" + encodeURIComponent(node),
+        url: "api/dashboard/stats/getTop?type=" + type + custom + "&statsType=" + statsType + "&limit=" + limit,
         token: sessionData.token,
         success: function (responseJSON) {
             divTopStatsLoader.hide();
@@ -2950,7 +2730,7 @@ function showTopStats(statsType, limit) {
                     for (var i = 0; i < topClients.length; i++) {
                         tableHtmlRows += "<tr" + (topClients[i].rateLimited ? " style=\"color: orange;\"" : "") + "><td style=\"word-wrap: anywhere;\">" + htmlEncode(topClients[i].name) + (topClients[i].rateLimited ? " (rate limited)" : "") + "<br />" + htmlEncode(topClients[i].domain == "" ? "." : topClients[i].domain) + "</td><td>" + topClients[i].hits.toLocaleString();
                         tableHtmlRows += "</td><td align=\"right\"><div class=\"dropdown\"><a href=\"#\" id=\"btnDashboardTopClientsRowOption" + i + "\" class=\"dropdown-toggle\" data-toggle=\"dropdown\" aria-haspopup=\"true\" aria-expanded=\"true\"><span class=\"glyphicon glyphicon-option-vertical\" aria-hidden=\"true\"></span></a><ul class=\"dropdown-menu dropdown-menu-right\">";
-                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"showQueryLogs(null, '" + topClients[i].name + "', '" + node + "'); return false;\">Show Query Logs</a></li>";
+                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"showQueryLogs(null, '" + topClients[i].name + "'); return false;\">Show Query Logs</a></li>";
                         tableHtmlRows += "</ul></div></td></tr>";
                     }
                 }
@@ -2981,8 +2761,8 @@ function showTopStats(statsType, limit) {
                             tableHtmlRows += "<tr><td style=\"word-wrap: anywhere;\">" + htmlEncode(topDomains[i].nameIdn) + "</td><td>" + topDomains[i].hits.toLocaleString();
 
                         tableHtmlRows += "</td><td align=\"right\"><div class=\"dropdown\"><a href=\"#\" id=\"btnDashboardTopStatsDomainsRowOption" + i + "\" class=\"dropdown-toggle\" data-toggle=\"dropdown\" aria-haspopup=\"true\" aria-expanded=\"true\"><span class=\"glyphicon glyphicon-option-vertical\" aria-hidden=\"true\"></span></a><ul class=\"dropdown-menu dropdown-menu-right\">";
-                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"showQueryLogs('" + topDomains[i].name + "', null, '" + node + "'); return false;\">Show Query Logs</a></li>";
-                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"queryDnsServer('" + topDomains[i].name + "', null, '" + node + "'); return false;\">Query DNS Server</a></li>";
+                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"showQueryLogs('" + topDomains[i].name + "'); return false;\">Show Query Logs</a></li>";
+                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"queryDnsServer('" + topDomains[i].name + "'); return false;\">Query DNS Server</a></li>";
                         tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" data-domain=\"" + htmlEncode(topDomains[i].name) + "\" onclick=\"blockDomain(this, 'btnDashboardTopStatsDomainsRowOption', 'divTopStatsAlert'); return false;\">Block Domain</a></li>";
                         tableHtmlRows += "</ul></div></td></tr>";
                     }
@@ -3014,8 +2794,8 @@ function showTopStats(statsType, limit) {
                             tableHtmlRows += "<tr><td style=\"word-wrap: anywhere;\">" + htmlEncode(topBlockedDomains[i].nameIdn) + "</td><td>" + topBlockedDomains[i].hits.toLocaleString();
 
                         tableHtmlRows += "</td><td align=\"right\"><div class=\"dropdown\"><a href=\"#\" id=\"btnDashboardTopStatsBlockedDomainsRowOption" + i + "\" class=\"dropdown-toggle\" data-toggle=\"dropdown\" aria-haspopup=\"true\" aria-expanded=\"true\"><span class=\"glyphicon glyphicon-option-vertical\" aria-hidden=\"true\"></span></a><ul class=\"dropdown-menu dropdown-menu-right\">";
-                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"showQueryLogs('" + topBlockedDomains[i].name + "', null, '" + node + "'); return false;\">Show Query Logs</a></li>";
-                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"queryDnsServer('" + topBlockedDomains[i].name + "', null, '" + node + "'); return false;\">Query DNS Server</a></li>";
+                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"showQueryLogs('" + topBlockedDomains[i].name + "'); return false;\">Show Query Logs</a></li>";
+                        tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" onclick=\"queryDnsServer('" + topBlockedDomains[i].name + "'); return false;\">Query DNS Server</a></li>";
                         tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" data-domain=\"" + htmlEncode(topBlockedDomains[i].name) + "\" onclick=\"allowDomain(this, 'btnDashboardTopStatsBlockedDomainsRowOption', 'divTopStatsAlert'); return false;\">Allow Domain</a></li>";
                         tableHtmlRows += "</ul></div></td></tr>";
                     }
@@ -3045,7 +2825,6 @@ function resetBackupSettingsModal() {
     $("#divBackupSettingsAlert").html("");
 
     $("#chkBackupAuthConfig").prop("checked", true);
-    $("#chkBackupClusterConfig").prop("checked", true);
     $("#chkBackupWebServiceConfig").prop("checked", true);
     $("#chkBackupDnsConfig").prop("checked", true);
     $("#chkBackupLogConfig").prop("checked", true);
@@ -3063,7 +2842,6 @@ function backupSettings(objBtn) {
     var divBackupSettingsAlert = $("#divBackupSettingsAlert");
 
     var authConfig = $("#chkBackupAuthConfig").prop("checked");
-    var clusterConfig = $("#chkBackupClusterConfig").prop("checked");
     var webServiceSettings = $("#chkBackupWebServiceConfig").prop("checked");
     var dnsSettings = $("#chkBackupDnsConfig").prop("checked");
     var logSettings = $("#chkBackupLogConfig").prop("checked");
@@ -3076,12 +2854,10 @@ function backupSettings(objBtn) {
     var stats = $("#chkBackupStats").prop("checked");
     var logs = $("#chkBackupLogs").prop("checked");
 
-    if (!authConfig && !clusterConfig && !webServiceSettings && !dnsSettings && !logSettings && !zones && !allowedZones && !blockedZones && !blockLists && !apps && !scopes && !stats && !logs) {
+    if (!authConfig && !webServiceSettings && !dnsSettings && !logSettings && !zones && !allowedZones && !blockedZones && !blockLists && !apps && !scopes && !stats && !logs) {
         showAlert("warning", "Missing!", "Please select at least one item to backup.", divBackupSettingsAlert);
         return;
     }
-
-    var node = $("#optSettingsClusterNode").val();
 
     var btn = $(objBtn);
     btn.button("loading");
@@ -3092,7 +2868,7 @@ function backupSettings(objBtn) {
         success: function (responseJSON) {
             btn.button("reset");
 
-            window.open("api/settings/backup?token=" + responseJSON.response.token + "&authConfig=" + authConfig + "&clusterConfig=" + clusterConfig + "&webServiceSettings=" + webServiceSettings + "&dnsSettings=" + dnsSettings + "&logSettings=" + logSettings + "&zones=" + zones + "&allowedZones=" + allowedZones + "&blockedZones=" + blockedZones + "&blockLists=" + blockLists + "&apps=" + apps + "&scopes=" + scopes + "&stats=" + stats + "&logs=" + logs + "&node=" + encodeURIComponent(node) + "&ts=" + (new Date().getTime()), "_blank");
+            window.open("api/settings/backup?token=" + responseJSON.response.token + "&authConfig=" + authConfig + "&webServiceSettings=" + webServiceSettings + "&dnsSettings=" + dnsSettings + "&logSettings=" + logSettings + "&zones=" + zones + "&allowedZones=" + allowedZones + "&blockedZones=" + blockedZones + "&blockLists=" + blockLists + "&apps=" + apps + "&scopes=" + scopes + "&stats=" + stats + "&logs=" + logs + "&ts=" + (new Date().getTime()), "_blank");
 
             $("#modalBackupSettings").modal("hide");
             showAlert("success", "Backed Up!", "Settings were backed up successfully.");
@@ -3114,7 +2890,6 @@ function resetRestoreSettingsModal() {
     $("#fileBackupZip").val("");
 
     $("#chkRestoreAuthConfig").prop("checked", true);
-    $("#chkRestoreClusterConfig").prop("checked", true);
     $("#chkRestoreWebServiceConfig").prop("checked", true);
     $("#chkRestoreDnsConfig").prop("checked", true);
     $("#chkRestoreLogConfig").prop("checked", true);
@@ -3141,7 +2916,6 @@ function restoreSettings() {
     }
 
     var authConfig = $("#chkRestoreAuthConfig").prop("checked");
-    var clusterConfig = $("#chkRestoreClusterConfig").prop("checked");
     var webServiceSettings = $("#chkRestoreWebServiceConfig").prop("checked");
     var dnsSettings = $("#chkRestoreDnsConfig").prop("checked");
     var logSettings = $("#chkRestoreLogConfig").prop("checked");
@@ -3156,7 +2930,7 @@ function restoreSettings() {
 
     var deleteExistingFiles = $("#chkDeleteExistingFiles").prop("checked");
 
-    if (!authConfig && !clusterConfig && !webServiceSettings && !dnsSettings && !logSettings && !zones && !allowedZones && !blockedZones && !blockLists && !apps && !scopes && !stats && !logs) {
+    if (!authConfig && !webServiceSettings && !dnsSettings && !logSettings && !zones && !allowedZones && !blockedZones && !blockLists && !apps && !scopes && !stats && !logs) {
         showAlert("warning", "Missing!", "Please select at least one item to restore.", divRestoreSettingsAlert);
         return;
     }
@@ -3164,21 +2938,18 @@ function restoreSettings() {
     var formData = new FormData();
     formData.append("fileBackupZip", $("#fileBackupZip")[0].files[0]);
 
-    var node = $("#optSettingsClusterNode").val();
-
     var btn = $("#btnRestoreSettings");
     btn.button("loading");
 
     HTTPRequest({
-        url: "api/settings/restore?authConfig=" + authConfig + "&clusterConfig=" + clusterConfig + "&webServiceSettings=" + webServiceSettings + "&dnsSettings=" + dnsSettings + "&logSettings=" + logSettings + "&zones=" + zones + "&allowedZones=" + allowedZones + "&blockedZones=" + blockedZones + "&blockLists=" + blockLists + "&apps=" + apps + "&scopes=" + scopes + "&stats=" + stats + "&logs=" + logs + "&deleteExistingFiles=" + deleteExistingFiles + "&node=" + encodeURIComponent(node),
+        url: "api/settings/restore?authConfig=" + authConfig + "&webServiceSettings=" + webServiceSettings + "&dnsSettings=" + dnsSettings + "&logSettings=" + logSettings + "&zones=" + zones + "&allowedZones=" + allowedZones + "&blockedZones=" + blockedZones + "&blockLists=" + blockLists + "&apps=" + apps + "&scopes=" + scopes + "&stats=" + stats + "&logs=" + logs + "&deleteExistingFiles=" + deleteExistingFiles,
         token: sessionData.token,
         method: "POST",
         data: formData,
         contentType: false,
         processData: false,
         success: function (responseJSON) {
-            if ((node == "") || (node == sessionData.info.dnsServerDomain))
-                updateDnsSettingsDataAndGui(responseJSON);
+            updateDnsSettingsDataAndGui(responseJSON);
 
             loadDnsSettings(responseJSON);
 

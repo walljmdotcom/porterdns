@@ -18,11 +18,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 using DnsServerCore.Auth;
-using DnsServerCore.Cluster;
 using DnsServerCore.Dhcp;
 using DnsServerCore.Dns;
 using DnsServerCore.Dns.Applications;
-using DnsServerCore.Dns.Dnssec;
 using DnsServerCore.Dns.Zones;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
@@ -90,14 +88,12 @@ namespace DnsServerCore
         readonly WebServiceSettingsApi _settingsApi;
         readonly WebServiceDhcpApi _dhcpApi;
         readonly WebServiceAuthApi _authApi;
-        readonly WebServiceClusterApi _clusterApi;
         readonly WebServiceLogsApi _logsApi;
 
         WebApplication _webService;
         HttpClientNetworkHandler _ssoHttpHandler;
         HttpClient _ssoHttpClient;
 
-        ClusterManager _clusterManager;
         DnsServer _dnsServer;
         DhcpServer _dhcpServer;
 
@@ -184,7 +180,6 @@ namespace DnsServerCore
             _settingsApi = new WebServiceSettingsApi(this);
             _dhcpApi = new WebServiceDhcpApi(this);
             _authApi = new WebServiceAuthApi(this);
-            _clusterApi = new WebServiceClusterApi(this);
             _logsApi = new WebServiceLogsApi(this);
 
             _saveTimer = new Timer(delegate (object state)
@@ -640,7 +635,7 @@ namespace DnsServerCore
 
         #region backup and restore config
 
-        internal async Task BackupConfigAsync(Stream zipStream, bool authConfig, bool clusterConfig, bool webServiceSettings, bool dnsSettings, bool logSettings, bool zones, bool allowedZones, bool blockedZones, bool blockLists, bool apps, bool scopes, bool stats, bool logs, bool isConfigTransfer = false, DateTime ifModifiedSince = default, ICollection<string> includeZones = null)
+        internal async Task BackupConfigAsync(Stream zipStream, bool authConfig, bool webServiceSettings, bool dnsSettings, bool logSettings, bool zones, bool allowedZones, bool blockedZones, bool blockLists, bool apps, bool scopes, bool stats, bool logs)
         {
             await using (ZipArchive backupZip = new ZipArchive(zipStream, ZipArchiveMode.Create, true, Encoding.UTF8))
             {
@@ -648,27 +643,19 @@ namespace DnsServerCore
                 {
                     string authConfigFile = Path.Combine(_configFolder, "auth.config");
 
-                    if (File.Exists(authConfigFile) && (File.GetLastWriteTimeUtc(authConfigFile) > ifModifiedSince))
+                    if (File.Exists(authConfigFile))
                         backupZip.CreateEntryFromFile(authConfigFile, "auth.config");
                 }
 
-                if (clusterConfig && !isConfigTransfer)
-                {
-                    string clusterConfigFile = Path.Combine(_configFolder, "cluster.config");
-
-                    if (File.Exists(clusterConfigFile))
-                        backupZip.CreateEntryFromFile(clusterConfigFile, "cluster.config");
-                }
-
-                if (webServiceSettings && !isConfigTransfer)
+                if (webServiceSettings)
                 {
                     string webServiceConfigFile = Path.Combine(_configFolder, "webservice.config");
 
-                    if (File.Exists(webServiceConfigFile) && (File.GetLastWriteTimeUtc(webServiceConfigFile) > ifModifiedSince))
+                    if (File.Exists(webServiceConfigFile))
                         backupZip.CreateEntryFromFile(webServiceConfigFile, "webservice.config");
 
                     //backup web service cert
-                    if (!isConfigTransfer && !string.IsNullOrEmpty(_webServiceTlsCertificatePath))
+                    if (!string.IsNullOrEmpty(_webServiceTlsCertificatePath))
                     {
                         string webServiceTlsCertificatePath = _log.ConvertToAbsolutePath(_webServiceTlsCertificatePath);
 
@@ -684,11 +671,11 @@ namespace DnsServerCore
                 {
                     string dnsConfigFile = Path.Combine(_configFolder, "dns.config");
 
-                    if (File.Exists(dnsConfigFile) && (File.GetLastWriteTimeUtc(dnsConfigFile) > ifModifiedSince))
+                    if (File.Exists(dnsConfigFile))
                         backupZip.CreateEntryFromFile(dnsConfigFile, "dns.config");
 
                     //backup optional protocols cert
-                    if (!isConfigTransfer && !string.IsNullOrEmpty(_dnsServer.DnsTlsCertificatePath))
+                    if (!string.IsNullOrEmpty(_dnsServer.DnsTlsCertificatePath))
                     {
                         string dnsTlsCertificatePath = _log.ConvertToAbsolutePath(_dnsServer.DnsTlsCertificatePath);
 
@@ -700,76 +687,16 @@ namespace DnsServerCore
                     }
                 }
 
-                if (logSettings && !isConfigTransfer)
+                if (logSettings)
                 {
                     string logConfigFile = Path.Combine(_configFolder, "log.config");
 
-                    if (File.Exists(logConfigFile) && (File.GetLastWriteTimeUtc(logConfigFile) > ifModifiedSince))
+                    if (File.Exists(logConfigFile))
                         backupZip.CreateEntryFromFile(logConfigFile, "log.config");
                 }
 
                 if (zones)
                 {
-                    if (isConfigTransfer)
-                    {
-                        //backup Primary zone DNSSEC private keys that are member zone of the cluster catalog zone
-                        AuthZoneInfo clusterCatalogZoneInfo = _dnsServer.AuthZoneManager.GetAuthZoneInfo("cluster-catalog." + _clusterManager.ClusterDomain);
-                        if ((clusterCatalogZoneInfo is not null) && (clusterCatalogZoneInfo.Type == AuthZoneType.Catalog))
-                        {
-                            IReadOnlyCollection<string> memberZoneNames = (clusterCatalogZoneInfo.ApexZone as CatalogZone).GetAllMemberZoneNames();
-
-                            foreach (string memberZoneName in memberZoneNames)
-                            {
-                                AuthZoneInfo memberZoneInfo = _dnsServer.AuthZoneManager.GetAuthZoneInfo(memberZoneName);
-                                if (memberZoneInfo is null)
-                                    continue; //no such zone exists; ignore
-
-                                if (memberZoneInfo.Type != AuthZoneType.Primary)
-                                    continue; //not a Primary zone; ignore
-
-                                if (memberZoneInfo.ApexZone.DnssecStatus == AuthZoneDnssecStatus.Unsigned)
-                                    continue; //not a DNSSEC signed zone; ignore
-
-                                IReadOnlyCollection<DnssecPrivateKey> dnssecPrivateKeys = memberZoneInfo.DnssecPrivateKeys;
-                                bool includePrivateKeys = false;
-
-                                if ((includeZones is not null) && includeZones.Contains(memberZoneInfo.Name))
-                                {
-                                    includePrivateKeys = true;
-                                }
-                                else
-                                {
-                                    foreach (DnssecPrivateKey dnssecPrivateKey in dnssecPrivateKeys)
-                                    {
-                                        if (dnssecPrivateKey.StateChangedOn > ifModifiedSince)
-                                        {
-                                            //found a changed key
-                                            includePrivateKeys = true;
-                                            break;
-                                        }
-                                    }
-                                }
-
-                                if (includePrivateKeys)
-                                {
-                                    using (MemoryStream mS = new MemoryStream(4096))
-                                    {
-                                        AuthZoneInfo.WriteDnssecPrivateKeysTo(dnssecPrivateKeys, new BinaryWriter(mS));
-
-                                        mS.Position = 0;
-
-                                        //create zip entry
-                                        ZipArchiveEntry entry = backupZip.CreateEntry("zones/" + memberZoneName + ".keys", CompressionLevel.Optimal);
-                                        await using (Stream entryStream = entry.Open())
-                                        {
-                                            await mS.CopyToAsync(entryStream);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    else
                     {
                         //backup zone files
                         string[] zoneFiles = Directory.GetFiles(Path.Combine(_configFolder, "zones"), "*.zone", SearchOption.TopDirectoryOnly);
@@ -785,7 +712,7 @@ namespace DnsServerCore
                 {
                     string allowedZonesFile = Path.Combine(_configFolder, "allowed.config");
 
-                    if (File.Exists(allowedZonesFile) && (File.GetLastWriteTimeUtc(allowedZonesFile) > ifModifiedSince))
+                    if (File.Exists(allowedZonesFile))
                         backupZip.CreateEntryFromFile(allowedZonesFile, "allowed.config");
                 }
 
@@ -793,7 +720,7 @@ namespace DnsServerCore
                 {
                     string blockedZonesFile = Path.Combine(_configFolder, "blocked.config");
 
-                    if (File.Exists(blockedZonesFile) && (File.GetLastWriteTimeUtc(blockedZonesFile) > ifModifiedSince))
+                    if (File.Exists(blockedZonesFile))
                         backupZip.CreateEntryFromFile(blockedZonesFile, "blocked.config");
                 }
 
@@ -801,10 +728,9 @@ namespace DnsServerCore
                 {
                     string blockListConfigFile = Path.Combine(_configFolder, "blocklist.config");
 
-                    if (File.Exists(blockListConfigFile) && (File.GetLastWriteTimeUtc(blockListConfigFile) > ifModifiedSince))
+                    if (File.Exists(blockListConfigFile))
                         backupZip.CreateEntryFromFile(blockListConfigFile, "blocklist.config");
 
-                    if (!isConfigTransfer)
                     {
                         string[] blockListFiles = Directory.GetFiles(Path.Combine(_configFolder, "blocklists"), "*", SearchOption.TopDirectoryOnly);
                         foreach (string blockListFile in blockListFiles)
@@ -817,35 +743,6 @@ namespace DnsServerCore
 
                 if (apps)
                 {
-                    if (isConfigTransfer)
-                    {
-                        string[] appDirectories = Directory.GetDirectories(Path.Combine(_configFolder, "apps"), "*", SearchOption.TopDirectoryOnly);
-                        foreach (string appDirectory in appDirectories)
-                        {
-                            string applicationName = Path.GetFileName(appDirectory);
-                            string applicationZipFile = Path.Combine(appDirectory, applicationName + ".zip");
-                            string configFile = Path.Combine(appDirectory, "dnsApp.config");
-                            bool fileAdded = false;
-
-                            if (File.Exists(applicationZipFile) && (File.GetLastWriteTimeUtc(applicationZipFile) > ifModifiedSince))
-                            {
-                                string entryName = "apps/" + applicationName + "/" + applicationName + ".zip";
-                                backupZip.CreateEntryFromFile(applicationZipFile, entryName);
-                                fileAdded = true;
-                            }
-
-                            if (File.Exists(configFile) && (File.GetLastWriteTimeUtc(configFile) > ifModifiedSince))
-                            {
-                                string entryName = "apps/" + applicationName + "/dnsApp.config";
-                                backupZip.CreateEntryFromFile(configFile, entryName);
-                                fileAdded = true;
-                            }
-
-                            if (!fileAdded)
-                                _ = backupZip.CreateEntry("apps/" + applicationName + "/.exists", CompressionLevel.Optimal);
-                        }
-                    }
-                    else
                     {
                         string[] appFiles = Directory.GetFiles(Path.Combine(_configFolder, "apps"), "*", SearchOption.AllDirectories);
                         foreach (string appFile in appFiles)
@@ -862,7 +759,7 @@ namespace DnsServerCore
                     }
                 }
 
-                if (scopes && !isConfigTransfer)
+                if (scopes)
                 {
                     string[] scopeFiles = Directory.GetFiles(Path.Combine(_configFolder, "scopes"), "*.scope", SearchOption.TopDirectoryOnly);
                     foreach (string scopeFile in scopeFiles)
@@ -872,7 +769,7 @@ namespace DnsServerCore
                     }
                 }
 
-                if (stats && !isConfigTransfer)
+                if (stats)
                 {
                     string[] hourlyStatsFiles = Directory.GetFiles(Path.Combine(_configFolder, "stats"), "*.stat", SearchOption.TopDirectoryOnly);
                     foreach (string hourlyStatsFile in hourlyStatsFiles)
@@ -889,7 +786,7 @@ namespace DnsServerCore
                     }
                 }
 
-                if (logs && !isConfigTransfer)
+                if (logs)
                 {
                     string[] logFiles = Directory.GetFiles(_log.LogFolderAbsolutePath, "*.log", SearchOption.TopDirectoryOnly);
                     foreach (string logFile in logFiles)
@@ -909,15 +806,12 @@ namespace DnsServerCore
             }
         }
 
-        internal async Task RestoreConfigAsync(Stream zipStream, bool authConfig, bool clusterConfig, bool webServiceSettings, bool dnsSettings, bool logSettings, bool zones, bool allowedZones, bool blockedZones, bool blockLists, bool apps, bool scopes, bool stats, bool logs, bool deleteExistingFiles, UserSession implantSession = null, bool isConfigTransfer = false)
+        internal async Task RestoreConfigAsync(Stream zipStream, bool authConfig, bool webServiceSettings, bool dnsSettings, bool logSettings, bool zones, bool allowedZones, bool blockedZones, bool blockLists, bool apps, bool scopes, bool stats, bool logs, bool deleteExistingFiles, UserSession implantSession = null)
         {
             await using (ZipArchive backupZip = new ZipArchive(zipStream, ZipArchiveMode.Read, false, Encoding.UTF8))
             {
-                bool restartWebService = false;
-
-                try
                 {
-                    if (logSettings && !isConfigTransfer)
+                    if (logSettings)
                     {
                         ZipArchiveEntry entry = backupZip.GetEntry("log.config");
                         if (entry is not null)
@@ -930,7 +824,7 @@ namespace DnsServerCore
                         }
                     }
 
-                    if (logs && !isConfigTransfer)
+                    if (logs)
                     {
                         _log.BulkManipulateLogFiles(async delegate ()
                         {
@@ -978,25 +872,12 @@ namespace DnsServerCore
                             //dynamically load and apply auth config
                             await using (Stream stream = entry.Open())
                             {
-                                _authManager.LoadConfig(stream, isConfigTransfer, out restartWebService, implantSession);
+                                _authManager.LoadConfig(stream, false, out _, implantSession);
                             }
                         }
                     }
 
-                    if (clusterConfig && !isConfigTransfer)
-                    {
-                        ZipArchiveEntry entry = backupZip.GetEntry("cluster.config");
-                        if (entry is not null)
-                        {
-                            //dynamically load and apply cluster config
-                            await using (Stream stream = entry.Open())
-                            {
-                                _clusterManager.LoadConfig(stream);
-                            }
-                        }
-                    }
-
-                    if ((webServiceSettings || dnsSettings) && !isConfigTransfer)
+                    if (webServiceSettings || dnsSettings)
                     {
                         //extract any certs
                         foreach (ZipArchiveEntry certEntry in backupZip.Entries)
@@ -1024,9 +905,7 @@ namespace DnsServerCore
                         }
                     }
 
-                    bool updateCertInClusterPrimaryZone = false;
-
-                    if (webServiceSettings && !isConfigTransfer)
+                    if (webServiceSettings)
                     {
                         ZipArchiveEntry entry = backupZip.GetEntry("webservice.config");
                         if (entry is not null)
@@ -1036,9 +915,6 @@ namespace DnsServerCore
                             {
                                 LoadConfig(stream);
                             }
-
-                            //cert may have changed so update cert in cluster primary zone when restoring
-                            updateCertInClusterPrimaryZone = true;
                         }
                     }
 
@@ -1052,14 +928,11 @@ namespace DnsServerCore
                                 //dynamically load and apply DNS settings config
                                 await using (Stream stream = entry.Open())
                                 {
-                                    _dnsServer.LoadConfig(stream, isConfigTransfer);
+                                    _dnsServer.LoadConfig(stream, false);
                                 }
                             }
                             catch (InvalidDataException)
                             {
-                                if (isConfigTransfer)
-                                    throw; //config being synced; throw same exception
-
                                 //most probably an attempt to restore old config
                                 await using (Stream stream = entry.Open())
                                 {
@@ -1080,58 +953,6 @@ namespace DnsServerCore
 
                     if (zones)
                     {
-                        if (isConfigTransfer)
-                        {
-                            //backup DNSSEC private keys into Secondary zones that are member zone of the secondary cluster catalog zone
-                            AuthZoneInfo secondaryClusterCatalogZoneInfo = _dnsServer.AuthZoneManager.GetAuthZoneInfo("cluster-catalog." + _clusterManager.ClusterDomain);
-                            if ((secondaryClusterCatalogZoneInfo is not null) && (secondaryClusterCatalogZoneInfo.Type == AuthZoneType.SecondaryCatalog))
-                            {
-                                HashSet<string> memberZoneNames = new HashSet<string>((secondaryClusterCatalogZoneInfo.ApexZone as SecondaryCatalogZone).GetAllMemberZoneNames());
-
-                                foreach (ZipArchiveEntry entry in backupZip.Entries)
-                                {
-                                    if (!entry.FullName.StartsWith("zones/", StringComparison.Ordinal) || !entry.FullName.EndsWith(".keys", StringComparison.Ordinal))
-                                        continue;
-
-                                    string memberZoneName = Path.GetFileNameWithoutExtension(entry.Name);
-
-                                    AuthZoneInfo memberZoneInfo = _dnsServer.AuthZoneManager.GetAuthZoneInfo(memberZoneName);
-                                    if (memberZoneInfo is null)
-                                        continue; //no such zone exists; ignore
-
-                                    if (memberZoneInfo.Type != AuthZoneType.Secondary)
-                                        continue; //not a Secondary zone; ignore
-
-                                    SecondaryZone memberZone = memberZoneInfo.ApexZone as SecondaryZone;
-
-                                    if (memberZoneNames.Contains(memberZoneName))
-                                    {
-                                        //read DNSSEC private keys
-                                        IReadOnlyCollection<DnssecPrivateKey> dnssecPrivateKeys;
-
-                                        await using (Stream s = entry.Open())
-                                        {
-                                            dnssecPrivateKeys = AuthZoneInfo.ReadDnssecPrivateKeysFrom(new BinaryReader(s));
-                                        }
-
-                                        //backup DNSSEC private keys
-                                        memberZone.DnssecPrivateKeys = dnssecPrivateKeys;
-                                        _dnsServer.AuthZoneManager.SaveZoneFile(memberZoneInfo.Name);
-                                    }
-                                    else
-                                    {
-                                        //not a member zone of the secondary cluster catalog zone
-                                        if (memberZone.DnssecPrivateKeys is not null)
-                                        {
-                                            //found old backup keys; remove them
-                                            memberZone.DnssecPrivateKeys = null;
-                                            _dnsServer.AuthZoneManager.SaveZoneFile(memberZoneInfo.Name);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        else
                         {
                             //restore zones
                             if (deleteExistingFiles)
@@ -1174,22 +995,6 @@ namespace DnsServerCore
                         }
                     }
 
-                    if (updateCertInClusterPrimaryZone)
-                    {
-                        //cert may have changed so update cert in cluster primary zone when restoring
-                        if (_clusterManager.ClusterInitialized)
-                        {
-                            try
-                            {
-                                _clusterManager.UpdateSelfNodeUrlAndCertificate();
-                            }
-                            catch (Exception ex)
-                            {
-                                _log.Write(ex);
-                            }
-                        }
-                    }
-
                     if (allowedZones)
                     {
                         ZipArchiveEntry entry = backupZip.GetEntry("allowed.config");
@@ -1218,7 +1023,6 @@ namespace DnsServerCore
 
                     if (blockLists)
                     {
-                        if (!isConfigTransfer)
                         {
                             if (deleteExistingFiles)
                             {
@@ -1265,112 +1069,13 @@ namespace DnsServerCore
                             //dynamically load and apply block list config
                             await using (Stream stream = blockListConfigEntry.Open())
                             {
-                                _dnsServer.BlockListZoneManager.LoadConfig(stream, isConfigTransfer);
+                                _dnsServer.BlockListZoneManager.LoadConfig(stream, false);
                             }
                         }
                     }
 
                     if (apps)
                     {
-                        if (isConfigTransfer)
-                        {
-                            //install or update app from zip
-                            foreach (ZipArchiveEntry entry in backupZip.Entries)
-                            {
-                                if (!entry.FullName.StartsWith("apps/", StringComparison.Ordinal))
-                                    continue;
-
-                                string[] fullNameParts = entry.FullName.Split('/');
-                                if (fullNameParts.Length < 3)
-                                    continue;
-
-                                string applicationName = fullNameParts[1];
-                                string applicationZipFile = fullNameParts[2];
-
-                                if (!applicationZipFile.Equals(applicationName + ".zip", StringComparison.Ordinal))
-                                    continue;
-
-                                if (_dnsServer.DnsApplicationManager.Applications.TryGetValue(applicationName, out _))
-                                {
-                                    //update existing app
-                                    await using (Stream s = entry.Open())
-                                    {
-                                        await _dnsServer.DnsApplicationManager.UpdateApplicationAsync(applicationName, s);
-                                    }
-                                }
-                                else
-                                {
-                                    //install new app
-                                    await using (Stream s = entry.Open())
-                                    {
-                                        await _dnsServer.DnsApplicationManager.InstallApplicationAsync(applicationName, s);
-                                    }
-                                }
-                            }
-
-                            //update app config
-                            foreach (ZipArchiveEntry entry in backupZip.Entries)
-                            {
-                                if (!entry.FullName.StartsWith("apps/", StringComparison.Ordinal))
-                                    continue;
-
-                                string[] fullNameParts = entry.FullName.Split('/');
-                                if (fullNameParts.Length < 3)
-                                    continue;
-
-                                string applicationName = fullNameParts[1];
-                                string configFile = fullNameParts[2];
-
-                                if (!configFile.Equals("dnsApp.config", StringComparison.Ordinal))
-                                    continue;
-
-                                if (_dnsServer.DnsApplicationManager.Applications.TryGetValue(applicationName, out DnsApplication application))
-                                {
-                                    string config;
-
-                                    await using (Stream s = entry.Open())
-                                    {
-                                        using (StreamReader sR = new StreamReader(s, true))
-                                        {
-                                            config = await sR.ReadToEndAsync();
-                                        }
-                                    }
-
-                                    try
-                                    {
-                                        await application.SetConfigAsync(config);
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        _log.Write(ex);
-                                    }
-                                }
-                            }
-
-                            //remove apps that are not in the zip file
-                            HashSet<string> existingApplications = new HashSet<string>();
-
-                            foreach (ZipArchiveEntry entry in backupZip.Entries)
-                            {
-                                if (!entry.FullName.StartsWith("apps/", StringComparison.Ordinal))
-                                    continue;
-
-                                string[] fullNameParts = entry.FullName.Split('/');
-                                if (fullNameParts.Length < 2)
-                                    continue;
-
-                                string applicationName = fullNameParts[1];
-
-                                existingApplications.Add(applicationName);
-                            }
-
-                            foreach (KeyValuePair<string, DnsApplication> application in _dnsServer.DnsApplicationManager.Applications)
-                            {
-                                if (!existingApplications.Contains(application.Key))
-                                    await _dnsServer.DnsApplicationManager.UninstallApplicationAsync(application.Key);
-                            }
-                        }
-                        else
                         {
                             //unload apps
                             await _dnsServer.DnsApplicationManager.UnloadAllApplicationsAsync();
@@ -1431,7 +1136,7 @@ namespace DnsServerCore
                         }
                     }
 
-                    if (scopes && !isConfigTransfer)
+                    if (scopes)
                     {
                         //stop dhcp server
                         _dhcpServer.Stop();
@@ -1479,7 +1184,7 @@ namespace DnsServerCore
                         }
                     }
 
-                    if (stats && !isConfigTransfer)
+                    if (stats)
                     {
                         if (deleteExistingFiles)
                         {
@@ -1532,11 +1237,6 @@ namespace DnsServerCore
                         //reload stats
                         _dnsServer.StatsManager.ReloadStats();
                     }
-                }
-                finally
-                {
-                    if (isConfigTransfer && restartWebService)
-                        RestartService(false, true);
                 }
             }
         }
@@ -1595,10 +1295,6 @@ namespace DnsServerCore
                         {
                             _log.Write("Failed to restart web service.", ex);
                         }
-
-                        //update cluster node URL to reflect latest TLS port
-                        if (_clusterManager.ClusterInitialized)
-                            _clusterManager.UpdateSelfNodeUrlAndCertificate();
                     }
                     catch (Exception ex)
                     {
@@ -2115,7 +1811,6 @@ namespace DnsServerCore
 
             //zones
             _webService.MapGetAndPost("/api/zones/list", _zonesApi.ListZones);
-            _webService.MapGetAndPost("/api/zones/catalogs/list", _zonesApi.ListCatalogZones);
             _webService.MapGetAndPost("/api/zones/create", _zonesApi.CreateZoneAsync);
             _webService.MapGetAndPost("/api/zones/import", _zonesApi.ImportZoneAsync);
             _webService.MapGetAndPost("/api/zones/export", _zonesApi.ExportZoneAsync);
@@ -2228,24 +1923,6 @@ namespace DnsServerCore
             _webService.MapGetAndPost("/api/admin/permissions/set", delegate (HttpContext context) { _authApi.SetPermissionsDetails(context, PermissionSection.Unknown); });
             _webService.MapGetAndPost("/api/admin/sso/get", _authApi.GetSsoConfig);
             _webService.MapGetAndPost("/api/admin/sso/set", _authApi.SetSsoConfig);
-            _webService.MapGetAndPost("/api/admin/sso/users/create", _authApi.CreateSsoUser);
-            _webService.MapGetAndPost("/api/admin/sso/users/set", _authApi.SetSsoUser);
-            _webService.MapGetAndPost("/api/admin/cluster/state", _clusterApi.GetClusterState);
-            _webService.MapGetAndPost("/api/admin/cluster/init", _clusterApi.InitializeCluster);
-            _webService.MapGetAndPost("/api/admin/cluster/primary/delete", _clusterApi.DeleteCluster);
-            _webService.MapGetAndPost("/api/admin/cluster/primary/join", _clusterApi.JoinCluster);
-            _webService.MapGetAndPost("/api/admin/cluster/primary/removeSecondary", _clusterApi.RemoveSecondaryNodeAsync);
-            _webService.MapGetAndPost("/api/admin/cluster/primary/deleteSecondary", _clusterApi.DeleteSecondaryNode);
-            _webService.MapGetAndPost("/api/admin/cluster/primary/updateSecondary", _clusterApi.UpdateSecondaryNode);
-            _webService.MapGetAndPost("/api/admin/cluster/primary/transferConfig", _clusterApi.TransferConfigAsync);
-            _webService.MapGetAndPost("/api/admin/cluster/primary/setOptions", _clusterApi.SetClusterOptions);
-            _webService.MapGetAndPost("/api/admin/cluster/initJoin", _clusterApi.InitializeAndJoinClusterAsync);
-            _webService.MapGetAndPost("/api/admin/cluster/secondary/leave", _clusterApi.LeaveClusterAsync);
-            _webService.MapGetAndPost("/api/admin/cluster/secondary/notify", _clusterApi.ConfigUpdateNotificationAsync);
-            _webService.MapGetAndPost("/api/admin/cluster/secondary/resync", _clusterApi.ResyncCluster);
-            _webService.MapGetAndPost("/api/admin/cluster/secondary/updatePrimary", _clusterApi.UpdatePrimaryNodeAsync);
-            _webService.MapGetAndPost("/api/admin/cluster/secondary/promote", _clusterApi.PromoteToPrimaryNodeAsync);
-            _webService.MapGetAndPost("/api/admin/cluster/updateIpAddress", _clusterApi.UpdateSelfNodeIPAddress);
 
             //logs
             _webService.MapGetAndPost("/api/logs/list", _logsApi.ListLogs);
@@ -2263,62 +1940,6 @@ namespace DnsServerCore
             });
         }
 
-        private static ClusterNodeType GetClusterNodeTypeForPath(string path)
-        {
-            switch (path)
-            {
-                case "/api/user/createToken":
-                case "/api/user/changePassword":
-                case "/api/user/2fa/init":
-                case "/api/user/2fa/enable":
-                case "/api/user/2fa/disable":
-                case "/api/user/profile/set":
-
-                case "/api/allowed/add":
-                case "/api/allowed/delete":
-                case "/api/allowed/flush":
-                case "/api/allowed/import":
-
-                case "/api/blocked/add":
-                case "/api/blocked/delete":
-                case "/api/blocked/flush":
-                case "/api/blocked/import":
-
-                case "/api/apps/downloadAndInstall":
-                case "/api/apps/downloadAndUpdate":
-                case "/api/apps/install":
-                case "/api/apps/update":
-                case "/api/apps/uninstall":
-                case "/api/apps/config/set":
-
-                case "/api/admin/sessions/createToken":
-                case "/api/admin/users/create":
-                case "/api/admin/users/set":
-                case "/api/admin/users/delete":
-                case "/api/admin/groups/create":
-                case "/api/admin/groups/set":
-                case "/api/admin/groups/delete":
-                case "/api/admin/sso/set":
-                case "/api/admin/sso/users/create":
-                case "/api/admin/sso/users/set":
-                    return ClusterNodeType.Primary; //this api can be called only on primary node
-
-                case "/sso/login":
-                case "/sso/callback":
-                case "/api/status":
-                case "/api/sso/status":
-
-                case "/api/user/login":
-                case "/api/user/logout":
-                case "/api/user/session/get":
-                case "/api/user/session/delete":
-                    return ClusterNodeType.Secondary; //this api must be called on current node
-
-                default:
-                    return ClusterNodeType.Unknown; //this api can be called on any specified node
-            }
-        }
-
         private Task WebServiceHttpsRedirectionMiddleware(HttpContext context, RequestDelegate next)
         {
             if (context.Request.IsHttps || (context.Connection.RemoteIpAddress is null)) //no redirect for unix socket connection too
@@ -2331,56 +1952,6 @@ namespace DnsServerCore
         private async Task WebServiceApiMiddleware(HttpContext context, RequestDelegate next)
         {
             HttpRequest request = context.Request;
-
-            if (_clusterManager.ClusterInitialized)
-            {
-                ClusterNodeType pathNodeType = GetClusterNodeTypeForPath(request.Path);
-                switch (pathNodeType)
-                {
-                    case ClusterNodeType.Primary:
-                        //this api can be called only on primary node
-                        ClusterNode selfNode = _clusterManager.GetSelfNode();
-                        if (selfNode.Type == ClusterNodeType.Secondary)
-                        {
-                            //validate user session before proxying request
-                            if (!TryValidateSession(context, out UserSession session))
-                                throw new InvalidTokenWebServiceException("Invalid token or session expired.");
-
-                            //proxy to primary node
-                            ClusterNode primaryNode = _clusterManager.GetPrimaryNode();
-                            await primaryNode.ProxyRequest(context, session.User.Username);
-                            return;
-                        }
-
-                        break;
-
-                    case ClusterNodeType.Secondary:
-                        //this api must be called on current node
-                        break;
-
-                    default:
-                        //this api can be called on any specified node
-                        string nodeName = request.GetQueryOrForm("node", null);
-                        if (!string.IsNullOrEmpty(nodeName) && (nodeName != "cluster"))
-                        {
-                            if (!_clusterManager.TryGetClusterNode(nodeName, out ClusterNode node))
-                                throw new DnsWebServiceException("No such node exists in the Cluster by name: " + nodeName);
-
-                            if (node.State != ClusterNodeState.Self)
-                            {
-                                //validate user session before proxying request
-                                if (!TryValidateSession(context, out UserSession session))
-                                    throw new InvalidTokenWebServiceException("Invalid token or session expired.");
-
-                                //proxy request to the specified cluster node
-                                await node.ProxyRequest(context, session.User.Username);
-                                return;
-                            }
-                        }
-
-                        break;
-                }
-            }
 
             bool needsJsonResponseObject;
 
@@ -2410,7 +1981,6 @@ namespace DnsServerCore
                 case "/api/settings/backup":
                 case "/api/logs/download":
                 case "/api/logs/export":
-                case "/api/admin/cluster/primary/transferConfig":
                     {
                         if (!TryValidateSession(context, out UserSession _))
                             throw new InvalidTokenWebServiceException("Invalid token or session expired.");
@@ -2624,26 +2194,10 @@ namespace DnsServerCore
         {
             UserSession session = context.GetCurrentSession();
 
-            if ((session.Type == UserSessionType.ClusterApiToken) && _clusterManager.ClusterInitialized)
-            {
-                //proxy call from cluster node 
-                string actingUsername = context.Request.GetQueryOrForm("actingUser", null);
-                if (actingUsername is null)
-                    return session.User;
+            if (standardOnly && (session.Type != UserSessionType.Standard))
+                throw new DnsWebServiceException("Access was denied.");
 
-                User actingUser = _authManager.GetUser(actingUsername);
-                if (actingUser is null)
-                    throw new DnsWebServiceException("No such user exists: " + actingUsername);
-
-                return actingUser;
-            }
-            else
-            {
-                if (standardOnly && (session.Type != UserSessionType.Standard))
-                    throw new DnsWebServiceException("Access was denied.");
-
-                return session.User;
-            }
+            return session.User;
         }
 
         #endregion
@@ -2667,9 +2221,6 @@ namespace DnsServerCore
                             if (fileInfo.Exists && (fileInfo.LastWriteTimeUtc != _webServiceCertificateLastModifiedOn))
                             {
                                 LoadWebServiceTlsCertificate(webServiceTlsCertificatePath, _webServiceTlsCertificatePassword);
-
-                                if (_clusterManager.ClusterInitialized)
-                                    _clusterManager.UpdateSelfNodeUrlAndCertificate();
                             }
                         }
                         catch (Exception ex)
@@ -2822,9 +2373,6 @@ namespace DnsServerCore
                             {
                                 _log.Write("Web Service TLS self signed certificate is nearing expiration and will be regenerated.");
                                 CheckAndLoadSelfSignedCertificate(true, throwException); //force generate new cert
-
-                                if (_clusterManager.ClusterInitialized)
-                                    _clusterManager.UpdateSelfNodeUrlAndCertificate();
                             }
                         }
                     }
@@ -2841,46 +2389,6 @@ namespace DnsServerCore
             {
                 File.Delete(selfSignedCertificateFilePath);
             }
-        }
-
-        #endregion
-
-        #region secondary catalog zones
-
-        private void AuthZoneManager_SecondaryCatalogZoneAdded(object sender, SecondaryCatalogEventArgs e)
-        {
-            AuthZoneInfo secondaryCatalogZoneInfo = new AuthZoneInfo(sender as ApexZone);
-            AuthZoneInfo memberZoneInfo = e.ZoneInfo;
-
-            //clone user/group permissions from source zone
-            Permission sourceZonePermissions = _authManager.GetPermission(PermissionSection.Zones, secondaryCatalogZoneInfo.Name);
-
-            foreach (KeyValuePair<User, PermissionFlag> userPermission in sourceZonePermissions.UserPermissions)
-                _authManager.SetPermission(PermissionSection.Zones, memberZoneInfo.Name, userPermission.Key, userPermission.Value);
-
-            foreach (KeyValuePair<Group, PermissionFlag> groupPermissions in sourceZonePermissions.GroupPermissions)
-                _authManager.SetPermission(PermissionSection.Zones, memberZoneInfo.Name, groupPermissions.Key, groupPermissions.Value);
-
-            //set default permissions
-            _authManager.SetPermission(PermissionSection.Zones, memberZoneInfo.Name, _authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-            _authManager.SetPermission(PermissionSection.Zones, memberZoneInfo.Name, _authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-            _authManager.SaveConfigFile();
-
-            //sync dnssec private keys for secondary members zone when it is a cluster secondary catalog zone
-            if (_clusterManager.ClusterInitialized && (memberZoneInfo.Type == AuthZoneType.Secondary) && secondaryCatalogZoneInfo.Name.Equals("cluster-catalog." + _clusterManager.ClusterDomain, StringComparison.OrdinalIgnoreCase))
-                _clusterManager.TriggerRefreshForConfig([memberZoneInfo.Name]);
-
-            //delete cache for this zone to allow rebuilding cache data as needed by stub or forwarder zone
-            _dnsServer.CacheZoneManager.DeleteZone(memberZoneInfo.Name);
-        }
-
-        private void AuthZoneManager_SecondaryCatalogZoneRemoved(object sender, SecondaryCatalogEventArgs e)
-        {
-            _authManager.RemoveAllPermissions(PermissionSection.Zones, e.ZoneInfo.Name);
-            _authManager.SaveConfigFile();
-
-            //delete cache for this zone to allow rebuilding cache data without using the current zone
-            _dnsServer.CacheZoneManager.DeleteZone(e.ZoneInfo.Name);
         }
 
         #endregion
@@ -2915,8 +2423,6 @@ namespace DnsServerCore
                 await _dnsServer.DnsApplicationManager.LoadAllApplicationsAsync();
 
                 //load all zones files
-                _dnsServer.AuthZoneManager.SecondaryCatalogZoneAdded += AuthZoneManager_SecondaryCatalogZoneAdded;
-                _dnsServer.AuthZoneManager.SecondaryCatalogZoneRemoved += AuthZoneManager_SecondaryCatalogZoneRemoved;
                 _dnsServer.AuthZoneManager.LoadAllZoneFiles();
                 InspectAndFixZonePermissions();
 
@@ -2938,22 +2444,6 @@ namespace DnsServerCore
                 _dnsServer.AllowedZoneManager.LoadAllowedZoneFile();
                 _dnsServer.BlockedZoneManager.LoadBlockedZoneFile();
                 _dnsServer.BlockListZoneManager.LoadConfigFile();
-
-                //init cluster manager and load config file
-                _clusterManager = new ClusterManager(this);
-
-                //cert may have changed so update cluster certs when loading
-                if (_clusterManager.ClusterInitialized)
-                {
-                    try
-                    {
-                        _clusterManager.UpdateSelfNodeUrlAndCertificate();
-                    }
-                    catch (Exception ex)
-                    {
-                        _log.Write(ex);
-                    }
-                }
 
                 //start web service
                 if (throwIfBindFails)
@@ -2982,9 +2472,6 @@ namespace DnsServerCore
 
             try
             {
-                //stop cluster manager
-                _clusterManager?.Dispose();
-
                 //stop web service
                 await StopWebServiceAsync();
 
@@ -3009,9 +2496,6 @@ namespace DnsServerCore
 
         #region properties
 
-        public DnsServer DnsServer
-        { get { return _dnsServer; } }
-
         public DateTime UpTimeStamp
         { get { return _uptimestamp; } }
 
@@ -3034,23 +2518,6 @@ namespace DnsServerCore
                 return _webServiceEnableTls && (_webServiceUseSelfSignedTlsCertificate || !string.IsNullOrEmpty(_webServiceTlsCertificatePath)) && (_webServiceSslServerAuthenticationOptions is not null);
             }
         }
-
-        internal X509Certificate2 WebServiceTlsCertificate
-        {
-            get
-            {
-                if (_webServiceSslServerAuthenticationOptions is null)
-                    return null;
-
-                return _webServiceSslServerAuthenticationOptions.ServerCertificateContext.TargetCertificate;
-            }
-        }
-
-        internal AuthManager AuthManager
-        { get { return _authManager; } }
-
-        internal LogManager LogManager
-        { get { return _log; } }
 
         #endregion
     }

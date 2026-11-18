@@ -2801,21 +2801,6 @@ namespace DnsServerCore.Dns.Zones
             }
         }
 
-        public override AuthZoneNotify Notify
-        {
-            get { return base.Notify; }
-            set
-            {
-                switch (value)
-                {
-                    case AuthZoneNotify.SeparateNameServersForCatalogAndMemberZones:
-                        throw new ArgumentException("The Notify option is invalid for " + GetZoneTypeName() + " zones: " + value.ToString(), nameof(Notify));
-                }
-
-                base.Notify = value;
-            }
-        }
-
         public IReadOnlyCollection<DnssecPrivateKey> DnssecPrivateKeys
         {
             get

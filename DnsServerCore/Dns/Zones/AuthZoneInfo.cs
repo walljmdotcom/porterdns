@@ -38,9 +38,7 @@ namespace DnsServerCore.Dns.Zones
         Secondary = 2,
         Stub = 3,
         Forwarder = 4,
-        SecondaryForwarder = 5,
-        Catalog = 6,
-        SecondaryCatalog = 7
+        SecondaryForwarder = 5
     }
 
     public sealed class AuthZoneInfo : IComparable<AuthZoneInfo>
@@ -54,12 +52,6 @@ namespace DnsServerCore.Dns.Zones
         readonly DateTime _lastModified;
         readonly bool _disabled;
 
-        readonly string _catalogZoneName;
-        readonly bool _overrideCatalogQueryAccess;
-        readonly bool _overrideCatalogZoneTransfer;
-        readonly bool _overrideCatalogNotify;
-        readonly bool _overrideCatalogPrimaryNameServers; //only for secondary zones
-
         readonly AuthZoneQueryAccess _queryAccess;
         readonly IReadOnlyCollection<NetworkAccessControl> _queryAccessNetworkACL;
 
@@ -70,7 +62,6 @@ namespace DnsServerCore.Dns.Zones
 
         readonly AuthZoneNotify _notify;
         readonly IReadOnlyCollection<IPAddress> _notifyNameServers;
-        readonly IReadOnlyCollection<IPAddress> _notifySecondaryCatalogNameServers;
 
         readonly AuthZoneUpdate _update;
         readonly IReadOnlyCollection<NetworkAccessControl> _updateNetworkACL;
@@ -482,13 +473,10 @@ namespace DnsServerCore.Dns.Zones
                         switch (_type)
                         {
                             case AuthZoneType.Primary:
-                                _catalogZoneName = bR.BaseStream.ReadShortString();
-                                if (_catalogZoneName.Length == 0)
-                                    _catalogZoneName = null;
-
-                                _overrideCatalogQueryAccess = bR.ReadBoolean();
-                                _overrideCatalogZoneTransfer = bR.ReadBoolean();
-                                _overrideCatalogNotify = bR.ReadBoolean();
+                                bR.BaseStream.ReadShortString(); //catalog zone name
+                                bR.ReadBoolean(); //override catalog query access
+                                bR.ReadBoolean(); //override catalog zone transfer
+                                bR.ReadBoolean(); //override catalog notify
 
                                 _queryAccess = (AuthZoneQueryAccess)bR.ReadByte();
                                 _queryAccessNetworkACL = ReadNetworkACLFrom(bR);
@@ -509,13 +497,10 @@ namespace DnsServerCore.Dns.Zones
                                 break;
 
                             case AuthZoneType.Secondary:
-                                _catalogZoneName = bR.BaseStream.ReadShortString();
-                                if (_catalogZoneName.Length == 0)
-                                    _catalogZoneName = null;
-
-                                _overrideCatalogQueryAccess = bR.ReadBoolean();
-                                _overrideCatalogZoneTransfer = bR.ReadBoolean();
-                                _overrideCatalogPrimaryNameServers = bR.ReadBoolean();
+                                bR.BaseStream.ReadShortString(); //catalog zone name
+                                bR.ReadBoolean(); //override catalog query access
+                                bR.ReadBoolean(); //override catalog zone transfer
+                                bR.ReadBoolean(); //override catalog primary name servers
 
                                 _queryAccess = (AuthZoneQueryAccess)bR.ReadByte();
                                 _queryAccessNetworkACL = ReadNetworkACLFrom(bR);
@@ -532,7 +517,7 @@ namespace DnsServerCore.Dns.Zones
                                 _updateNetworkACL = ReadNetworkACLFrom(bR);
 
                                 if (version >= 14)
-                                    _dnssecPrivateKeys = ReadDnssecPrivateKeysFrom(bR);
+                                    ReadDnssecPrivateKeysFrom(bR); //dnssec private keys
 
                                 _primaryNameServerAddresses = ReadNameServerAddressesFrom(bR);
                                 _primaryZoneTransferProtocol = (DnsTransportProtocol)bR.ReadByte();
@@ -546,11 +531,8 @@ namespace DnsServerCore.Dns.Zones
                                 break;
 
                             case AuthZoneType.Stub:
-                                _catalogZoneName = bR.BaseStream.ReadShortString();
-                                if (_catalogZoneName.Length == 0)
-                                    _catalogZoneName = null;
-
-                                _overrideCatalogQueryAccess = bR.ReadBoolean();
+                                bR.BaseStream.ReadShortString(); //catalog zone name
+                                bR.ReadBoolean(); //override catalog query access
 
                                 _queryAccess = (AuthZoneQueryAccess)bR.ReadByte();
                                 _queryAccessNetworkACL = ReadNetworkACLFrom(bR);
@@ -561,13 +543,10 @@ namespace DnsServerCore.Dns.Zones
                                 break;
 
                             case AuthZoneType.Forwarder:
-                                _catalogZoneName = bR.BaseStream.ReadShortString();
-                                if (_catalogZoneName.Length == 0)
-                                    _catalogZoneName = null;
-
-                                _overrideCatalogQueryAccess = bR.ReadBoolean();
-                                _overrideCatalogZoneTransfer = bR.ReadBoolean();
-                                _overrideCatalogNotify = bR.ReadBoolean();
+                                bR.BaseStream.ReadShortString(); //catalog zone name
+                                bR.ReadBoolean(); //override catalog query access
+                                bR.ReadBoolean(); //override catalog zone transfer
+                                bR.ReadBoolean(); //override catalog notify
 
                                 _queryAccess = (AuthZoneQueryAccess)bR.ReadByte();
                                 _queryAccessNetworkACL = ReadNetworkACLFrom(bR);
@@ -586,51 +565,14 @@ namespace DnsServerCore.Dns.Zones
                                 break;
 
                             case AuthZoneType.SecondaryForwarder:
-                                _catalogZoneName = bR.BaseStream.ReadShortString();
-                                if (_catalogZoneName.Length == 0)
-                                    _catalogZoneName = null;
-
-                                _overrideCatalogQueryAccess = bR.ReadBoolean();
+                                bR.BaseStream.ReadShortString(); //catalog zone name
+                                bR.ReadBoolean(); //override catalog query access
 
                                 _queryAccess = (AuthZoneQueryAccess)bR.ReadByte();
                                 _queryAccessNetworkACL = ReadNetworkACLFrom(bR);
 
                                 _update = (AuthZoneUpdate)bR.ReadByte();
                                 _updateNetworkACL = ReadNetworkACLFrom(bR);
-
-                                _primaryNameServerAddresses = ReadNameServerAddressesFrom(bR);
-                                _primaryZoneTransferProtocol = (DnsTransportProtocol)bR.ReadByte();
-                                _primaryZoneTransferTsigKeyName = bR.BaseStream.ReadShortString();
-                                if (_primaryZoneTransferTsigKeyName.Length == 0)
-                                    _primaryZoneTransferTsigKeyName = null;
-
-                                _expiry = bR.BaseStream.ReadDateTime();
-                                break;
-
-                            case AuthZoneType.Catalog:
-                                _queryAccess = (AuthZoneQueryAccess)bR.ReadByte();
-                                _queryAccessNetworkACL = ReadNetworkACLFrom(bR);
-
-                                _zoneTransfer = (AuthZoneTransfer)bR.ReadByte();
-                                _zoneTransferNetworkACL = ReadNetworkACLFrom(bR);
-                                _zoneTransferTsigKeyNames = ReadZoneTransferTsigKeyNamesFrom(bR);
-                                _zoneHistory = ReadZoneHistoryFrom(bR);
-
-                                _notify = (AuthZoneNotify)bR.ReadByte();
-                                _notifyNameServers = ReadIPAddressesFrom(bR);
-
-                                if (version >= 13)
-                                    _notifySecondaryCatalogNameServers = ReadIPAddressesFrom(bR);
-
-                                break;
-
-                            case AuthZoneType.SecondaryCatalog:
-                                _queryAccess = (AuthZoneQueryAccess)bR.ReadByte();
-                                _queryAccessNetworkACL = ReadNetworkACLFrom(bR);
-
-                                _zoneTransfer = (AuthZoneTransfer)bR.ReadByte();
-                                _zoneTransferNetworkACL = ReadNetworkACLFrom(bR);
-                                _zoneTransferTsigKeyNames = ReadZoneTransferTsigKeyNamesFrom(bR);
 
                                 _primaryNameServerAddresses = ReadNameServerAddressesFrom(bR);
                                 _primaryZoneTransferProtocol = (DnsTransportProtocol)bR.ReadByte();
@@ -660,11 +602,6 @@ namespace DnsServerCore.Dns.Zones
             {
                 _type = AuthZoneType.Primary;
 
-                _catalogZoneName = _apexZone.CatalogZoneName;
-                _overrideCatalogQueryAccess = _apexZone.OverrideCatalogQueryAccess;
-                _overrideCatalogZoneTransfer = _apexZone.OverrideCatalogZoneTransfer;
-                _overrideCatalogNotify = _apexZone.OverrideCatalogNotify;
-
                 _queryAccess = _apexZone.QueryAccess;
                 _queryAccessNetworkACL = _apexZone.QueryAccessNetworkACL;
 
@@ -684,29 +621,9 @@ namespace DnsServerCore.Dns.Zones
 
                 _dnssecPrivateKeys = primaryZone.DnssecPrivateKeys;
             }
-            else if (_apexZone is SecondaryCatalogZone secondaryCatalogZone)
-            {
-                _type = AuthZoneType.SecondaryCatalog;
-
-                _queryAccess = _apexZone.QueryAccess;
-                _queryAccessNetworkACL = _apexZone.QueryAccessNetworkACL;
-
-                _zoneTransfer = _apexZone.ZoneTransfer;
-                _zoneTransferNetworkACL = _apexZone.ZoneTransferNetworkACL;
-                _zoneTransferTsigKeyNames = _apexZone.ZoneTransferTsigKeyNames;
-
-                _primaryNameServerAddresses = secondaryCatalogZone.PrimaryNameServerAddresses;
-                _primaryZoneTransferProtocol = secondaryCatalogZone.PrimaryZoneTransferProtocol;
-                _primaryZoneTransferTsigKeyName = secondaryCatalogZone.PrimaryZoneTransferTsigKeyName;
-
-                _expiry = secondaryCatalogZone.Expiry;
-            }
             else if (_apexZone is SecondaryForwarderZone secondaryForwarderZone)
             {
                 _type = AuthZoneType.SecondaryForwarder;
-
-                _catalogZoneName = _apexZone.CatalogZoneName;
-                _overrideCatalogQueryAccess = _apexZone.OverrideCatalogQueryAccess;
 
                 _queryAccess = _apexZone.QueryAccess;
                 _queryAccessNetworkACL = _apexZone.QueryAccessNetworkACL;
@@ -724,11 +641,6 @@ namespace DnsServerCore.Dns.Zones
             {
                 _type = AuthZoneType.Secondary;
 
-                _catalogZoneName = _apexZone.CatalogZoneName;
-                _overrideCatalogQueryAccess = _apexZone.OverrideCatalogQueryAccess;
-                _overrideCatalogZoneTransfer = _apexZone.OverrideCatalogZoneTransfer;
-                _overrideCatalogPrimaryNameServers = secondaryZone.OverrideCatalogPrimaryNameServers;
-
                 _queryAccess = _apexZone.QueryAccess;
                 _queryAccessNetworkACL = _apexZone.QueryAccessNetworkACL;
 
@@ -745,8 +657,6 @@ namespace DnsServerCore.Dns.Zones
                 _update = _apexZone.Update;
                 _updateNetworkACL = _apexZone.UpdateNetworkACL;
 
-                _dnssecPrivateKeys = secondaryZone.DnssecPrivateKeys;
-
                 _primaryNameServerAddresses = secondaryZone.PrimaryNameServerAddresses;
                 _primaryZoneTransferProtocol = secondaryZone.PrimaryZoneTransferProtocol;
                 _primaryZoneTransferTsigKeyName = secondaryZone.PrimaryZoneTransferTsigKeyName;
@@ -759,9 +669,6 @@ namespace DnsServerCore.Dns.Zones
             {
                 _type = AuthZoneType.Stub;
 
-                _catalogZoneName = _apexZone.CatalogZoneName;
-                _overrideCatalogQueryAccess = _apexZone.OverrideCatalogQueryAccess;
-
                 _queryAccess = _apexZone.QueryAccess;
                 _queryAccessNetworkACL = _apexZone.QueryAccessNetworkACL;
 
@@ -769,32 +676,9 @@ namespace DnsServerCore.Dns.Zones
 
                 _expiry = stubZone.Expiry;
             }
-            else if (_apexZone is CatalogZone)
-            {
-                _type = AuthZoneType.Catalog;
-
-                _queryAccess = _apexZone.QueryAccess;
-                _queryAccessNetworkACL = _apexZone.QueryAccessNetworkACL;
-
-                _zoneTransfer = _apexZone.ZoneTransfer;
-                _zoneTransferNetworkACL = _apexZone.ZoneTransferNetworkACL;
-                _zoneTransferTsigKeyNames = _apexZone.ZoneTransferTsigKeyNames;
-
-                if (loadHistory)
-                    _zoneHistory = _apexZone.GetZoneHistory();
-
-                _notify = _apexZone.Notify;
-                _notifyNameServers = _apexZone.NotifyNameServers;
-                _notifySecondaryCatalogNameServers = _apexZone.NotifySecondaryCatalogNameServers;
-            }
             else if (_apexZone is ForwarderZone)
             {
                 _type = AuthZoneType.Forwarder;
-
-                _catalogZoneName = _apexZone.CatalogZoneName;
-                _overrideCatalogQueryAccess = _apexZone.OverrideCatalogQueryAccess;
-                _overrideCatalogZoneTransfer = _apexZone.OverrideCatalogZoneTransfer;
-                _overrideCatalogNotify = _apexZone.OverrideCatalogNotify;
 
                 _queryAccess = _apexZone.QueryAccess;
                 _queryAccessNetworkACL = _apexZone.QueryAccessNetworkACL;
@@ -829,9 +713,6 @@ namespace DnsServerCore.Dns.Zones
             {
                 case AuthZoneType.SecondaryForwarder:
                     return "Secondary Forwarder";
-
-                case AuthZoneType.SecondaryCatalog:
-                    return "Secondary Catalog";
 
                 default:
                     return type.ToString();
@@ -1151,7 +1032,6 @@ namespace DnsServerCore.Dns.Zones
             {
                 case AuthZoneType.Secondary:
                 case AuthZoneType.SecondaryForwarder:
-                case AuthZoneType.SecondaryCatalog:
                     (_apexZone as SecondaryZone).TriggerRefresh();
                     break;
 
@@ -1173,7 +1053,6 @@ namespace DnsServerCore.Dns.Zones
             {
                 case AuthZoneType.Secondary:
                 case AuthZoneType.SecondaryForwarder:
-                case AuthZoneType.SecondaryCatalog:
                     (_apexZone as SecondaryZone).TriggerResync();
                     break;
 
@@ -1201,10 +1080,10 @@ namespace DnsServerCore.Dns.Zones
             switch (_type)
             {
                 case AuthZoneType.Primary:
-                    bW.Write(_catalogZoneName ?? "");
-                    bW.Write(_overrideCatalogQueryAccess);
-                    bW.Write(_overrideCatalogZoneTransfer);
-                    bW.Write(_overrideCatalogNotify);
+                    bW.Write(""); //catalog zone name
+                    bW.Write(false); //override catalog query access
+                    bW.Write(false); //override catalog zone transfer
+                    bW.Write(false); //override catalog notify
 
                     bW.Write((byte)_queryAccess);
                     WriteNetworkACLTo(_queryAccessNetworkACL, bW);
@@ -1225,10 +1104,10 @@ namespace DnsServerCore.Dns.Zones
                     break;
 
                 case AuthZoneType.Secondary:
-                    bW.Write(_catalogZoneName ?? "");
-                    bW.Write(_overrideCatalogQueryAccess);
-                    bW.Write(_overrideCatalogZoneTransfer);
-                    bW.Write(_overrideCatalogPrimaryNameServers);
+                    bW.Write(""); //catalog zone name
+                    bW.Write(false); //override catalog query access
+                    bW.Write(false); //override catalog zone transfer
+                    bW.Write(false); //override catalog primary name servers
 
                     bW.Write((byte)_queryAccess);
                     WriteNetworkACLTo(_queryAccessNetworkACL, bW);
@@ -1256,8 +1135,8 @@ namespace DnsServerCore.Dns.Zones
                     break;
 
                 case AuthZoneType.Stub:
-                    bW.Write(_catalogZoneName ?? "");
-                    bW.Write(_overrideCatalogQueryAccess);
+                    bW.Write(""); //catalog zone name
+                    bW.Write(false); //override catalog query access
 
                     bW.Write((byte)_queryAccess);
                     WriteNetworkACLTo(_queryAccessNetworkACL, bW);
@@ -1268,10 +1147,10 @@ namespace DnsServerCore.Dns.Zones
                     break;
 
                 case AuthZoneType.Forwarder:
-                    bW.Write(_catalogZoneName ?? "");
-                    bW.Write(_overrideCatalogQueryAccess);
-                    bW.Write(_overrideCatalogZoneTransfer);
-                    bW.Write(_overrideCatalogNotify);
+                    bW.Write(""); //catalog zone name
+                    bW.Write(false); //override catalog query access
+                    bW.Write(false); //override catalog zone transfer
+                    bW.Write(false); //override catalog notify
 
                     bW.Write((byte)_queryAccess);
                     WriteNetworkACLTo(_queryAccessNetworkACL, bW);
@@ -1290,43 +1169,14 @@ namespace DnsServerCore.Dns.Zones
                     break;
 
                 case AuthZoneType.SecondaryForwarder:
-                    bW.Write(_catalogZoneName ?? "");
-                    bW.Write(_overrideCatalogQueryAccess);
+                    bW.Write(""); //catalog zone name
+                    bW.Write(false); //override catalog query access
 
                     bW.Write((byte)_queryAccess);
                     WriteNetworkACLTo(_queryAccessNetworkACL, bW);
 
                     bW.Write((byte)_update);
                     WriteNetworkACLTo(_updateNetworkACL, bW);
-
-                    WriteNameServerAddressesTo(_primaryNameServerAddresses, bW);
-                    bW.Write((byte)_primaryZoneTransferProtocol);
-                    bW.Write(_primaryZoneTransferTsigKeyName ?? "");
-
-                    bW.BaseStream.WriteDateTime(_expiry);
-                    break;
-
-                case AuthZoneType.Catalog:
-                    bW.Write((byte)_queryAccess);
-                    WriteNetworkACLTo(_queryAccessNetworkACL, bW);
-
-                    bW.Write((byte)_zoneTransfer);
-                    WriteNetworkACLTo(_zoneTransferNetworkACL, bW);
-                    WriteZoneTransferTsigKeyNamesTo(_zoneTransferTsigKeyNames, bW);
-                    WriteZoneHistoryTo(_zoneHistory, bW);
-
-                    bW.Write((byte)_notify);
-                    WriteIPAddressesTo(_notifyNameServers, bW);
-                    WriteIPAddressesTo(_notifySecondaryCatalogNameServers, bW);
-                    break;
-
-                case AuthZoneType.SecondaryCatalog:
-                    bW.Write((byte)_queryAccess);
-                    WriteNetworkACLTo(_queryAccessNetworkACL, bW);
-
-                    bW.Write((byte)_zoneTransfer);
-                    WriteNetworkACLTo(_zoneTransferNetworkACL, bW);
-                    WriteZoneTransferTsigKeyNamesTo(_zoneTransferTsigKeyNames, bW);
 
                     WriteNameServerAddressesTo(_primaryNameServerAddresses, bW);
                     bW.Write((byte)_primaryZoneTransferProtocol);
@@ -1408,108 +1258,6 @@ namespace DnsServerCore.Dns.Zones
                     throw new InvalidOperationException();
 
                 _apexZone.Disabled = value;
-            }
-        }
-
-        public string CatalogZoneName
-        {
-            get
-            {
-                if (_apexZone is null)
-                    return _catalogZoneName;
-
-                return _apexZone.CatalogZoneName;
-            }
-        }
-
-        public bool OverrideCatalogQueryAccess
-        {
-            get
-            {
-                if (_apexZone is null)
-                    return _overrideCatalogQueryAccess;
-
-                return _apexZone.OverrideCatalogQueryAccess;
-            }
-            set
-            {
-                if (_apexZone is null)
-                    throw new InvalidOperationException();
-
-                _apexZone.OverrideCatalogQueryAccess = value;
-            }
-        }
-
-        public bool OverrideCatalogZoneTransfer
-        {
-            get
-            {
-                if (_apexZone is null)
-                    return _overrideCatalogZoneTransfer;
-
-                return _apexZone.OverrideCatalogZoneTransfer;
-            }
-            set
-            {
-                if (_apexZone is null)
-                    throw new InvalidOperationException();
-
-                _apexZone.OverrideCatalogZoneTransfer = value;
-            }
-        }
-
-        public bool OverrideCatalogNotify
-        {
-            get
-            {
-                if (_apexZone is null)
-                    return _overrideCatalogNotify;
-
-                return _apexZone.OverrideCatalogNotify;
-            }
-            set
-            {
-                if (_apexZone is null)
-                    throw new InvalidOperationException();
-
-                _apexZone.OverrideCatalogNotify = value;
-            }
-        }
-
-        public bool OverrideCatalogPrimaryNameServers
-        {
-            get
-            {
-                if (_apexZone is null)
-                    return _overrideCatalogPrimaryNameServers;
-
-                switch (_type)
-                {
-                    case AuthZoneType.Secondary:
-                        return (_apexZone as SecondaryZone).OverrideCatalogPrimaryNameServers;
-
-                    case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
-                        return false;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
-            }
-            set
-            {
-                if (_apexZone is null)
-                    throw new InvalidOperationException();
-
-                switch (_type)
-                {
-                    case AuthZoneType.Secondary:
-                        (_apexZone as SecondaryZone).OverrideCatalogPrimaryNameServers = value;
-                        break;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
             }
         }
 
@@ -1604,7 +1352,6 @@ namespace DnsServerCore.Dns.Zones
                     case AuthZoneType.Primary:
                     case AuthZoneType.Secondary:
                     case AuthZoneType.Forwarder:
-                    case AuthZoneType.Catalog:
                         _apexZone.ZoneTransferTsigKeyNames = value;
                         break;
 
@@ -1658,24 +1405,6 @@ namespace DnsServerCore.Dns.Zones
                     throw new InvalidOperationException();
 
                 _apexZone.NotifyNameServers = value;
-            }
-        }
-
-        public IReadOnlyCollection<IPAddress> NotifySecondaryCatalogNameServers
-        {
-            get
-            {
-                if (_apexZone is null)
-                    return _notifySecondaryCatalogNameServers;
-
-                return _apexZone.NotifySecondaryCatalogNameServers;
-            }
-            set
-            {
-                if (_apexZone is null)
-                    throw new InvalidOperationException();
-
-                _apexZone.NotifySecondaryCatalogNameServers = value;
             }
         }
 
@@ -1755,7 +1484,7 @@ namespace DnsServerCore.Dns.Zones
                         return (_apexZone as PrimaryZone).DnssecPrivateKeys;
 
                     case AuthZoneType.Secondary:
-                        return (_apexZone as SecondaryZone).DnssecPrivateKeys;
+                        return null;
 
                     default:
                         throw new InvalidOperationException();
@@ -1774,7 +1503,6 @@ namespace DnsServerCore.Dns.Zones
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                         return (_apexZone as SecondaryZone).PrimaryNameServerAddresses;
 
                     case AuthZoneType.Stub:
@@ -1793,7 +1521,6 @@ namespace DnsServerCore.Dns.Zones
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                         (_apexZone as SecondaryZone).PrimaryNameServerAddresses = value;
                         break;
 
@@ -1818,7 +1545,6 @@ namespace DnsServerCore.Dns.Zones
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                         return (_apexZone as SecondaryZone).PrimaryZoneTransferProtocol;
 
                     default:
@@ -1834,7 +1560,6 @@ namespace DnsServerCore.Dns.Zones
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                         (_apexZone as SecondaryZone).PrimaryZoneTransferProtocol = value;
                         break;
 
@@ -1855,7 +1580,6 @@ namespace DnsServerCore.Dns.Zones
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                         return (_apexZone as SecondaryZone).PrimaryZoneTransferTsigKeyName;
 
                     default:
@@ -1871,7 +1595,6 @@ namespace DnsServerCore.Dns.Zones
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                         (_apexZone as SecondaryZone).PrimaryZoneTransferTsigKeyName = value;
                         break;
 
@@ -1892,7 +1615,6 @@ namespace DnsServerCore.Dns.Zones
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                         return (_apexZone as SecondaryZone).Expiry;
 
                     case AuthZoneType.Stub:
@@ -1984,7 +1706,6 @@ namespace DnsServerCore.Dns.Zones
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                         return (_apexZone as SecondaryZone).IsExpired;
 
                     case AuthZoneType.Stub:
@@ -2008,7 +1729,6 @@ namespace DnsServerCore.Dns.Zones
                     case AuthZoneType.Primary:
                     case AuthZoneType.Secondary:
                     case AuthZoneType.Forwarder:
-                    case AuthZoneType.Catalog:
                         return _apexZone.NotifyFailed;
 
                     default:
@@ -2028,7 +1748,6 @@ namespace DnsServerCore.Dns.Zones
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.SecondaryForwarder:
-                    case AuthZoneType.SecondaryCatalog:
                     case AuthZoneType.Stub:
                         return _apexZone.SyncFailed;
 

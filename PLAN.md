@@ -23,9 +23,8 @@ The goal is a pared-down server for one home network that stays cheap to port up
 
 Each one is its own change: code, API endpoints, console JS and HTML, then a clean build and publish per [AGENTS.md](AGENTS.md).
 
-1. **Clustering and catalog zones, together.** `ClusterManager` builds on catalog zones, so neither can go first alone. `DnsServerCore/Cluster/`, `WebServiceClusterApi.cs`, `cluster.js`, the `CatalogZone`, `CatalogSubDomainZone`, `SecondaryCatalogZone`, and `SecondaryCatalogSubDomainZone` types under `Dns/Zones/`, and their console views.
-2. **App store and app auto-update.** The store fetch in `WebServiceAppsApi.cs`, the update check, and the store view in `apps.js`. Installing an app from a local zip stays until the question below on app deployment is settled.
-3. **Pre-v42 config readers.** `DnsWebServiceLegacy.cs` reads config versions 2 through 42. Before deleting it, confirm the config PorterDNS will first load was already written in the current format, or that config would fail to load.
+1. **App store and app auto-update.** The store fetch in `WebServiceAppsApi.cs`, the update check, and the store view in `apps.js`. Installing an app from a local zip stays until the question below on app deployment is settled.
+2. **Pre-v42 config readers.** `DnsWebServiceLegacy.cs` reads config versions 2 through 42. Before deleting it, confirm the config PorterDNS will first load was already written in the current format, or that config would fail to load.
 
 ## Blocking in the core
 
@@ -45,4 +44,4 @@ Improve the existing console in place. No rewrite. Specific changes get listed h
 
 - **Deploying the remaining apps.** With the store gone, the four kept apps need another way onto the server: bundle them in the image and install them on first start, or keep manual zip upload.
 - **Unbuilt apps under `Apps/`.** The 22 projects outside the solution don't build. Delete them, or keep them as reference for upstream ports.
-- **Replacing production.** Whether PorterDNS eventually replaces the Technitium container on core.home, and how its config moves over. Removal 3 depends on the answer.
+- **Replacing production.** Whether PorterDNS eventually replaces the Technitium container on core.home, and how its config moves over. Removal 2 depends on the answer.

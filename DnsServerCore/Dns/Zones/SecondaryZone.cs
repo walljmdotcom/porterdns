@@ -17,7 +17,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 */
 
-using DnsServerCore.Dns.Dnssec;
 using DnsServerCore.Dns.ResourceRecords;
 using System;
 using System.Collections.Generic;
@@ -39,8 +38,6 @@ namespace DnsServerCore.Dns.Zones
     {
         #region variables
 
-        IReadOnlyCollection<DnssecPrivateKey> _dnssecPrivateKeys; //for holding DNSSEC private keys as a backup on secondary cluster nodes
-
         readonly Lock _refreshTimerLock = new Lock();
         Timer _refreshTimer;
         bool _refreshTimerTriggered;
@@ -51,8 +48,6 @@ namespace DnsServerCore.Dns.Zones
         const int REFRESH_RETRIES = 2;
 
         const int REFRESH_TSIG_FUDGE = 300;
-
-        bool _overrideCatalogPrimaryNameServers;
 
         IReadOnlyList<NameServerAddress> _primaryNameServerAddresses;
         DnsTransportProtocol _primaryZoneTransferProtocol;
@@ -73,10 +68,6 @@ namespace DnsServerCore.Dns.Zones
         public SecondaryZone(DnsServer dnsServer, AuthZoneInfo zoneInfo)
             : base(dnsServer, zoneInfo)
         {
-            _dnssecPrivateKeys = zoneInfo.DnssecPrivateKeys;
-
-            _overrideCatalogPrimaryNameServers = zoneInfo.OverrideCatalogPrimaryNameServers;
-
             _primaryNameServerAddresses = zoneInfo.PrimaryNameServerAddresses;
             _primaryZoneTransferProtocol = zoneInfo.PrimaryZoneTransferProtocol;
             _primaryZoneTransferTsigKeyName = zoneInfo.PrimaryZoneTransferTsigKeyName;
@@ -240,15 +231,6 @@ namespace DnsServerCore.Dns.Zones
                         DnsTransportProtocol primaryZoneTransferProtocol;
                         string primaryZoneTransferTsigKeyName;
 
-                        SecondaryCatalogZone secondaryCatalogZone = SecondaryCatalogZone;
-
-                        if ((secondaryCatalogZone is not null) && !_overrideCatalogPrimaryNameServers)
-                        {
-                            primaryNameServerAddresses = await GetResolvedNameServerAddressesAsync(secondaryCatalogZone.PrimaryNameServerAddresses);
-                            primaryZoneTransferProtocol = secondaryCatalogZone.PrimaryZoneTransferProtocol;
-                            primaryZoneTransferTsigKeyName = secondaryCatalogZone.PrimaryZoneTransferTsigKeyName;
-                        }
-                        else
                         {
                             primaryNameServerAddresses = await GetResolvedPrimaryNameServerAddressesAsync();
                             primaryZoneTransferProtocol = _primaryZoneTransferProtocol;
@@ -380,7 +362,7 @@ namespace DnsServerCore.Dns.Zones
                 DnsResourceRecord currentSoaRecord = _entries[DnsResourceRecordType.SOA][0];
                 DnsSOARecordData currentSoa = currentSoaRecord.RDATA as DnsSOARecordData;
 
-                if (!_resync && (this is not SecondaryForwarderZone)) //skip SOA probe for Secondary Forwarder/Catalog since Forwarder/Catalog is not authoritative for SOA
+                if (!_resync && (this is not SecondaryForwarderZone)) //skip SOA probe for Secondary Forwarder since Forwarder is not authoritative for SOA
                 {
                     //check for update
                     xfrClient.Timeout = REFRESH_SOA_TIMEOUT;
@@ -909,37 +891,6 @@ namespace DnsServerCore.Dns.Zones
             }
         }
 
-        public override bool OverrideCatalogNotify
-        {
-            get
-            {
-                //return true so that notification does not trigger when secondary zone is a member of catalog
-                return true;
-            }
-            set { throw new InvalidOperationException(); }
-        }
-
-        public virtual bool OverrideCatalogPrimaryNameServers
-        {
-            get { return _overrideCatalogPrimaryNameServers; }
-            set { _overrideCatalogPrimaryNameServers = value; }
-        }
-
-        public override AuthZoneNotify Notify
-        {
-            get { return base.Notify; }
-            set
-            {
-                switch (value)
-                {
-                    case AuthZoneNotify.SeparateNameServersForCatalogAndMemberZones:
-                        throw new ArgumentException("The Notify option is invalid for " + GetZoneTypeName() + " zones: " + value.ToString(), nameof(Notify));
-                }
-
-                base.Notify = value;
-            }
-        }
-
         public override AuthZoneUpdate Update
         {
             get { return base.Update; }
@@ -967,10 +918,6 @@ namespace DnsServerCore.Dns.Zones
                     throw new ArgumentOutOfRangeException(nameof(PrimaryNameServerAddresses), "Name server addresses cannot have more than 255 entries.");
                 else
                     _primaryNameServerAddresses = value;
-
-                //update catalog zone property
-                if (!Disabled)
-                    CatalogZone?.SetPrimaryAddressesProperty(_primaryNameServerAddresses, _name);
             }
         }
 
@@ -985,19 +932,6 @@ namespace DnsServerCore.Dns.Zones
                     case DnsTransportProtocol.Tls:
                     case DnsTransportProtocol.Quic:
                         _primaryZoneTransferProtocol = value;
-
-                        //update catalog zone property
-                        if (!Disabled)
-                        {
-                            CatalogZone catalogZone = CatalogZone;
-                            if (catalogZone is not null)
-                            {
-                                if (_primaryZoneTransferProtocol != DnsTransportProtocol.Tcp)
-                                    catalogZone.SetPrimaryZoneTransferProtocolProperty(_primaryZoneTransferProtocol, _name); //update member zone custom property
-                                else
-                                    catalogZone.SetPrimaryZoneTransferProtocolProperty(null, _name); //remove member zone custom property
-                            }
-                        }
                         break;
 
                     default:
@@ -1015,19 +949,6 @@ namespace DnsServerCore.Dns.Zones
                     _primaryZoneTransferTsigKeyName = string.Empty;
                 else
                     _primaryZoneTransferTsigKeyName = value;
-
-                //update catalog zone property
-                if (!Disabled)
-                {
-                    CatalogZone catalogZone = CatalogZone;
-                    if (catalogZone is not null)
-                    {
-                        if (_primaryZoneTransferTsigKeyName.Length > 0)
-                            catalogZone.SetPrimaryZoneTransferTsigKeyNameProperty(_primaryZoneTransferTsigKeyName, _name); //update member zone custom property
-                        else
-                            catalogZone.SetPrimaryZoneTransferTsigKeyNameProperty(null, _name); //remove member zone custom property
-                    }
-                }
             }
         }
 
@@ -1052,19 +973,6 @@ namespace DnsServerCore.Dns.Zones
             set
             {
                 _validateZone = value;
-
-                //update catalog zone property
-                if (!Disabled)
-                {
-                    CatalogZone catalogZone = CatalogZone;
-                    if (catalogZone is not null)
-                    {
-                        if (_validateZone)
-                            catalogZone.SetZoneMdValidationProperty(_validateZone, _name); //update member zone custom property
-                        else
-                            catalogZone.SetZoneMdValidationProperty(null, _name); //remove member zone custom property
-                    }
-                }
             }
         }
 
@@ -1074,12 +982,6 @@ namespace DnsServerCore.Dns.Zones
         public override bool IsActive
         {
             get { return !Disabled && !_isExpired && !_validationFailed; }
-        }
-
-        public IReadOnlyCollection<DnssecPrivateKey> DnssecPrivateKeys
-        {
-            get { return _dnssecPrivateKeys; }
-            set { _dnssecPrivateKeys = value; }
         }
 
         #endregion

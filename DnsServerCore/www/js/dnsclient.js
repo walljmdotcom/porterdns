@@ -151,8 +151,6 @@ function resolveQuery(importRecords) {
             return;
     }
 
-    var node = $("#optDnsClientClusterNode").val();
-
     var btn = $(importRecords ? "#btnDnsClientImport" : "#btnDnsClientResolve").button("loading");
     var btnOther = $(importRecords ? "#btnDnsClientResolve" : "#btnDnsClientImport").prop("disabled", true);
 
@@ -163,7 +161,7 @@ function resolveQuery(importRecords) {
     divDnsClientLoader.show();
 
     HTTPRequest({
-        url: "api/dnsClient/resolve?server=" + encodeURIComponent(server) + "&domain=" + encodeURIComponent(domain) + "&type=" + type + "&protocol=" + protocol + "&dnssec=" + dnssecValidation + "&eDnsClientSubnet=" + encodeURIComponent(eDnsClientSubnet) + (importRecords ? "&import=true" : "") + "&node=" + encodeURIComponent(node),
+        url: "api/dnsClient/resolve?server=" + encodeURIComponent(server) + "&domain=" + encodeURIComponent(domain) + "&type=" + type + "&protocol=" + protocol + "&dnssec=" + dnssecValidation + "&eDnsClientSubnet=" + encodeURIComponent(eDnsClientSubnet) + (importRecords ? "&import=true" : ""),
         token: sessionData.token,
         success: function (responseJSON) {
             divDnsClientLoader.hide();
@@ -228,7 +226,7 @@ function resolveQuery(importRecords) {
         $("#optDnsClientNameServers").prepend("<li><a href=\"#\">" + htmlEncode(txtServerName) + "</a></li>");
 }
 
-function queryDnsServer(domain, type, node) {
+function queryDnsServer(domain, type) {
     if (type == null)
         type = "A";
 
@@ -238,9 +236,6 @@ function queryDnsServer(domain, type, node) {
     $("#optDnsClientProtocol").val("UDP");
     $("#txtDnsClientEDnsClientSubnet").val("");
     $("#chkDnsClientDnssecValidation").prop("checked", false);
-
-    if ((node != null) && (node != "cluster"))
-        $("#optDnsClientClusterNode").val(node);
 
     $("#mainPanelTabListDashboard").removeClass("active");
     $("#mainPanelTabPaneDashboard").removeClass("active");

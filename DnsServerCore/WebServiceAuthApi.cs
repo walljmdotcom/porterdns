@@ -57,7 +57,6 @@ namespace DnsServerCore
                 switch (currentSession.Type)
                 {
                     case UserSessionType.ApiToken:
-                    case UserSessionType.ClusterApiToken:
                         jsonWriter.WriteString("username", currentSession.User.Username);
                         jsonWriter.WriteString("tokenName", currentSession.TokenName);
                         jsonWriter.WriteString("token", currentSession.Token);
@@ -98,15 +97,6 @@ namespace DnsServerCore
                     jsonWriter.WriteNumber("defaultSoaRecordTtl", _dnsWebService._dnsServer.AuthZoneManager.DefaultSoaRecordTtl);
                     jsonWriter.WriteBoolean("useSoaSerialDateScheme", _dnsWebService._dnsServer.AuthZoneManager.UseSoaSerialDateScheme);
                     jsonWriter.WriteBoolean("dnssecValidation", _dnsWebService._dnsServer.DnssecValidation);
-
-                    jsonWriter.WriteBoolean("clusterInitialized", _dnsWebService._clusterManager.ClusterInitialized);
-
-                    if (_dnsWebService._clusterManager.ClusterInitialized)
-                    {
-                        jsonWriter.WriteString("clusterDomain", _dnsWebService._clusterManager.ClusterDomain);
-
-                        _dnsWebService._clusterApi.WriteClusterNodes(jsonWriter);
-                    }
 
                     jsonWriter.WriteStartObject("permissions");
 
@@ -518,10 +508,8 @@ namespace DnsServerCore
                         }
                     }
 
-                    bool newSsoUserCreated = false;
                     string currentUsername = null;
                     string newUsername = null;
-                    IReadOnlyCollection<string> memberOfGroups = null;
 
                     User user = _dnsWebService._authManager.GetSsoUser(ssoIdentifier);
                     if (user is null)
@@ -585,7 +573,6 @@ namespace DnsServerCore
 
                         //create new user
                         user = _dnsWebService._authManager.CreateSsoUser(displayName, localUsername, ssoIdentifier);
-                        newSsoUserCreated = true;
 
                         {
                             string userInfo = GetUserInfoString(displayName, username, email);
@@ -647,7 +634,6 @@ namespace DnsServerCore
                             groups[everyone.Name.ToLowerInvariant()] = everyone;
 
                             user.SyncGroups(groups);
-                            memberOfGroups = groups.Keys;
                         }
                     }
 
@@ -657,36 +643,6 @@ namespace DnsServerCore
                     _dnsWebService._log.Write(remoteEP, "[" + session.User.Username + "] SSO user logged in.");
 
                     _dnsWebService._authManager.SaveConfigFile();
-
-                    //trigger cluster update
-                    if (_dnsWebService._clusterManager.ClusterInitialized)
-                    {
-                        if (_dnsWebService._clusterManager.GetSelfNode().Type == Cluster.ClusterNodeType.Primary)
-                        {
-                            //trigger notify
-                            _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodes();
-                        }
-                        else
-                        {
-                            //async update primary node
-                            async Task UpdatePrimaryNodeAsync()
-                            {
-                                try
-                                {
-                                    if (newSsoUserCreated)
-                                        await _dnsWebService._clusterManager.GetPrimaryNode().CreateSsoUserAsync(user.SsoIdentifier, user.Username, user.DisplayName, memberOfGroups);
-                                    else
-                                        await _dnsWebService._clusterManager.GetPrimaryNode().SetSsoUserAsync(currentUsername, newUsername, user.DisplayName, memberOfGroups);
-                                }
-                                catch (Exception ex)
-                                {
-                                    _dnsWebService._log.Write(remoteEP, ex);
-                                }
-                            }
-
-                            _ = UpdatePrimaryNodeAsync();
-                        }
-                    }
 
                     context.Response.Cookies.Append("token", session.Token, new CookieOptions() { MaxAge = TimeSpan.FromMinutes(2) });
                     context.Response.Redirect("/");
@@ -718,9 +674,6 @@ namespace DnsServerCore
 
                 if (sessionType == UserSessionType.ApiToken)
                 {
-                    //trigger cluster update
-                    if (_dnsWebService._clusterManager.ClusterInitialized)
-                        _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
                 }
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
@@ -742,10 +695,6 @@ namespace DnsServerCore
                     _dnsWebService._log.Write(remoteEP, "[" + sessionUser.Username + "] API token [" + tokenName + "] was created successfully for user: " + sessionUser.Username);
 
                     _dnsWebService._authManager.SaveConfigFile();
-
-                    //trigger cluster update
-                    if (_dnsWebService._clusterManager.ClusterInitialized)
-                        _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
 
                     Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                     WriteCurrentSessionDetails(jsonWriter, createdSession, false);
@@ -804,10 +753,6 @@ namespace DnsServerCore
                 _dnsWebService._log.Write(remoteEP, "[" + sessionUser.Username + "] Password was changed successfully.");
 
                 _dnsWebService._authManager.SaveConfigFile();
-
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
             }
 
             public void Initialize2FA(HttpContext context)
@@ -846,10 +791,6 @@ namespace DnsServerCore
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Two-factor Authentication (2FA) using Time-based one-time password (TOTP) was enabled successfully.");
 
                 _dnsWebService._authManager.SaveConfigFile();
-
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
             }
 
             public void Disable2FA(HttpContext context)
@@ -861,10 +802,6 @@ namespace DnsServerCore
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Two-factor Authentication (2FA) using Time-based one-time password (TOTP) was disabled successfully.");
 
                 _dnsWebService._authManager.SaveConfigFile();
-
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
             }
 
             public void GetProfile(HttpContext context)
@@ -900,10 +837,6 @@ namespace DnsServerCore
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] User profile was updated successfully.");
 
                 _dnsWebService._authManager.SaveConfigFile();
-
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
 
                 UserSession session = context.GetCurrentSession();
 
@@ -957,10 +890,6 @@ namespace DnsServerCore
 
                 _dnsWebService._authManager.SaveConfigFile();
 
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
-
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
 
                 jsonWriter.WriteString("username", createdSession.User.Username);
@@ -999,30 +928,11 @@ namespace DnsServerCore
                 if ((sessionToDelete is null) || (!isAdminContext && (sessionToDelete.User != session.User)))
                     throw new DnsWebServiceException("No such active session was found for partial token: " + strPartialToken);
 
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                {
-                    switch (sessionToDelete.Type)
-                    {
-                        case UserSessionType.ApiToken:
-                            if (_dnsWebService._clusterManager.GetSelfNode().Type != Cluster.ClusterNodeType.Primary)
-                                throw new DnsWebServiceException("API tokens can be deleted only on the Primary node.");
-
-                            break;
-
-                        case UserSessionType.ClusterApiToken:
-                            throw new DnsWebServiceException("Invalid operation: cannot delete the Cluster API token.");
-                    }
-                }
-
                 UserSession deletedSession = _dnsWebService._authManager.DeleteSession(sessionToDelete.Token);
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + session.User.Username + "] User session [" + strPartialToken + "] was deleted successfully for user: " + deletedSession.User.Username);
 
                 _dnsWebService._authManager.SaveConfigFile();
-
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
             }
 
             public void ListUsers(HttpContext context)
@@ -1070,10 +980,6 @@ namespace DnsServerCore
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] User account was created successfully with username: " + user.Username);
 
                 _dnsWebService._authManager.SaveConfigFile();
-
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                 WriteUserDetails(jsonWriter, user, null, false, false);
@@ -1191,28 +1097,8 @@ namespace DnsServerCore
                         Group everyone = _dnsWebService._authManager.GetGroup(Group.EVERYONE);
                         groups[everyone.Name.ToLowerInvariant()] = everyone;
 
-                        bool isClusterUser = false;
-
-                        if (user.Type == UserType.Local)
+                        if (sessionUser == user)
                         {
-                            List<UserSession> userSessions = _dnsWebService._authManager.GetSessions(user);
-
-                            if (_dnsWebService._clusterManager.ClusterInitialized)
-                            {
-                                foreach (UserSession userSession in userSessions)
-                                {
-                                    if (userSession.Type == UserSessionType.ClusterApiToken)
-                                    {
-                                        isClusterUser = true;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-
-                        if (isClusterUser || (sessionUser == user))
-                        {
-                            //ensure cluster user is always a member of administrators group
                             //ensure current admin user is member of administrators group to avoid self lockout
                             Group admins = _dnsWebService._authManager.GetGroup(Group.ADMINISTRATORS);
                             groups[admins.Name.ToLowerInvariant()] = admins;
@@ -1226,27 +1112,8 @@ namespace DnsServerCore
                         if (disabled && (sessionUser == user)) //to avoid self lockout
                             throw new DnsWebServiceException("Cannot update user profile: cannot disable current user's account.");
 
-                        bool isClusterUser = false;
                         List<UserSession> userSessions = null;
 
-                        if (user.Type == UserType.Local)
-                        {
-                            if (_dnsWebService._clusterManager.ClusterInitialized)
-                            {
-                                userSessions = _dnsWebService._authManager.GetSessions(user);
-
-                                foreach (UserSession userSession in userSessions)
-                                {
-                                    if (userSession.Type == UserSessionType.ClusterApiToken)
-                                    {
-                                        isClusterUser = true;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-
-                        if (!isClusterUser)
                         {
                             user.Disabled = disabled;
 
@@ -1278,10 +1145,6 @@ namespace DnsServerCore
                     _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] User account details were updated successfully for user: " + username);
 
                     _dnsWebService._authManager.SaveConfigFile();
-
-                    //trigger cluster update
-                    if (_dnsWebService._clusterManager.ClusterInitialized)
-                        _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
                 }
 
                 UserSession session = context.GetCurrentSession();
@@ -1302,38 +1165,12 @@ namespace DnsServerCore
                 if (sessionUser.Username.Equals(username, StringComparison.OrdinalIgnoreCase))
                     throw new DnsWebServiceException("Invalid operation: cannot delete current user.");
 
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                {
-                    User userToDelete = _dnsWebService._authManager.GetUser(username);
-                    if (userToDelete is null)
-                        throw new DnsWebServiceException("No such user exists: " + username);
-
-                    List<UserSession> userSessions = _dnsWebService.AuthManager.GetSessions(userToDelete);
-                    bool isClusterUser = false;
-
-                    foreach (UserSession existingSession in userSessions)
-                    {
-                        if (existingSession.Type == UserSessionType.ClusterApiToken)
-                        {
-                            isClusterUser = true;
-                            break;
-                        }
-                    }
-
-                    if (isClusterUser)
-                        throw new DnsWebServiceException("Invalid operation: cannot delete a user who initialized the Cluster and owns the Cluster API token.");
-                }
-
                 if (!_dnsWebService._authManager.DeleteUser(username))
                     throw new DnsWebServiceException("Failed to delete user: " + username);
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] User account was deleted successfully with username: " + username);
 
                 _dnsWebService._authManager.SaveConfigFile();
-
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
             }
 
             public void ListGroups(HttpContext context)
@@ -1383,10 +1220,6 @@ namespace DnsServerCore
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Group was created successfully with name: " + group.Name);
 
                 _dnsWebService._authManager.SaveConfigFile();
-
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                 WriteGroupDetails(jsonWriter, group, false, false);
@@ -1477,10 +1310,6 @@ namespace DnsServerCore
                     _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Group details were updated successfully for group: " + groupName);
 
                     _dnsWebService._authManager.SaveConfigFile();
-
-                    //trigger cluster update
-                    if (_dnsWebService._clusterManager.ClusterInitialized)
-                        _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
                 }
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
@@ -1502,10 +1331,6 @@ namespace DnsServerCore
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Group was deleted successfully with name: " + groupName);
 
                 _dnsWebService._authManager.SaveConfigFile();
-
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
             }
 
             public void ListPermissions(HttpContext context)
@@ -1594,12 +1419,6 @@ namespace DnsServerCore
                     case PermissionSection.Unknown:
                         if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Administration, sessionUser, PermissionFlag.Delete))
                             throw new DnsWebServiceException("Access was denied.");
-
-                        if (_dnsWebService._clusterManager.ClusterInitialized)
-                        {
-                            if (_dnsWebService._clusterManager.GetSelfNode().Type != Cluster.ClusterNodeType.Primary)
-                                throw new DnsWebServiceException("Permissions for sections can be set only on the Primary node.");
-                        }
 
                         section = request.GetQueryOrFormEnum<PermissionSection>("section");
                         break;
@@ -1726,10 +1545,6 @@ namespace DnsServerCore
 
                 _dnsWebService._authManager.SaveConfigFile();
 
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
-
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                 WritePermissionDetails(jsonWriter, permission, strSubItem, false);
             }
@@ -1844,145 +1659,11 @@ namespace DnsServerCore
 
                 _dnsWebService._authManager.SaveConfigFile();
 
-                //trigger cluster update
-                if (_dnsWebService._clusterManager.ClusterInitialized)
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodesIfPrimarySelfNode();
-
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                 WriteSsoConfig(jsonWriter, false);
 
                 if (!ssoIsStillDisabled && restartWebService)
                     _dnsWebService.RestartService(false, true);
-            }
-
-            public void CreateSsoUser(HttpContext context)
-            {
-                //this API call can be called only using Cluster API token
-                if (!_dnsWebService._clusterManager.ClusterInitialized)
-                    throw new DnsWebServiceException("Cluster is not initialized.");
-
-                UserSession session = context.GetCurrentSession();
-
-                if (session.Type != UserSessionType.ClusterApiToken)
-                    throw new DnsWebServiceException("Access was denied.");
-
-                User sessionUser = session.User;
-
-                if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Administration, sessionUser, PermissionFlag.Modify))
-                    throw new DnsWebServiceException("Access was denied.");
-
-                HttpRequest request = context.Request;
-
-                string username = request.GetQueryOrForm("user");
-                string displayName = request.GetQueryOrForm("displayName", username);
-                string ssoIdentifier = request.GetQueryOrForm("ssoIdentifier");
-
-                User user = _dnsWebService._authManager.CreateSsoUser(displayName, username, ssoIdentifier);
-
-                if (request.TryQueryOrForm("memberOfGroups", out string memberOfGroups))
-                {
-                    string[] parts = memberOfGroups.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    Dictionary<string, Group> groups = new Dictionary<string, Group>(parts.Length);
-
-                    foreach (string part in parts)
-                    {
-                        Group group = _dnsWebService._authManager.GetGroup(part);
-                        if (group is null)
-                            throw new DnsWebServiceException("No such group exists: " + part);
-
-                        groups.Add(group.Name.ToLowerInvariant(), group);
-                    }
-
-                    //ensure user is member of everyone group
-                    Group everyone = _dnsWebService._authManager.GetGroup(Group.EVERYONE);
-                    groups[everyone.Name.ToLowerInvariant()] = everyone;
-
-                    user.SyncGroups(groups);
-                }
-
-                _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "SSO user account was created successfully with username: " + user.Username);
-
-                _dnsWebService._authManager.SaveConfigFile();
-
-                //trigger cluster update
-                _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodes();
-
-                Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
-                WriteUserDetails(jsonWriter, user, null, false, false);
-            }
-
-            public void SetSsoUser(HttpContext context)
-            {
-                //this API call can be called only using Cluster API token
-                if (!_dnsWebService._clusterManager.ClusterInitialized)
-                    throw new DnsWebServiceException("Cluster is not initialized.");
-
-                UserSession session = context.GetCurrentSession();
-
-                if (session.Type != UserSessionType.ClusterApiToken)
-                    throw new DnsWebServiceException("Access was denied.");
-
-                User sessionUser = session.User;
-
-                if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Administration, sessionUser, PermissionFlag.Modify))
-                    throw new DnsWebServiceException("Access was denied.");
-
-                HttpRequest request = context.Request;
-
-                string username = request.GetQueryOrForm("user");
-
-                User user = _dnsWebService._authManager.GetUser(username);
-                if (user is null)
-                    throw new DnsWebServiceException("No such user exists: " + username);
-
-                if (user.Type != UserType.RemoteSSO)
-                    throw new DnsWebServiceException("User is not a SSO user: " + username);
-
-                try
-                {
-                    if (request.TryGetQueryOrForm("newUser", out string newUsername))
-                    {
-                        _dnsWebService._authManager.ChangeUsername(user, newUsername);
-
-                        _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), $"SSO user account's username was changed from '{username}' to '{user.Username}'.");
-                    }
-
-                    if (request.TryQueryOrForm("displayName", out string displayName))
-                        user.DisplayName = displayName;
-
-                    if (request.TryQueryOrForm("memberOfGroups", out string memberOfGroups))
-                    {
-                        string[] parts = memberOfGroups.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                        Dictionary<string, Group> groups = new Dictionary<string, Group>(parts.Length);
-
-                        foreach (string part in parts)
-                        {
-                            Group group = _dnsWebService._authManager.GetGroup(part);
-                            if (group is null)
-                                throw new DnsWebServiceException("No such group exists: " + part);
-
-                            groups.Add(group.Name.ToLowerInvariant(), group);
-                        }
-
-                        //ensure user is member of everyone group
-                        Group everyone = _dnsWebService._authManager.GetGroup(Group.EVERYONE);
-                        groups[everyone.Name.ToLowerInvariant()] = everyone;
-
-                        user.SyncGroups(groups);
-                    }
-                }
-                finally
-                {
-                    _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "SSO user account was updated successfully with username: " + user.Username);
-
-                    _dnsWebService._authManager.SaveConfigFile();
-
-                    //trigger cluster update
-                    _dnsWebService._clusterManager.TriggerNotifyAllSecondaryNodes();
-                }
-
-                Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
-                WriteUserDetails(jsonWriter, user, null, false, false);
             }
 
             #endregion

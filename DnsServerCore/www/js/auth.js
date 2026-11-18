@@ -726,10 +726,6 @@ function showMyProfileModal() {
                             session += "<br /><span class=\"label label-info\">API Token</span>";
                             break;
 
-                        case "ClusterApiToken":
-                            session += "<br /><span class=\"label label-primary\">Cluster API Token</span>";
-                            break;
-
                         default:
                             session += "<br /><span class=\"label label-warning\">Unknown</span>";
                             break;
@@ -741,7 +737,7 @@ function showMyProfileModal() {
                         htmlEncode(responseJSON.response.sessions[i].lastSeenUserAgent);
 
                     sessionHtmlRows += "</td><td align=\"right\"><div class=\"dropdown\"><a href=\"#\" id=\"btnMyProfileActiveSessionRowOption" + i + "\" class=\"dropdown-toggle\" data-toggle=\"dropdown\" aria-haspopup=\"true\" aria-expanded=\"true\"><span class=\"glyphicon glyphicon-option-vertical\" aria-hidden=\"true\"></span></a><ul class=\"dropdown-menu dropdown-menu-right\">";
-                    sessionHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" data-session-type=\"" + responseJSON.response.sessions[i].type + "\" data-partial-token=\"" + responseJSON.response.sessions[i].partialToken + "\" onclick=\"deleteMySession(this); return false;\">Delete Session</a></li>";
+                    sessionHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" data-partial-token=\"" + responseJSON.response.sessions[i].partialToken + "\" onclick=\"deleteMySession(this); return false;\">Delete Session</a></li>";
                     sessionHtmlRows += "</ul></div></td></tr>";
                 }
 
@@ -814,16 +810,12 @@ function deleteMySession(objMenuItem) {
     var mnuItem = $(objMenuItem);
 
     var id = mnuItem.attr("data-id");
-    var sessionType = mnuItem.attr("data-session-type");
     var partialToken = mnuItem.attr("data-partial-token");
 
     if (!confirm("Are you sure you want to delete the session [" + partialToken + "] ?"))
         return;
 
     var apiUrl = "api/user/session/delete?partialToken=" + encodeURIComponent(partialToken);
-
-    if (sessionType == "ApiToken")
-        apiUrl += "&node=" + encodeURIComponent(getPrimaryClusterNodeName());
 
     var btn = $("#btnMyProfileActiveSessionRowOption" + id);
     var originalBtnHtml = btn.html();
@@ -864,8 +856,6 @@ function refreshAdminTab() {
         refreshAdminPermissions();
     else if ($("#adminTabListSso").hasClass("active"))
         refreshAdminSsoConfig();
-    else if ($("#adminTabListCluster").hasClass("active"))
-        refreshAdminCluster();
     else
         refreshAdminSessions();
 }
@@ -874,13 +864,11 @@ function refreshAdminSessions() {
     var divAdminSessionsLoader = $("#divAdminSessionsLoader");
     var divAdminSessionsView = $("#divAdminSessionsView");
 
-    var node = $("#optAdminSessionsClusterNode").val();
-
     divAdminSessionsLoader.show();
     divAdminSessionsView.hide();
 
     HTTPRequest({
-        url: "api/admin/sessions/list?node=" + encodeURIComponent(node),
+        url: "api/admin/sessions/list",
         token: sessionData.token,
         success: function (responseJSON) {
             var tableHtmlRows = "";
@@ -905,10 +893,6 @@ function refreshAdminSessions() {
                         session += "<br /><span class=\"label label-info\">API Token</span>";
                         break;
 
-                    case "ClusterApiToken":
-                        session += "<br /><span class=\"label label-primary\">Cluster API Token</span>";
-                        break;
-
                     default:
                         session += "<br /><span class=\"label label-warning\">Unknown</span>";
                         break;
@@ -922,16 +906,9 @@ function refreshAdminSessions() {
 
                 tableHtmlRows += "</td><td align=\"right\"><div class=\"dropdown\"><a href=\"#\" id=\"btnAdminSessionRowOption" + i + "\" class=\"dropdown-toggle\" data-toggle=\"dropdown\" aria-haspopup=\"true\" aria-expanded=\"true\"><span class=\"glyphicon glyphicon-option-vertical\" aria-hidden=\"true\"></span></a><ul class=\"dropdown-menu dropdown-menu-right\">";
                 tableHtmlRows += "<li><a href=\"#\" data-username=\"" + htmlEncode(responseJSON.response.sessions[i].username) + "\" onclick=\"showUserDetailsModal(this); return false;\">View User Details</a></li>";
-                tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" data-session-type=\"" + responseJSON.response.sessions[i].type + "\" data-partial-token=\"" + responseJSON.response.sessions[i].partialToken + "\" onclick=\"deleteAdminSession(this); return false;\">Delete Session</a></li>";
+                tableHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" data-partial-token=\"" + responseJSON.response.sessions[i].partialToken + "\" onclick=\"deleteAdminSession(this); return false;\">Delete Session</a></li>";
                 tableHtmlRows += "</ul></div></td></tr>";
             }
-
-            var primaryNodeName = getPrimaryClusterNodeName();
-
-            if ((primaryNodeName == "") || (primaryNodeName == responseJSON.server))
-                $("#btnAdminSessionsCreateToken").show();
-            else
-                $("#btnAdminSessionsCreateToken").hide();
 
             $("#tbodyAdminSessions").html(tableHtmlRows);
             $("#tfootAdminSessions").html("Total Sessions: " + responseJSON.response.sessions.length);
@@ -1058,18 +1035,12 @@ function deleteAdminSession(objMenuItem) {
     var mnuItem = $(objMenuItem);
 
     var id = mnuItem.attr("data-id");
-    var sessionType = mnuItem.attr("data-session-type");
     var partialToken = mnuItem.attr("data-partial-token");
 
     if (!confirm("Are you sure you want to delete the session [" + partialToken + "] ?"))
         return;
 
     var apiUrl = "api/admin/sessions/delete?partialToken=" + encodeURIComponent(partialToken);
-
-    if (sessionType == "ApiToken")
-        apiUrl += "&node=" + encodeURIComponent(getPrimaryClusterNodeName());
-    else
-        apiUrl += "&node=" + encodeURIComponent($("#optAdminSessionsClusterNode").val());
 
     var btn = $("#btnAdminSessionRowOption" + id);
     var originalBtnHtml = btn.html();
@@ -1369,10 +1340,6 @@ function showUserDetailsModal(objMenuItem) {
                         session += "<br /><span class=\"label label-info\">API Token</span>";
                         break;
 
-                    case "ClusterApiToken":
-                        session += "<br /><span class=\"label label-primary\">Cluster API Token</span>";
-                        break;
-
                     default:
                         session += "<br /><span class=\"label label-warning\">Unknown</span>";
                         break;
@@ -1384,7 +1351,7 @@ function showUserDetailsModal(objMenuItem) {
                     htmlEncode(responseJSON.response.sessions[i].lastSeenUserAgent);
 
                 sessionHtmlRows += "</td><td align=\"right\"><div class=\"dropdown\"><a href=\"#\" id=\"btnUserDetailsActiveSessionRowOption" + i + "\" class=\"dropdown-toggle\" data-toggle=\"dropdown\" aria-haspopup=\"true\" aria-expanded=\"true\"><span class=\"glyphicon glyphicon-option-vertical\" aria-hidden=\"true\"></span></a><ul class=\"dropdown-menu dropdown-menu-right\">";
-                sessionHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" data-session-type=\"" + responseJSON.response.sessions[i].type + "\" data-partial-token=\"" + responseJSON.response.sessions[i].partialToken + "\" onclick=\"deleteUserSession(this); return false;\">Delete Session</a></li>";
+                sessionHtmlRows += "<li><a href=\"#\" data-id=\"" + i + "\" data-partial-token=\"" + responseJSON.response.sessions[i].partialToken + "\" onclick=\"deleteUserSession(this); return false;\">Delete Session</a></li>";
                 sessionHtmlRows += "</ul></div></td></tr>";
             }
 
@@ -1422,16 +1389,12 @@ function deleteUserSession(objMenuItem) {
     var mnuItem = $(objMenuItem);
 
     var id = mnuItem.attr("data-id");
-    var sessionType = mnuItem.attr("data-session-type");
     var partialToken = mnuItem.attr("data-partial-token");
 
     if (!confirm("Are you sure you want to delete the session [" + partialToken + "] ?"))
         return;
 
     var apiUrl = "api/admin/sessions/delete?partialToken=" + encodeURIComponent(partialToken);
-
-    if (sessionType == "ApiToken")
-        apiUrl += "&node=" + encodeURIComponent(getPrimaryClusterNodeName());
 
     var btn = $("#btnUserDetailsActiveSessionRowOption" + id);
     var originalBtnHtml = btn.html();
@@ -2170,7 +2133,7 @@ function saveSectionPermissions(objBtn) {
     var userPermissions = serializeTableData($("#tableEditPermissionsUser"), 4);
     var groupPermissions = serializeTableData($("#tableEditPermissionsGroup"), 4);
 
-    var apiUrl = "api/admin/permissions/set?section=" + encodeURIComponent(section) + "&userPermissions=" + encodeURIComponent(userPermissions) + "&groupPermissions=" + encodeURIComponent(groupPermissions) + "&node=" + encodeURIComponent(getPrimaryClusterNodeName());
+    var apiUrl = "api/admin/permissions/set?section=" + encodeURIComponent(section) + "&userPermissions=" + encodeURIComponent(userPermissions) + "&groupPermissions=" + encodeURIComponent(groupPermissions);
 
     btn.button("loading");
 

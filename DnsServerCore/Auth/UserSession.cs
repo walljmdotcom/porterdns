@@ -32,7 +32,6 @@ namespace DnsServerCore.Auth
         Unknown = 0,
         Standard = 1,
         ApiToken = 2,
-        ClusterApiToken = 3,
         SingleUse = 4
     }
 
@@ -139,12 +138,6 @@ namespace DnsServerCore.Auth
                 _lastSeenUserAgent = _lastSeenUserAgent.Substring(0, 255);
         }
 
-        public void UpgradeToClusterApiToken()
-        {
-            if (_type == UserSessionType.ApiToken)
-                _type = UserSessionType.ClusterApiToken;
-        }
-
         public bool HasExpired()
         {
             if (_user is null)
@@ -159,7 +152,6 @@ namespace DnsServerCore.Auth
                     return _lastSeen.AddSeconds(_user.SessionTimeoutSeconds) < DateTime.UtcNow;
 
                 case UserSessionType.ApiToken:
-                case UserSessionType.ClusterApiToken:
                     return false;
 
                 default:

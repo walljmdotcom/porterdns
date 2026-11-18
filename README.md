@@ -28,7 +28,6 @@ Be it a home network or an organization's network, having a locally running DNS 
 - Installs in just a minute and works out-of-the-box with zero configuration.
 - Block ads & malware using one or more block list URLs.
 - Supports working as an authoritative as well as a recursive DNS server.
-- Includes built-in Clustering feature to allow managing two or more DNS Server instances from a single admin web console.
 - Supports Single Sign-On (SSO) with OpenID Connect (OIDC).
 - High performance DNS server based on async IO that can serve millions of requests per minute even on a commodity desktop PC hardware (load tested on Intel i7-8700 CPU with more than 100,000 request/second over Gigabit Ethernet).
 - Self host [DNS-over-TLS](https://www.rfc-editor.org/rfc/rfc7858.html), [DNS-over-HTTPS](https://www.rfc-editor.org/rfc/rfc8484.html), and [DNS-over-QUIC](https://www.ietf.org/rfc/rfc9250.html) DNS services on your network.
@@ -55,7 +54,6 @@ Be it a home network or an organization's network, having a locally running DNS 
 - Support for REGEX based block lists with different block lists for different client IP addresses or subnet using Advanced Blocking DNS App.
 - Primary, Secondary, Stub, and Conditional Forwarder zone support.
 - Static stub zone support implemented in Conditional Forwarder zone to force a domain name to resolve via given name servers using NS records.
-- Supports Catalog Zones [RFC 9432](https://datatracker.ietf.org/doc/rfc9432/).
 - Supports record aging where the records with expiry set are automatically removed from the zone.
 - Bulk conditional forwarding support using Advanced Forwarding DNS App.
 - DNSSEC signed zones support with RSA, ECDSA & EdDSA algorithms.
@@ -123,11 +121,9 @@ Make contribution to Technitium and help making new software, updates, and featu
 
 # Blog Posts
 - [Technitium Blog: Technitium DNS Server v15 Released!](https://blog.technitium.com/2026/04/technitium-dns-server-v15-released.html) (Apr 2026)
-- [Technitium Blog: Understanding Clustering And How To Configure It](https://blog.technitium.com/2025/11/understanding-clustering-and-how-to.html) (Nov 2025)
 - [How-To Geek: These open-source DNS tools block annoyances and speed up your browsing](https://www.howtogeek.com/block-ad-traffic-and-speed-up-your-browsing-with-these-3-free-open-source-dns-tools/) (Nov 2025)
 - [Technitium Blog: Technitium DNS Server v14 Released!](https://blog.technitium.com/2025/11/technitium-dns-server-v14-released.html) (Nov 2025)
 - [XDA: Technitium is the best local DNS tool you can deploy](https://www.xda-developers.com/technitium-best-local-dns-tool/) (Aug 2025)
-- [Technitium Blog: How To Configure Catalog Zones For Automatic Provisioning Of Secondary Zones](https://blog.technitium.com/2024/10/how-to-configure-catalog-zones-for.html) (Oct 2024)
 - [Technitium Blog: Technitium DNS Server v13 Released!](https://blog.technitium.com/2024/09/technitium-dns-server-v13-released.html) (Sept 2024)
 - [Technitium Blog: Technitium DNS Server v12 Released!](https://blog.technitium.com/2024/02/technitium-dns-server-v12-released.html) (Feb 2024)
 - [Technitium Blog: For DNSSEC And Why DANE Is Needed](https://blog.technitium.com/2023/05/for-dnssec-and-why-dane-is-needed.html) (May 2023)
