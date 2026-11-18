@@ -162,7 +162,7 @@ namespace DnsServerCore.Auth
 
                 using (FileStream fS = new FileStream(configFile, FileMode.Open, FileAccess.Read))
                 {
-                    ReadConfigFrom(fS, false, out bool _);
+                    ReadConfigFrom(fS, out bool _);
                 }
 
                 _log.Write("DNS Server auth config file was loaded: " + configFile);
@@ -321,35 +321,32 @@ namespace DnsServerCore.Auth
             }
         }
 
-        public void LoadConfig(Stream s, bool isConfigTransfer, out bool restartWebService, UserSession implantSession = null)
+        public void LoadConfig(Stream s, out bool restartWebService, UserSession implantSession = null)
         {
             lock (_saveLock)
             {
-                ReadConfigFrom(s, isConfigTransfer, out restartWebService);
+                ReadConfigFrom(s, out restartWebService);
 
-                if (!isConfigTransfer)
+                if (implantSession is not null)
                 {
-                    if (implantSession is not null)
+                    //implant current user and session into config while restoring backup config
+                    using (MemoryStream mS = new MemoryStream())
                     {
-                        //implant current user and session into config while restoring backup config
-                        using (MemoryStream mS = new MemoryStream())
-                        {
-                            //implant current user
-                            implantSession.User.WriteTo(new BinaryWriter(mS));
+                        //implant current user
+                        implantSession.User.WriteTo(new BinaryWriter(mS));
 
-                            mS.Position = 0;
-                            User newUser = new User(new BinaryReader(mS), _groups);
-                            newUser.AddToGroup(GetGroup(Group.ADMINISTRATORS));
-                            _users[newUser.Username] = newUser;
+                        mS.Position = 0;
+                        User newUser = new User(new BinaryReader(mS), _groups);
+                        newUser.AddToGroup(GetGroup(Group.ADMINISTRATORS));
+                        _users[newUser.Username] = newUser;
 
-                            //implant current session
-                            mS.SetLength(0);
-                            implantSession.WriteTo(new BinaryWriter(mS));
+                        //implant current session
+                        mS.SetLength(0);
+                        implantSession.WriteTo(new BinaryWriter(mS));
 
-                            mS.Position = 0;
-                            UserSession newSession = new UserSession(new BinaryReader(mS), _users);
-                            _sessions[newSession.Token] = newSession;
-                        }
+                        mS.Position = 0;
+                        UserSession newSession = new UserSession(new BinaryReader(mS), _users);
+                        _sessions[newSession.Token] = newSession;
                     }
                 }
 
@@ -403,7 +400,7 @@ namespace DnsServerCore.Auth
             }
         }
 
-        private void ReadConfigFrom(Stream s, bool isConfigTransfer, out bool restartWebService)
+        private void ReadConfigFrom(Stream s, out bool restartWebService)
         {
             if (Encoding.ASCII.GetString(s.ReadExactly(2)) != "AS") //format
                 throw new InvalidDataException("DNS Server auth config file format is invalid.");
@@ -604,60 +601,8 @@ namespace DnsServerCore.Auth
 
             _groups = groups;
             _users = users;
-
-            if (isConfigTransfer)
-            {
-                //sync only required permissions from newly loaded config
-                foreach (KeyValuePair<PermissionSection, Permission> permission in permissions)
-                {
-                    switch (permission.Key)
-                    {
-                        case PermissionSection.Zones:
-                            //sync user and group permissions as-is for zones section
-                            Permission zonesPermission = _permissions[PermissionSection.Zones];
-
-                            zonesPermission.SyncPermissions(permission.Value.UserPermissions);
-                            zonesPermission.SyncPermissions(permission.Value.GroupPermissions);
-                            break;
-
-                        default:
-                            _permissions[permission.Key] = permission.Value;
-                            break;
-                    }
-                }
-
-                //update all user objects in existing sessions to reflect the newly loaded config
-                foreach (KeyValuePair<string, UserSession> session in _sessions)
-                    session.Value.UpdateUserObject(_users);
-
-                //sync only API sessions from newly loaded config
-                foreach (KeyValuePair<string, UserSession> existingSession in _sessions)
-                {
-                    switch (existingSession.Value.Type)
-                    {
-                        case UserSessionType.ApiToken:
-                            if (!sessions.ContainsKey(existingSession.Key))
-                                _sessions.TryRemove(existingSession);
-
-                            break;
-                    }
-                }
-
-                foreach (KeyValuePair<string, UserSession> session in sessions)
-                {
-                    switch (session.Value.Type)
-                    {
-                        case UserSessionType.ApiToken:
-                            _sessions[session.Key] = session.Value;
-                            break;
-                    }
-                }
-            }
-            else
-            {
-                _permissions = permissions;
-                _sessions = sessions;
-            }
+            _permissions = permissions;
+            _sessions = sessions;
         }
 
         private void WriteConfigTo(Stream s)

@@ -463,7 +463,7 @@ namespace DnsServerCore.Dns
             {
                 using (FileStream fS = new FileStream(dnsConfigFile, FileMode.Open, FileAccess.Read))
                 {
-                    ReadConfigFrom(fS, false);
+                    ReadConfigFrom(fS);
                 }
 
                 _log.Write("DNS Server config file was loaded: " + dnsConfigFile);
@@ -598,11 +598,11 @@ namespace DnsServerCore.Dns
             }
         }
 
-        public void LoadConfig(Stream s, bool isConfigTransfer)
+        public void LoadConfig(Stream s)
         {
             lock (_saveLock)
             {
-                ReadConfigFrom(s, isConfigTransfer);
+                ReadConfigFrom(s);
 
                 //save config file
                 SaveConfigFileInternal();
@@ -644,7 +644,7 @@ namespace DnsServerCore.Dns
             }
         }
 
-        private void ReadConfigFrom(Stream s, bool isConfigTransfer)
+        private void ReadConfigFrom(Stream s)
         {
             if (Encoding.ASCII.GetString(s.ReadExactly(2)) != "DC") //format
                 throw new InvalidDataException("DNS Server config file format is invalid.");
@@ -657,22 +657,17 @@ namespace DnsServerCore.Dns
 
             //general
             string serverDomain = s.ReadShortString();
-            if (!isConfigTransfer)
+            try
             {
-                try
-                {
-                    ServerDomain = serverDomain;
-                }
-                catch
-                {
-                    //server domain failed validation
-                    _serverDomain = serverDomain;
-                }
+                ServerDomain = serverDomain;
+            }
+            catch
+            {
+                //server domain failed validation
+                _serverDomain = serverDomain;
             }
 
             {
-                IPEndPoint[] localEndPoints;
-
                 int count = bR.ReadByte();
                 if (count > 0)
                 {
@@ -681,24 +676,16 @@ namespace DnsServerCore.Dns
                     for (int i = 0; i < count; i++)
                         localEPs[i] = (IPEndPoint)EndPointExtensions.ReadFrom(bR);
 
-                    localEndPoints = localEPs;
+                    _localEndPoints = localEPs;
                 }
                 else
                 {
-                    localEndPoints = [new IPEndPoint(IPAddress.Any, 53), new IPEndPoint(IPAddress.IPv6Any, 53)];
+                    _localEndPoints = [new IPEndPoint(IPAddress.Any, 53), new IPEndPoint(IPAddress.IPv6Any, 53)];
                 }
-
-                if (!isConfigTransfer)
-                    _localEndPoints = localEndPoints;
             }
 
-            NetworkAddress[] ipv4SourceAddresses = AuthZoneInfo.ReadNetworkAddressesFrom(bR);
-            if (!isConfigTransfer)
-                DnsClientConnection.IPv4SourceAddresses = ipv4SourceAddresses;
-
-            NetworkAddress[] ipv6SourceAddresses = AuthZoneInfo.ReadNetworkAddressesFrom(bR);
-            if (!isConfigTransfer)
-                DnsClientConnection.IPv6SourceAddresses = ipv6SourceAddresses;
+            DnsClientConnection.IPv4SourceAddresses = AuthZoneInfo.ReadNetworkAddressesFrom(bR);
+            DnsClientConnection.IPv6SourceAddresses = AuthZoneInfo.ReadNetworkAddressesFrom(bR);
 
             _authZoneManager.DefaultRecordTtl = bR.ReadUInt32();
 
@@ -733,22 +720,12 @@ namespace DnsServerCore.Dns
             _ = bR.ReadBoolean();
 
             if (version >= 3)
-            {
-                IPv6Mode ipv6Mode = (IPv6Mode)bR.ReadByte();
-                if (!isConfigTransfer)
-                    _ipv6Mode = ipv6Mode;
-            }
+                _ipv6Mode = (IPv6Mode)bR.ReadByte();
             else
-            {
-                bool preferIPv6 = bR.ReadBoolean();
-                if (!isConfigTransfer)
-                    _ipv6Mode = preferIPv6 ? IPv6Mode.Preferred : IPv6Mode.Disabled;
-            }
+                _ipv6Mode = bR.ReadBoolean() ? IPv6Mode.Preferred : IPv6Mode.Disabled;
 
             {
-                bool enableUdpSocketPool = bR.ReadBoolean();
-                if (!isConfigTransfer)
-                    _enableUdpSocketPool = enableUdpSocketPool;
+                _enableUdpSocketPool = bR.ReadBoolean();
 
                 int count = bR.ReadUInt16();
                 ushort[] socketPoolExcludedPorts = new ushort[count];
@@ -756,8 +733,7 @@ namespace DnsServerCore.Dns
                 for (int i = 0; i < count; i++)
                     socketPoolExcludedPorts[i] = bR.ReadUInt16();
 
-                if (!isConfigTransfer)
-                    UdpClientConnection.SocketPoolExcludedPorts = socketPoolExcludedPorts;
+                UdpClientConnection.SocketPoolExcludedPorts = socketPoolExcludedPorts;
             }
 
             _udpPayloadSize = bR.ReadUInt16();
@@ -824,165 +800,91 @@ namespace DnsServerCore.Dns
 
             //optional protocols
             if (version >= 3)
-            {
-                bool enableEDnsClientSubnetSourceAddress = bR.ReadBoolean();
-                if (!isConfigTransfer)
-                    _enableEDnsClientSubnetSourceAddress = enableEDnsClientSubnetSourceAddress;
-            }
+                _enableEDnsClientSubnetSourceAddress = bR.ReadBoolean();
             else
-            {
                 _enableEDnsClientSubnetSourceAddress = false;
-            }
 
-            bool enableDnsOverUdpProxy = bR.ReadBoolean();
-            if (!isConfigTransfer)
-                _enableDnsOverUdpProxy = enableDnsOverUdpProxy;
-
-            bool enableDnsOverTcpProxy = bR.ReadBoolean();
-            if (!isConfigTransfer)
-                _enableDnsOverTcpProxy = enableDnsOverTcpProxy;
-
-            bool enableDnsOverHttp = bR.ReadBoolean();
-            if (!isConfigTransfer)
-                _enableDnsOverHttp = enableDnsOverHttp;
+            _enableDnsOverUdpProxy = bR.ReadBoolean();
+            _enableDnsOverTcpProxy = bR.ReadBoolean();
+            _enableDnsOverHttp = bR.ReadBoolean();
 
             if (version >= 4)
-            {
-                bool enableDnsOverHttpUnixSocket = bR.ReadBoolean();
-                if (!isConfigTransfer)
-                    _enableDnsOverHttpUnixSocket = enableDnsOverHttpUnixSocket;
-            }
+                _enableDnsOverHttpUnixSocket = bR.ReadBoolean();
             else
-            {
                 _enableDnsOverHttpUnixSocket = false;
-            }
 
             if (version >= 5)
-            {
-                bool enableDnsOverHttpsUnixSocket = bR.ReadBoolean();
-                if (!isConfigTransfer)
-                    _enableDnsOverHttpsUnixSocket = enableDnsOverHttpsUnixSocket;
-            }
+                _enableDnsOverHttpsUnixSocket = bR.ReadBoolean();
             else
-            {
                 _enableDnsOverHttpsUnixSocket = false;
-            }
 
-            bool enableDnsOverTls = bR.ReadBoolean();
-            if (!isConfigTransfer)
-                _enableDnsOverTls = enableDnsOverTls;
-
-            bool enableDnsOverHttps = bR.ReadBoolean();
-            if (!isConfigTransfer)
-                _enableDnsOverHttps = enableDnsOverHttps;
-
-            bool enableDnsOverHttp3 = bR.ReadBoolean();
-            if (!isConfigTransfer)
-                _enableDnsOverHttp3 = enableDnsOverHttp3;
-
-            bool enableDnsOverQuic = bR.ReadBoolean();
-            if (!isConfigTransfer)
-                _enableDnsOverQuic = enableDnsOverQuic;
+            _enableDnsOverTls = bR.ReadBoolean();
+            _enableDnsOverHttps = bR.ReadBoolean();
+            _enableDnsOverHttp3 = bR.ReadBoolean();
+            _enableDnsOverQuic = bR.ReadBoolean();
 
             if (version >= 4)
-            {
-                bool enableDnsOverHttpHelpRedirect = bR.ReadBoolean();
-                if (!isConfigTransfer)
-                    _enableDnsOverHttpHelpRedirect = enableDnsOverHttpHelpRedirect;
-            }
+                _enableDnsOverHttpHelpRedirect = bR.ReadBoolean();
             else
-            {
-                if (!isConfigTransfer)
-                    _enableDnsOverHttpHelpRedirect = true;
-            }
+                _enableDnsOverHttpHelpRedirect = true;
 
-            int dnsOverUdpProxyPort = bR.ReadInt32();
-            if (!isConfigTransfer)
-                _dnsOverUdpProxyPort = dnsOverUdpProxyPort;
-
-            int dnsOverTcpProxyPort = bR.ReadInt32();
-            if (!isConfigTransfer)
-                _dnsOverTcpProxyPort = dnsOverTcpProxyPort;
-
-            int dnsOverHttpPort = bR.ReadInt32();
-            if (!isConfigTransfer)
-                _dnsOverHttpPort = dnsOverHttpPort;
+            _dnsOverUdpProxyPort = bR.ReadInt32();
+            _dnsOverTcpProxyPort = bR.ReadInt32();
+            _dnsOverHttpPort = bR.ReadInt32();
 
             if (version >= 4)
             {
                 string unixSocket = s.ReadShortString();
-                if (!isConfigTransfer)
-                    _dnsOverHttpUnixSocket = unixSocket.Length == 0 ? null : unixSocket;
+                _dnsOverHttpUnixSocket = unixSocket.Length == 0 ? null : unixSocket;
             }
             else
             {
-                if (!isConfigTransfer)
-                    _dnsOverHttpUnixSocket = null;
+                _dnsOverHttpUnixSocket = null;
             }
 
             if (version >= 5)
             {
                 string unixSocket = s.ReadShortString();
-                if (!isConfigTransfer)
-                    _dnsOverHttpsUnixSocket = unixSocket.Length == 0 ? null : unixSocket;
+                _dnsOverHttpsUnixSocket = unixSocket.Length == 0 ? null : unixSocket;
             }
             else
             {
-                if (!isConfigTransfer)
-                    _dnsOverHttpsUnixSocket = null;
+                _dnsOverHttpsUnixSocket = null;
             }
 
-            int dnsOverTlsPort = bR.ReadInt32();
-            if (!isConfigTransfer)
-                _dnsOverTlsPort = dnsOverTlsPort;
+            _dnsOverTlsPort = bR.ReadInt32();
+            _dnsOverHttpsPort = bR.ReadInt32();
+            _dnsOverQuicPort = bR.ReadInt32();
 
-            int dnsOverHttpsPort = bR.ReadInt32();
-            if (!isConfigTransfer)
-                _dnsOverHttpsPort = dnsOverHttpsPort;
+            _dnsReverseProxyNetworkACL = AuthZoneInfo.ReadNetworkACLFrom(bR);
 
-            int dnsOverQuicPort = bR.ReadInt32();
-            if (!isConfigTransfer)
-                _dnsOverQuicPort = dnsOverQuicPort;
+            _dnsTlsCertificatePath = s.ReadShortString();
+            _dnsTlsCertificatePassword = s.ReadShortString();
 
-            NetworkAccessControl[] dnsReverseProxyNetworkACL = AuthZoneInfo.ReadNetworkACLFrom(bR);
-            if (!isConfigTransfer)
-                _dnsReverseProxyNetworkACL = dnsReverseProxyNetworkACL;
+            if (_dnsTlsCertificatePath.Length == 0)
+                _dnsTlsCertificatePath = null;
 
-            string dnsTlsCertificatePath = s.ReadShortString();
-            string dnsTlsCertificatePassword = s.ReadShortString();
-
-            if (!isConfigTransfer)
+            if (_dnsTlsCertificatePath is null)
             {
-                _dnsTlsCertificatePath = dnsTlsCertificatePath;
-                _dnsTlsCertificatePassword = dnsTlsCertificatePassword;
+                StopTlsCertificateUpdateTimer();
+            }
+            else
+            {
+                string dnsTlsCertificateAbsolutePath = _log.ConvertToAbsolutePath(_dnsTlsCertificatePath);
 
-                if (_dnsTlsCertificatePath.Length == 0)
-                    _dnsTlsCertificatePath = null;
-
-                if (_dnsTlsCertificatePath is null)
+                try
                 {
-                    StopTlsCertificateUpdateTimer();
+                    LoadDnsTlsCertificate(dnsTlsCertificateAbsolutePath, _dnsTlsCertificatePassword);
                 }
-                else
+                catch (Exception ex)
                 {
-                    string dnsTlsCertificateAbsolutePath = _log.ConvertToAbsolutePath(_dnsTlsCertificatePath);
-
-                    try
-                    {
-                        LoadDnsTlsCertificate(dnsTlsCertificateAbsolutePath, _dnsTlsCertificatePassword);
-                    }
-                    catch (Exception ex)
-                    {
-                        _log.Write("DNS Server encountered an error while loading DNS Server TLS certificate: " + dnsTlsCertificateAbsolutePath, ex);
-                    }
-
-                    StartTlsCertificateUpdateTimer();
+                    _log.Write("DNS Server encountered an error while loading DNS Server TLS certificate: " + dnsTlsCertificateAbsolutePath, ex);
                 }
+
+                StartTlsCertificateUpdateTimer();
             }
 
-            string dnsOverHttpRealIpHeader = s.ReadShortString();
-            if (!isConfigTransfer)
-                _dnsOverHttpRealIpHeader = dnsOverHttpRealIpHeader;
+            _dnsOverHttpRealIpHeader = s.ReadShortString();
 
             //tsig
             {
@@ -1019,77 +921,28 @@ namespace DnsServerCore.Dns
             _resolverMaxStackCount = bR.ReadInt32();
 
             //cache
-            bool saveCacheToDisk = bR.ReadBoolean();
-            if (!isConfigTransfer)
-                _saveCacheToDisk = saveCacheToDisk;
-
-            bool serveStale = bR.ReadBoolean();
-            if (!isConfigTransfer)
-                _serveStale = serveStale;
-
-            uint serveStaleTtl = bR.ReadUInt32();
-            if (!isConfigTransfer)
-                _cacheZoneManager.ServeStaleTtl = serveStaleTtl;
-
-            uint serveStaleAnswerTtl = bR.ReadUInt32();
-            if (!isConfigTransfer)
-                _cacheZoneManager.ServeStaleAnswerTtl = serveStaleAnswerTtl;
-
-            uint serveStaleResetTtl = bR.ReadUInt32();
-            if (!isConfigTransfer)
-                _cacheZoneManager.ServeStaleResetTtl = serveStaleResetTtl;
-
-            int serveStaleMaxWaitTime = bR.ReadInt32();
-            if (!isConfigTransfer)
-                _serveStaleMaxWaitTime = serveStaleMaxWaitTime;
-
-            long cacheMaximumEntries = bR.ReadInt64();
-            if (!isConfigTransfer)
-                _cacheZoneManager.MaximumEntries = cacheMaximumEntries;
-
-            uint minimumRecordTtl = bR.ReadUInt32();
-            if (!isConfigTransfer)
-                _cacheZoneManager.MinimumRecordTtl = minimumRecordTtl;
-
-            uint maximumRecordTtl = bR.ReadUInt32();
-            if (!isConfigTransfer)
-                _cacheZoneManager.MaximumRecordTtl = maximumRecordTtl;
-
-            uint negativeRecordTtl = bR.ReadUInt32();
-            if (!isConfigTransfer)
-                _cacheZoneManager.NegativeRecordTtl = negativeRecordTtl;
-
-            uint failureRecordTtl = bR.ReadUInt32();
-            if (!isConfigTransfer)
-                _cacheZoneManager.FailureRecordTtl = failureRecordTtl;
+            _saveCacheToDisk = bR.ReadBoolean();
+            _serveStale = bR.ReadBoolean();
+            _cacheZoneManager.ServeStaleTtl = bR.ReadUInt32();
+            _cacheZoneManager.ServeStaleAnswerTtl = bR.ReadUInt32();
+            _cacheZoneManager.ServeStaleResetTtl = bR.ReadUInt32();
+            _serveStaleMaxWaitTime = bR.ReadInt32();
+            _cacheZoneManager.MaximumEntries = bR.ReadInt64();
+            _cacheZoneManager.MinimumRecordTtl = bR.ReadUInt32();
+            _cacheZoneManager.MaximumRecordTtl = bR.ReadUInt32();
+            _cacheZoneManager.NegativeRecordTtl = bR.ReadUInt32();
+            _cacheZoneManager.FailureRecordTtl = bR.ReadUInt32();
 
             if (version >= 7)
-            {
-                bool enableCachePrefetch = bR.ReadBoolean();
-                if (!isConfigTransfer)
-                    _enableCachePrefetch = enableCachePrefetch;
-            }
+                _enableCachePrefetch = bR.ReadBoolean();
             else
-            {
-                if (!isConfigTransfer)
-                    _enableCachePrefetch = true;
-            }
+                _enableCachePrefetch = true;
 
-            int cachePrefetchEligibility = bR.ReadInt32();
-            if (!isConfigTransfer)
-                _cachePrefetchEligibility = cachePrefetchEligibility;
+            _cachePrefetchEligibility = bR.ReadInt32();
+            _cachePrefetchTrigger = bR.ReadInt32();
 
-            int cachePrefetchTrigger = bR.ReadInt32();
-            if (!isConfigTransfer)
-            {
-                _cachePrefetchTrigger = cachePrefetchTrigger;
-
-                if (version < 7)
-                {
-                    if (_cachePrefetchTrigger < 1)
-                        _enableCachePrefetch = false;
-                }
-            }
+            if ((version < 7) && (_cachePrefetchTrigger < 1))
+                _enableCachePrefetch = false;
 
             if (version < 6)
             {
@@ -1190,31 +1043,18 @@ namespace DnsServerCore.Dns
             _forwarderConcurrency = bR.ReadInt32();
 
             //logging
-            bool ignoreResolverLogs = bR.ReadBoolean(); //ignore resolver logs
-            if (!isConfigTransfer)
-            {
-                if (ignoreResolverLogs)
-                    _resolverLog = null;
-                else
-                    _resolverLog = _log;
-            }
+            if (bR.ReadBoolean()) //ignore resolver logs
+                _resolverLog = null;
+            else
+                _resolverLog = _log;
 
-            bool logQueries = bR.ReadBoolean(); //log all queries
-            if (!isConfigTransfer)
-            {
-                if (logQueries)
-                    _queryLog = _log;
-                else
-                    _queryLog = null;
-            }
+            if (bR.ReadBoolean()) //log all queries
+                _queryLog = _log;
+            else
+                _queryLog = null;
 
-            bool enableInMemoryStats = bR.ReadBoolean();
-            if (!isConfigTransfer)
-                _statsManager.EnableInMemoryStats = enableInMemoryStats;
-
-            int maxStatFileDays = bR.ReadInt32();
-            if (!isConfigTransfer)
-                _statsManager.MaxStatFileDays = maxStatFileDays;
+            _statsManager.EnableInMemoryStats = bR.ReadBoolean();
+            _statsManager.MaxStatFileDays = bR.ReadInt32();
         }
 
         private void WriteConfigTo(Stream s)
@@ -2979,7 +2819,7 @@ namespace DnsServerCore.Dns
         private async Task<DnsDatagram> ProcessNotifyQueryAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol)
         {
             AuthZoneInfo zoneInfo = _authZoneManager.GetAuthZoneInfo(request.Question[0].Name);
-            if ((zoneInfo is null) || ((zoneInfo.Type != AuthZoneType.Secondary) && (zoneInfo.Type != AuthZoneType.SecondaryForwarder)) || zoneInfo.Disabled)
+            if ((zoneInfo is null) || (zoneInfo.Type != AuthZoneType.Secondary) || zoneInfo.Disabled)
                 return new DnsDatagram(request.Identifier, true, DnsOpcode.Notify, false, false, request.RecursionDesired, false, false, false, DnsResponseCode.Refused, request.Question) { Tag = DnsServerResponseType.Authoritative };
 
             async Task<bool> RemoteVerifiedAsync(IPAddress remoteAddress)
@@ -3531,7 +3371,6 @@ namespace DnsServerCore.Dns
                     }
 
                 case AuthZoneType.Secondary:
-                case AuthZoneType.SecondaryForwarder:
                     //forward
                     {
                         //check for permissions
@@ -4018,7 +3857,7 @@ namespace DnsServerCore.Dns
                         DnsResponseCode rcode;
                         IReadOnlyList<DnsResourceRecord> authority = null;
 
-                        if ((zoneInfo.Type == AuthZoneType.Forwarder) || (zoneInfo.Type == AuthZoneType.SecondaryForwarder))
+                        if (zoneInfo.Type == AuthZoneType.Forwarder)
                         {
                             //process FWD record if exists
                             if (!zoneInfo.Name.Equals(appResourceRecord.Name, StringComparison.OrdinalIgnoreCase))

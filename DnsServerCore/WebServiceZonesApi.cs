@@ -958,7 +958,6 @@ namespace DnsServerCore
                 {
                     case AuthZoneType.Secondary:
                     case AuthZoneType.Stub:
-                    case AuthZoneType.SecondaryForwarder:
                         jsonWriter.WriteString("expiry", zoneInfo.Expiry);
                         jsonWriter.WriteBoolean("isExpired", zoneInfo.IsExpired);
                         jsonWriter.WriteBoolean("syncFailed", zoneInfo.SyncFailed);
@@ -1647,29 +1646,6 @@ namespace DnsServerCore
                         }
                         break;
 
-                    case AuthZoneType.SecondaryForwarder:
-                        {
-                            string primaryNameServerAddresses = request.GetQueryOrForm("primaryNameServerAddresses");
-                            DnsTransportProtocol primaryZoneTransferProtocol = request.GetQueryOrFormEnum("zoneTransferProtocol", DnsTransportProtocol.Tcp);
-                            string primaryZoneTransferTsigKeyName = request.GetQueryOrForm("tsigKeyName", null);
-
-                            if (primaryZoneTransferProtocol == DnsTransportProtocol.Quic)
-                                DnsServer.ValidateQuicSupport();
-
-                            zoneInfo = _dnsWebService._dnsServer.AuthZoneManager.CreateSecondaryForwarderZone(zoneName, primaryNameServerAddresses, primaryZoneTransferProtocol, primaryZoneTransferTsigKeyName);
-                            if (zoneInfo is null)
-                                throw new DnsWebServiceException("Zone already exists: " + zoneName);
-
-                            //set permissions
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SaveConfigFile();
-
-                            _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Secondary Forwarder zone was created: " + zoneInfo.DisplayName);
-                        }
-                        break;
-
                     default:
                         throw new NotSupportedException("Zone type not supported.");
                 }
@@ -1903,7 +1879,7 @@ namespace DnsServerCore
 
                 _dnsWebService._dnsServer.AuthZoneManager.ConvertZoneTypeTo(zoneInfo.Name, type);
 
-                _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] " + zoneInfo.TypeName + " zone '" + zoneInfo.DisplayName + "' was converted to " + AuthZoneInfo.GetZoneTypeName(type) + " zone sucessfully.");
+                _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] " + zoneInfo.TypeName + " zone '" + zoneInfo.DisplayName + "' was converted to " + type.ToString() + " zone sucessfully.");
             }
 
             public void SignPrimaryZone(HttpContext context)
@@ -2852,7 +2828,6 @@ namespace DnsServerCore
                 switch (zoneInfo.Type)
                 {
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                     case AuthZoneType.Stub:
                         jsonWriter.WriteStartArray("primaryNameServerAddresses");
 
@@ -2870,7 +2845,6 @@ namespace DnsServerCore
                 switch (zoneInfo.Type)
                 {
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                         if (zoneInfo.PrimaryZoneTransferProtocol == DnsTransportProtocol.Udp)
                             jsonWriter.WriteString("primaryZoneTransferProtocol", "Tcp");
                         else
@@ -2962,7 +2936,6 @@ namespace DnsServerCore
                 {
                     case AuthZoneType.Primary:
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                     case AuthZoneType.Forwarder:
                         jsonWriter.WriteString("update", zoneInfo.Update.ToString());
 
@@ -3063,7 +3036,6 @@ namespace DnsServerCore
                 switch (zoneInfo.Type)
                 {
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                         {
                             if (request.TryGetQueryOrFormEnum("primaryZoneTransferProtocol", out DnsTransportProtocol primaryZoneTransferProtocol))
                             {
@@ -3146,7 +3118,6 @@ namespace DnsServerCore
                     case AuthZoneType.Secondary:
                     case AuthZoneType.Stub:
                     case AuthZoneType.Forwarder:
-                    case AuthZoneType.SecondaryForwarder:
                         string queryAccessNetworkACL = request.QueryOrForm("queryAccessNetworkACL");
                         if (queryAccessNetworkACL is not null)
                         {
@@ -3228,7 +3199,6 @@ namespace DnsServerCore
                 {
                     case AuthZoneType.Primary:
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                     case AuthZoneType.Forwarder:
                         if (request.TryGetQueryOrFormEnum("update", out AuthZoneUpdate update))
                             zoneInfo.Update = update;
@@ -3318,13 +3288,12 @@ namespace DnsServerCore
                 switch (zoneInfo.Type)
                 {
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                     case AuthZoneType.Stub:
                         zoneInfo.TriggerResync();
                         break;
 
                     default:
-                        throw new DnsWebServiceException("Only Secondary, Secondary Forwarder, and Stub zones support resync.");
+                        throw new DnsWebServiceException("Only Secondary and Stub zones support resync.");
                 }
             }
 

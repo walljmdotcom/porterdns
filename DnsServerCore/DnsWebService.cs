@@ -887,7 +887,7 @@ namespace DnsServerCore
                             //dynamically load and apply auth config
                             await using (Stream stream = entry.Open())
                             {
-                                _authManager.LoadConfig(stream, false, out _, implantSession);
+                                _authManager.LoadConfig(stream, out _, implantSession);
                             }
                         }
                     }
@@ -941,7 +941,7 @@ namespace DnsServerCore
                             //dynamically load and apply DNS settings config
                             await using (Stream stream = entry.Open())
                             {
-                                _dnsServer.LoadConfig(stream, false);
+                                _dnsServer.LoadConfig(stream);
                             }
                         }
                     }
@@ -1064,7 +1064,7 @@ namespace DnsServerCore
                             //dynamically load and apply block list config
                             await using (Stream stream = blockListConfigEntry.Open())
                             {
-                                _dnsServer.BlockListZoneManager.LoadConfig(stream, false);
+                                _dnsServer.BlockListZoneManager.LoadConfig(stream);
                             }
                         }
                     }

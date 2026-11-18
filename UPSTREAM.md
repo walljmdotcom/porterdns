@@ -55,6 +55,7 @@ Upstream fixes to these are skipped, because PorterDNS removed them or doesn't b
 - The Windows service, tray app, and installer.
 - LDAP sign-in.
 - Clustering and catalog zones.
+- Secondary forwarder zones.
 - The app store and app auto-update.
 - The server update check.
 - Pre-v14 config migration.

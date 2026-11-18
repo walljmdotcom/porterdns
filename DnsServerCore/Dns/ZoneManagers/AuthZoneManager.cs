@@ -394,12 +394,6 @@ namespace DnsServerCore.Dns.ZoneManagers
                             apexZone.StartRecordExpiryTimer(minExpiryTtl);
                     }
                     break;
-
-                case AuthZoneType.SecondaryForwarder:
-                    {
-                        (apexZone as SecondaryZone).TriggerRefresh();
-                    }
-                    break;
             }
         }
 
@@ -692,10 +686,6 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                 case AuthZoneType.Forwarder:
                     apexZone = new ForwarderZone(_dnsServer, zoneInfo);
-                    break;
-
-                case AuthZoneType.SecondaryForwarder:
-                    apexZone = new SecondaryForwarderZone(_dnsServer, zoneInfo);
                     break;
 
                 default:
@@ -1115,48 +1105,6 @@ namespace DnsServerCore.Dns.ZoneManagers
             return null;
         }
 
-        public AuthZoneInfo CreateSecondaryForwarderZone(string zoneName, string primaryNameServerAddresses = null, DnsTransportProtocol primaryZoneTransferProtocol = DnsTransportProtocol.Tcp, string primaryZoneTransferTsigKeyName = null)
-        {
-            NameServerAddress[] primaryNameServers;
-
-            if (string.IsNullOrEmpty(primaryNameServerAddresses))
-                primaryNameServers = null;
-            else
-                primaryNameServers = primaryNameServerAddresses.Split(NameServerAddress.Parse, ',');
-
-            return CreateSecondaryForwarderZone(zoneName, primaryNameServers, primaryZoneTransferProtocol, primaryZoneTransferTsigKeyName);
-        }
-
-        public AuthZoneInfo CreateSecondaryForwarderZone(string zoneName, IReadOnlyList<NameServerAddress> primaryNameServerAddresses = null, DnsTransportProtocol primaryZoneTransferProtocol = DnsTransportProtocol.Tcp, string primaryZoneTransferTsigKeyName = null)
-        {
-            ValidateZoneName(zoneName);
-
-            SecondaryForwarderZone apexZone = new SecondaryForwarderZone(_dnsServer, zoneName, primaryNameServerAddresses, primaryZoneTransferProtocol, primaryZoneTransferTsigKeyName);
-
-            _zoneIndexLock.EnterWriteLock();
-            try
-            {
-                if (_root.TryAdd(apexZone))
-                {
-                    apexZone.TriggerRefresh(0);
-
-                    AuthZoneInfo zoneInfo = new AuthZoneInfo(apexZone);
-                    _zoneIndex.Add(zoneInfo);
-                    _zoneIndex.Sort();
-
-                    SaveZoneFile(zoneInfo.Name);
-
-                    return zoneInfo;
-                }
-            }
-            finally
-            {
-                _zoneIndexLock.ExitWriteLock();
-            }
-
-            return null;
-        }
-
         public bool DeleteZone(string zoneName, bool deleteZoneFile = false)
         {
             AuthZoneInfo zoneInfo = GetAuthZoneInfo(zoneName);
@@ -1337,7 +1285,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             //validate conversion type
             if (currentZoneInfo.Type == newType)
-                throw new DnsServerException("Cannot convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + AuthZoneInfo.GetZoneTypeName(newType) + " zone: the zone is already of the same type.");
+                throw new DnsServerException("Cannot convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + newType.ToString() + " zone: the zone is already of the same type.");
 
             switch (currentZoneInfo.Type)
             {
@@ -1346,18 +1294,17 @@ namespace DnsServerCore.Dns.ZoneManagers
                     {
                         case AuthZoneType.Forwarder:
                             if (currentZoneInfo.ApexZone.DnssecStatus != AuthZoneDnssecStatus.Unsigned)
-                                throw new DnsServerException("Cannot convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + AuthZoneInfo.GetZoneTypeName(newType) + " zone: converting the zone will cause lose of DNSSEC private keys.");
+                                throw new DnsServerException("Cannot convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + newType.ToString() + " zone: converting the zone will cause lose of DNSSEC private keys.");
 
                             break;
 
                         default:
-                            throw new DnsServerException("Cannot convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + AuthZoneInfo.GetZoneTypeName(newType) + " zone: not supported.");
+                            throw new DnsServerException("Cannot convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + newType.ToString() + " zone: not supported.");
                     }
 
                     break;
 
                 case AuthZoneType.Secondary:
-                case AuthZoneType.SecondaryForwarder:
                     switch (newType)
                     {
                         case AuthZoneType.Primary:
@@ -1365,7 +1312,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                             break;
 
                         default:
-                            throw new DnsServerException("Cannot convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + AuthZoneInfo.GetZoneTypeName(newType) + " zone: not supported.");
+                            throw new DnsServerException("Cannot convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + newType.ToString() + " zone: not supported.");
                     }
 
                     break;
@@ -1377,13 +1324,13 @@ namespace DnsServerCore.Dns.ZoneManagers
                             break;
 
                         default:
-                            throw new DnsServerException("Cannot convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + AuthZoneInfo.GetZoneTypeName(newType) + " zone: not supported.");
+                            throw new DnsServerException("Cannot convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + newType.ToString() + " zone: not supported.");
                     }
 
                     break;
 
                 default:
-                    throw new DnsServerException("Cannot convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + AuthZoneInfo.GetZoneTypeName(newType) + " zone: not supported.");
+                    throw new DnsServerException("Cannot convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + newType.ToString() + " zone: not supported.");
             }
 
             return ConvertZoneTypeTo(currentZoneInfo, newType);
@@ -1443,7 +1390,6 @@ namespace DnsServerCore.Dns.ZoneManagers
                                 break;
 
                             case AuthZoneType.Forwarder:
-                            case AuthZoneType.SecondaryForwarder:
                                 {
                                     //remove all FWD records
                                     List<DnsResourceRecord> updateRecords = new List<DnsResourceRecord>(allRecords.Count);
@@ -1468,7 +1414,6 @@ namespace DnsServerCore.Dns.ZoneManagers
                         switch (currentZoneInfo.Type)
                         {
                             case AuthZoneType.Primary:
-                            case AuthZoneType.SecondaryForwarder:
                                 {
                                     //remove SOA and NS records
                                     List<DnsResourceRecord> updateRecords = new List<DnsResourceRecord>(allRecords.Count);
@@ -1534,7 +1479,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             }
             catch (Exception ex)
             {
-                _dnsServer.LogManager.Write("DNS Server failed to convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + AuthZoneInfo.GetZoneTypeName(newType) + " zone.", ex);
+                _dnsServer.LogManager.Write("DNS Server failed to convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + newType.ToString() + " zone.", ex);
 
                 //delete the zone if it was created
                 DeleteZone(currentZoneInfo);
@@ -2872,7 +2817,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                         authority = apexZone.QueryRecords(DnsResourceRecordType.APP, false);
                         if (authority.Count == 0)
                         {
-                            if ((apexZone is ForwarderZone) || (apexZone is SecondaryForwarderZone))
+                            if (apexZone is ForwarderZone)
                                 return GetForwarderResponse(request, null, closest, apexZone); //no DNAME or APP record available so process FWD response
 
                             if (!hasSubDomains)
@@ -2998,7 +2943,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                         authority = zone.QueryRecords(DnsResourceRecordType.APP, false);
                         if (authority.Count == 0)
                         {
-                            if ((apexZone is ForwarderZone) || (apexZone is SecondaryForwarderZone))
+                            if (apexZone is ForwarderZone)
                                 return GetForwarderResponse(request, zone, closest, apexZone); //no APP record available so process FWD response
 
                             authority = apexZone.QueryRecords(DnsResourceRecordType.SOA, dnssecOk);
@@ -3082,7 +3027,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                                 if (request.EDNS is not null)
                                 {
                                     //RFC 7314 EDNS EXPIRE option support
-                                    if ((zone is PrimaryZone) || (zone is SecondaryZone && zone is not SecondaryForwarderZone))
+                                    if ((zone is PrimaryZone) || (zone is SecondaryZone))
                                     {
                                         foreach (EDnsOption option in request.EDNS.Options)
                                         {

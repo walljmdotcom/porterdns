@@ -31,14 +31,14 @@ using TechnitiumLibrary.Net.Dns.ResourceRecords;
 
 namespace DnsServerCore.Dns.Zones
 {
+    //zone files store this value, and old ones may hold 5, 6, or 7 for unsupported zone types, so don't reuse those
     public enum AuthZoneType : byte
     {
         Unknown = 0,
         Primary = 1,
         Secondary = 2,
         Stub = 3,
-        Forwarder = 4,
-        SecondaryForwarder = 5
+        Forwarder = 4
     }
 
     public sealed class AuthZoneInfo : IComparable<AuthZoneInfo>
@@ -563,25 +563,6 @@ namespace DnsServerCore.Dns.Zones
                                 _updateNetworkACL = ReadNetworkACLFrom(bR);
                                 _updateSecurityPolicies = ReadUpdateSecurityPoliciesFrom(bR);
                                 break;
-
-                            case AuthZoneType.SecondaryForwarder:
-                                bR.BaseStream.ReadShortString(); //catalog zone name
-                                bR.ReadBoolean(); //override catalog query access
-
-                                _queryAccess = (AuthZoneQueryAccess)bR.ReadByte();
-                                _queryAccessNetworkACL = ReadNetworkACLFrom(bR);
-
-                                _update = (AuthZoneUpdate)bR.ReadByte();
-                                _updateNetworkACL = ReadNetworkACLFrom(bR);
-
-                                _primaryNameServerAddresses = ReadNameServerAddressesFrom(bR);
-                                _primaryZoneTransferProtocol = (DnsTransportProtocol)bR.ReadByte();
-                                _primaryZoneTransferTsigKeyName = bR.BaseStream.ReadShortString();
-                                if (_primaryZoneTransferTsigKeyName.Length == 0)
-                                    _primaryZoneTransferTsigKeyName = null;
-
-                                _expiry = bR.BaseStream.ReadDateTime();
-                                break;
                         }
                     }
                     break;
@@ -620,22 +601,6 @@ namespace DnsServerCore.Dns.Zones
                 _updateSecurityPolicies = _apexZone.UpdateSecurityPolicies;
 
                 _dnssecPrivateKeys = primaryZone.DnssecPrivateKeys;
-            }
-            else if (_apexZone is SecondaryForwarderZone secondaryForwarderZone)
-            {
-                _type = AuthZoneType.SecondaryForwarder;
-
-                _queryAccess = _apexZone.QueryAccess;
-                _queryAccessNetworkACL = _apexZone.QueryAccessNetworkACL;
-
-                _update = _apexZone.Update;
-                _updateNetworkACL = _apexZone.UpdateNetworkACL;
-
-                _primaryNameServerAddresses = secondaryForwarderZone.PrimaryNameServerAddresses;
-                _primaryZoneTransferProtocol = secondaryForwarderZone.PrimaryZoneTransferProtocol;
-                _primaryZoneTransferTsigKeyName = secondaryForwarderZone.PrimaryZoneTransferTsigKeyName;
-
-                _expiry = secondaryForwarderZone.Expiry;
             }
             else if (_apexZone is SecondaryZone secondaryZone)
             {
@@ -706,18 +671,6 @@ namespace DnsServerCore.Dns.Zones
         #endregion
 
         #region static
-
-        public static string GetZoneTypeName(AuthZoneType type)
-        {
-            switch (type)
-            {
-                case AuthZoneType.SecondaryForwarder:
-                    return "Secondary Forwarder";
-
-                default:
-                    return type.ToString();
-            }
-        }
 
         internal static NameServerAddress[] ReadNameServerAddressesFrom(BinaryReader bR)
         {
@@ -1031,7 +984,6 @@ namespace DnsServerCore.Dns.Zones
             switch (_type)
             {
                 case AuthZoneType.Secondary:
-                case AuthZoneType.SecondaryForwarder:
                     (_apexZone as SecondaryZone).TriggerRefresh();
                     break;
 
@@ -1052,7 +1004,6 @@ namespace DnsServerCore.Dns.Zones
             switch (_type)
             {
                 case AuthZoneType.Secondary:
-                case AuthZoneType.SecondaryForwarder:
                     (_apexZone as SecondaryZone).TriggerResync();
                     break;
 
@@ -1167,23 +1118,6 @@ namespace DnsServerCore.Dns.Zones
                     WriteNetworkACLTo(_updateNetworkACL, bW);
                     WriteUpdateSecurityPoliciesTo(_updateSecurityPolicies, bW);
                     break;
-
-                case AuthZoneType.SecondaryForwarder:
-                    bW.Write(""); //catalog zone name
-                    bW.Write(false); //override catalog query access
-
-                    bW.Write((byte)_queryAccess);
-                    WriteNetworkACLTo(_queryAccessNetworkACL, bW);
-
-                    bW.Write((byte)_update);
-                    WriteNetworkACLTo(_updateNetworkACL, bW);
-
-                    WriteNameServerAddressesTo(_primaryNameServerAddresses, bW);
-                    bW.Write((byte)_primaryZoneTransferProtocol);
-                    bW.Write(_primaryZoneTransferTsigKeyName ?? "");
-
-                    bW.BaseStream.WriteDateTime(_expiry);
-                    break;
             }
         }
 
@@ -1230,7 +1164,7 @@ namespace DnsServerCore.Dns.Zones
         { get { return _type; } }
 
         public string TypeName
-        { get { return GetZoneTypeName(_type); } }
+        { get { return _type.ToString(); } }
 
         public DateTime LastModified
         {
@@ -1502,7 +1436,6 @@ namespace DnsServerCore.Dns.Zones
                 switch (_type)
                 {
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                         return (_apexZone as SecondaryZone).PrimaryNameServerAddresses;
 
                     case AuthZoneType.Stub:
@@ -1520,7 +1453,6 @@ namespace DnsServerCore.Dns.Zones
                 switch (_type)
                 {
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                         (_apexZone as SecondaryZone).PrimaryNameServerAddresses = value;
                         break;
 
@@ -1544,7 +1476,6 @@ namespace DnsServerCore.Dns.Zones
                 switch (_type)
                 {
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                         return (_apexZone as SecondaryZone).PrimaryZoneTransferProtocol;
 
                     default:
@@ -1559,7 +1490,6 @@ namespace DnsServerCore.Dns.Zones
                 switch (_type)
                 {
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                         (_apexZone as SecondaryZone).PrimaryZoneTransferProtocol = value;
                         break;
 
@@ -1579,7 +1509,6 @@ namespace DnsServerCore.Dns.Zones
                 switch (_type)
                 {
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                         return (_apexZone as SecondaryZone).PrimaryZoneTransferTsigKeyName;
 
                     default:
@@ -1594,7 +1523,6 @@ namespace DnsServerCore.Dns.Zones
                 switch (_type)
                 {
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                         (_apexZone as SecondaryZone).PrimaryZoneTransferTsigKeyName = value;
                         break;
 
@@ -1614,7 +1542,6 @@ namespace DnsServerCore.Dns.Zones
                 switch (_type)
                 {
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                         return (_apexZone as SecondaryZone).Expiry;
 
                     case AuthZoneType.Stub:
@@ -1705,7 +1632,6 @@ namespace DnsServerCore.Dns.Zones
                 switch (_type)
                 {
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                         return (_apexZone as SecondaryZone).IsExpired;
 
                     case AuthZoneType.Stub:
@@ -1747,7 +1673,6 @@ namespace DnsServerCore.Dns.Zones
                 switch (_type)
                 {
                     case AuthZoneType.Secondary:
-                    case AuthZoneType.SecondaryForwarder:
                     case AuthZoneType.Stub:
                         return _apexZone.SyncFailed;
 

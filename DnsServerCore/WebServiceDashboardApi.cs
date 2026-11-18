@@ -251,8 +251,6 @@ namespace DnsServerCore
                 if (!string.IsNullOrEmpty(acceptLanguage))
                     isLanguageEnUs = acceptLanguage.StartsWith("en-us", StringComparison.OrdinalIgnoreCase);
 
-                bool dontTrimQueryTypeData = request.GetQueryOrForm("dontTrimQueryTypeData", bool.Parse, false);
-
                 DateTime startDate = default;
                 DateTime endDate = default;
 
@@ -363,8 +361,7 @@ namespace DnsServerCore
                     dashboardStats.Stats.BlockListZones = _dnsWebService._dnsServer.BlockListZoneManager.TotalZonesBlocked;
                 }
 
-                if (!dontTrimQueryTypeData)
-                    dashboardStats.QueryTypeChartData.Trim(10); //trim query type data
+                dashboardStats.QueryTypeChartData.Trim(10);
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
 

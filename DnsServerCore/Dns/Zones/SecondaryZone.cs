@@ -34,7 +34,7 @@ namespace DnsServerCore.Dns.Zones
     //Message Digest for DNS Zones
     //https://datatracker.ietf.org/doc/rfc8976/
 
-    class SecondaryZone : ApexZone
+    sealed class SecondaryZone : ApexZone
     {
         #region variables
 
@@ -83,7 +83,7 @@ namespace DnsServerCore.Dns.Zones
             InitNotify();
         }
 
-        protected SecondaryZone(DnsServer dnsServer, string name, IReadOnlyList<NameServerAddress> primaryNameServerAddresses, DnsTransportProtocol primaryZoneTransferProtocol, string primaryZoneTransferTsigKeyName, bool validateZone)
+        private SecondaryZone(DnsServer dnsServer, string name, IReadOnlyList<NameServerAddress> primaryNameServerAddresses, DnsTransportProtocol primaryZoneTransferProtocol, string primaryZoneTransferTsigKeyName, bool validateZone)
             : base(dnsServer, name)
         {
             PrimaryZoneTransferProtocol = primaryZoneTransferProtocol;
@@ -362,7 +362,7 @@ namespace DnsServerCore.Dns.Zones
                 DnsResourceRecord currentSoaRecord = _entries[DnsResourceRecordType.SOA][0];
                 DnsSOARecordData currentSoa = currentSoaRecord.RDATA as DnsSOARecordData;
 
-                if (!_resync && (this is not SecondaryForwarderZone)) //skip SOA probe for Secondary Forwarder since Forwarder is not authoritative for SOA
+                if (!_resync)
                 {
                     //check for update
                     xfrClient.Timeout = REFRESH_SOA_TIMEOUT;
@@ -495,14 +495,14 @@ namespace DnsServerCore.Dns.Zones
                             }
 
                             if (historyRecords.Count > 0)
-                                await FinalizeIncrementalZoneTransferAsync(historyRecords);
+                                CommitZoneHistory(historyRecords);
                             else
-                                await FinalizeZoneTransferAsync(); //AXFR response was received
+                                ClearZoneHistory(); //AXFR response was received
                         }
                         else
                         {
                             _dnsServer.AuthZoneManager.SyncZoneTransferRecords(_name, xfrResponse.Answer);
-                            await FinalizeZoneTransferAsync();
+                            ClearZoneHistory();
                         }
 
                         _lastModified = DateTime.UtcNow;
@@ -793,20 +793,6 @@ namespace DnsServerCore.Dns.Zones
             }
         }
 
-        protected virtual Task FinalizeZoneTransferAsync()
-        {
-            ClearZoneHistory();
-
-            return Task.CompletedTask;
-        }
-
-        protected virtual Task FinalizeIncrementalZoneTransferAsync(IReadOnlyList<DnsResourceRecord> historyRecords)
-        {
-            CommitZoneHistory(historyRecords);
-
-            return Task.CompletedTask;
-        }
-
         #endregion
 
         #region public
@@ -907,7 +893,7 @@ namespace DnsServerCore.Dns.Zones
             }
         }
 
-        public virtual IReadOnlyList<NameServerAddress> PrimaryNameServerAddresses
+        public IReadOnlyList<NameServerAddress> PrimaryNameServerAddresses
         {
             get { return _primaryNameServerAddresses; }
             set
@@ -967,7 +953,7 @@ namespace DnsServerCore.Dns.Zones
             }
         }
 
-        public virtual bool ValidateZone
+        public bool ValidateZone
         {
             get { return _validateZone; }
             set

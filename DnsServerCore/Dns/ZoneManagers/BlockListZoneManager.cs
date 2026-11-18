@@ -159,7 +159,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             {
                 using (FileStream fS = new FileStream(blockListConfigFile, FileMode.Open, FileAccess.Read))
                 {
-                    ReadConfigFrom(fS, false);
+                    ReadConfigFrom(fS);
                 }
 
                 _dnsServer.LogManager.Write("DNS Server block list config file was loaded: " + blockListConfigFile);
@@ -177,11 +177,11 @@ namespace DnsServerCore.Dns.ZoneManagers
             }
         }
 
-        public void LoadConfig(Stream s, bool isConfigTransfer)
+        public void LoadConfig(Stream s)
         {
             lock (_saveLock)
             {
-                ReadConfigFrom(s, isConfigTransfer);
+                ReadConfigFrom(s);
 
                 SaveConfigFileInternal();
                 _pendingSave = false;
@@ -224,7 +224,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             }
         }
 
-        private void ReadConfigFrom(Stream s, bool isConfigTransfer)
+        private void ReadConfigFrom(Stream s)
         {
             if (Encoding.ASCII.GetString(s.ReadExactly(2)) != "BL") //format
                 throw new InvalidDataException("DnsServer block list zone file format is invalid.");
@@ -243,27 +243,22 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                     _blockListUpdateIntervalHours = bR.ReadInt32();
 
-                    DateTime blockListLastUpdatedOn = s.ReadDateTime();
-                    if (!isConfigTransfer)
-                        _blockListLastUpdatedOn = blockListLastUpdatedOn;
+                    _blockListLastUpdatedOn = s.ReadDateTime();
 
-                    if (!isConfigTransfer)
+                    if (blockListUrls.Length > 0)
                     {
-                        if (blockListUrls.Length > 0)
+                        //load block list URLs async
+                        ThreadPool.QueueUserWorkItem(delegate (object state)
                         {
-                            //load block list URLs async
-                            ThreadPool.QueueUserWorkItem(delegate (object state)
+                            try
                             {
-                                try
-                                {
-                                    LoadBlockLists();
-                                }
-                                catch (Exception ex)
-                                {
-                                    _dnsServer.LogManager.Write(ex);
-                                }
-                            });
-                        }
+                                LoadBlockLists();
+                            }
+                            catch (Exception ex)
+                            {
+                                _dnsServer.LogManager.Write(ex);
+                            }
+                        });
                     }
 
                     ApplyBlockListUrls(blockListUrls);

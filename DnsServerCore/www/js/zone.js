@@ -29,8 +29,6 @@ $(function () {
         $("#divAddZoneImportZoneFile").hide();
         $("#divAddZoneUseSoaSerialDateScheme").hide();
         $("#divAddZonePrimaryNameServerAddresses").hide();
-        $("#lblAddZonePrimaryNameServerAddresses").text("Primary Name Server Addresses (Optional)");
-        $("#divAddZonePrimaryNameServerAddressesInfo").text("Enter the primary name server addresses to sync the zone from. When unspecified, the SOA Primary Name Server will be resolved and used.");
         $("#divAddZoneZoneTransferProtocol").hide();
         $("#divAddZoneTsigKeyName").hide();
         $("#divAddZoneValidateZone").hide();
@@ -80,16 +78,6 @@ $(function () {
                     $("#divAddZoneForwarderProxy").hide();
                 }
 
-                break;
-
-            case "SecondaryForwarder":
-                $("#lblAddZonePrimaryNameServerAddresses").text("Primary Name Server Addresses");
-                $("#divAddZonePrimaryNameServerAddressesInfo").text("Enter the primary name server addresses to sync the zone from.");
-                $("#divAddZonePrimaryNameServerAddresses").show();
-                $("#divAddZoneZoneTransferProtocol").show();
-                $("#divAddZoneTsigKeyName").show();
-
-                loadTsigKeyNames($("#optAddZoneTsigKeyName"), null, $("#divAddZoneAlert"));
                 break;
 
             case "SecondaryRoot":
@@ -583,17 +571,7 @@ function refreshZones(checkDisplay, pageNumber) {
                 if (name === "")
                     name = ".";
 
-                var type;
-
-                switch (zones[i].type) {
-                    case "SecondaryForwarder":
-                        type = "<span class=\"label label-primary\">Secondary Forwarder</span>";
-                        break;
-
-                    default:
-                        type = "<span class=\"label label-primary\">" + zones[i].type + "</span>";
-                        break;
-                }
+                var type = "<span class=\"label label-primary\">" + zones[i].type + "</span>";
 
                 var soaSerial = zones[i].soaSerial;
                 if (soaSerial == null)
@@ -643,7 +621,6 @@ function refreshZones(checkDisplay, pageNumber) {
 
                 switch (zones[i].type) {
                     case "Secondary":
-                    case "SecondaryForwarder":
                     case "Stub":
                         showResyncMenu = true;
                         break;
@@ -658,7 +635,6 @@ function refreshZones(checkDisplay, pageNumber) {
                 switch (zones[i].type) {
                     case "Primary":
                     case "Secondary":
-                    case "SecondaryForwarder":
                     case "Stub":
                     case "Forwarder":
                         hideOptionsMenu = false;
@@ -716,7 +692,6 @@ function refreshZones(checkDisplay, pageNumber) {
                     case "Primary":
                     case "Forwarder":
                     case "Secondary":
-                    case "SecondaryForwarder":
                         tableHtmlRows += "<li><a href=\"#\" onclick=\"exportZone('" + name + "'); return false;\">Export Zone</a></li>";
                         break;
                 }
@@ -724,7 +699,6 @@ function refreshZones(checkDisplay, pageNumber) {
                 switch (zones[i].type) {
                     case "Primary":
                     case "Secondary":
-                    case "SecondaryForwarder":
                     case "Forwarder":
                         tableHtmlRows += "<li><a href=\"#\" onclick=\"showConvertZoneModal('" + name + "', '" + zones[i].type + "'); return false;\">Convert Zone</a></li>";
                         break;
@@ -1325,7 +1299,6 @@ function showConvertZoneModal(zone, type) {
             break;
 
         case "Secondary":
-        case "SecondaryForwarder":
             $("#rdConvertZoneToTypePrimary").attr("disabled", false);
             $("#rdConvertZoneToTypeForwarder").attr("disabled", false);
 
@@ -1446,8 +1419,6 @@ function showZoneOptionsModal(zone) {
         url: "api/zones/options/get?zone=" + encodeURIComponent(zone) + "&includeAvailableTsigKeyNames=true",
         token: sessionData.token,
         success: function (responseJSON) {
-            $("#lblZoneOptionsPrimaryNameServerAddresses").text("Primary Name Server Addresses (Optional)");
-            $("#divZoneOptionsPrimaryNameServerAddressesInfo").text("Enter the primary name server addresses to sync the zone from. When unspecified, the SOA Primary Name Server will be resolved and used.");
             $("#txtZoneOptionsPrimaryNameServerAddresses").val("");
             $("#rdPrimaryZoneTransferProtocolTcp").prop("checked", true);
             $("#optZoneOptionsPrimaryZoneTransferTsigKeyName").val("");
@@ -1464,12 +1435,9 @@ function showZoneOptionsModal(zone) {
             $("#txtZoneNotifyNameServers").prop("disabled", true);
             $("#txtDynamicUpdateNetworkACL").prop("disabled", true);
 
-            $("#lblZoneOptionsZoneName").attr("data-zone-type", responseJSON.response.type);
-
             //primary server
             switch (responseJSON.response.type) {
                 case "Secondary":
-                case "SecondaryForwarder":
                     {
                         var value = "";
 
@@ -1496,20 +1464,8 @@ function showZoneOptionsModal(zone) {
 
                     loadTsigKeyNamesFrom(responseJSON.response.availableTsigKeyNames, $("#optZoneOptionsPrimaryZoneTransferTsigKeyName"), responseJSON.response.primaryZoneTransferTsigKeyName);
 
-                    if (responseJSON.response.type == "Secondary") {
-                        $("#chkZoneOptionsValidateZone").prop("checked", responseJSON.response.validateZone);
-                        $("#divZoneOptionsPrimaryServerValidateZone").show();
-                    }
-                    else {
-                        $("#divZoneOptionsPrimaryServerValidateZone").hide();
-                    }
-
-                    switch (responseJSON.response.type) {
-                        case "SecondaryForwarder":
-                            $("#lblZoneOptionsPrimaryNameServerAddresses").text("Primary Name Server Addresses");
-                            $("#divZoneOptionsPrimaryNameServerAddressesInfo").text("Enter the primary name server addresses to sync the zone from.");
-                            break;
-                    }
+                    $("#chkZoneOptionsValidateZone").prop("checked", responseJSON.response.validateZone);
+                    $("#divZoneOptionsPrimaryServerValidateZone").show();
 
                     $("#divZoneOptionsPrimaryServerZoneTransferProtocol").show();
                     $("#divZoneOptionsPrimaryServerZoneTransferTsigKeyName").show();
@@ -1573,7 +1529,6 @@ function showZoneOptionsModal(zone) {
                 switch (responseJSON.response.type) {
                     case "Stub":
                     case "Forwarder":
-                    case "SecondaryForwarder":
                         $("#divQueryAccessAllowOnlyZoneNameServers").hide();
                         $("#divQueryAccessAllowZoneNameServersAndUseSpecifiedNetworkACL").hide();
                         break;
@@ -1598,7 +1553,6 @@ function showZoneOptionsModal(zone) {
                     case "Forwarder":
                     case "Stub":
                     case "Secondary":
-                    case "SecondaryForwarder":
                         $("#tabListZoneOptionsQueryAccess").show();
                         break;
 
@@ -1767,7 +1721,6 @@ function showZoneOptionsModal(zone) {
             switch (responseJSON.response.type) {
                 case "Primary":
                 case "Secondary":
-                case "SecondaryForwarder":
                 case "Forwarder":
                     //dynamic update
                     switch (responseJSON.response.update) {
@@ -1826,7 +1779,6 @@ function showZoneOptionsModal(zone) {
 
                     switch (responseJSON.response.type) {
                         case "Secondary":
-                        case "SecondaryForwarder":
                         case "Forwarder":
                             $("#divDynamicUpdateAllowOnlyZoneNameServers").hide();
                             $("#divDynamicUpdateAllowZoneNameServersAndUseSpecifiedNetworkACL").hide();
@@ -1849,7 +1801,6 @@ function showZoneOptionsModal(zone) {
             //tab focus
             switch (responseJSON.response.type) {
                 case "Secondary":
-                case "SecondaryForwarder":
                 case "Stub":
                     $("#tabListZoneOptionsGeneral").addClass("active");
                     $("#tabPaneZoneOptionsGeneral").addClass("active");
@@ -1897,21 +1848,9 @@ function saveZoneOptions() {
     var divZoneOptionsAlert = $("#divZoneOptionsAlert");
     var divZoneOptionsLoader = $("#divZoneOptionsLoader");
     var zone = $("#lblZoneOptionsZoneName").attr("data-zone");
-    var zoneType = $("#lblZoneOptionsZoneName").attr("data-zone-type");
 
     //general primary name server for secondary & stub
     var primaryNameServerAddresses = cleanTextList($("#txtZoneOptionsPrimaryNameServerAddresses").val());
-
-    switch (zoneType) {
-        case "SecondaryForwarder":
-            if ((primaryNameServerAddresses.length === 0) || (primaryNameServerAddresses === ",")) {
-                showAlert("warning", "Missing!", "Please enter at least one primary name server address to proceed.", divZoneOptionsAlert);
-                $("#txtZoneOptionsPrimaryNameServerAddresses").trigger("focus");
-                return;
-            }
-
-            break;
-    }
 
     var primaryZoneTransferProtocol = $("input[name=rdPrimaryZoneTransferProtocol]:checked").val();
     var primaryZoneTransferTsigKeyName = $("#optZoneOptionsPrimaryZoneTransferTsigKeyName").val();
@@ -2379,19 +2318,6 @@ function addZone() {
 
             break;
 
-        case "SecondaryForwarder":
-            var primaryNameServerAddresses = cleanTextList($("#txtAddZonePrimaryNameServerAddresses").val());
-            if ((primaryNameServerAddresses.length === 0) || (primaryNameServerAddresses === ",")) {
-                showAlert("warning", "Missing!", "Please enter at least one primary name server address to proceed.", divAddZoneAlert);
-                $("#txtAddZonePrimaryNameServerAddresses").trigger("focus");
-                return;
-            }
-
-            parameters = "&primaryNameServerAddresses=" + encodeURIComponent(primaryNameServerAddresses);
-            parameters += "&zoneTransferProtocol=" + $("input[name=rdAddZoneZoneTransferProtocol]:checked").val();
-            parameters += "&tsigKeyName=" + encodeURIComponent($("#optAddZoneTsigKeyName").val());
-            break;
-
         case "SecondaryRoot":
             type = "Secondary";
 
@@ -2524,15 +2450,7 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
             else
                 expiry = "Expiry: " + moment(expiry).local().format("YYYY-MM-DD HH:mm:ss");
 
-            switch (responseJSON.response.zone.type) {
-                case "SecondaryForwarder":
-                    $("#titleEditZoneType").html("Secondary Forwarder");
-                    break;
-
-                default:
-                    $("#titleEditZoneType").html(responseJSON.response.zone.type);
-                    break;
-            }
+            $("#titleEditZoneType").html(responseJSON.response.zone.type);
 
             $("#titleEditZoneStatus").html(status);
             $("#titleEditZoneExpiry").html(expiry);
@@ -2561,7 +2479,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
 
             switch (responseJSON.response.zone.type) {
                 case "Secondary":
-                case "SecondaryForwarder":
                 case "Stub":
                     $("#btnEditZoneAddRecord").hide();
                     break;
@@ -2614,7 +2531,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
 
             switch (responseJSON.response.zone.type) {
                 case "Secondary":
-                case "SecondaryForwarder":
                 case "Stub":
                     $("#btnZoneResync").show();
                     break;
@@ -2627,7 +2543,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
             switch (responseJSON.response.zone.type) {
                 case "Primary":
                 case "Secondary":
-                case "SecondaryForwarder":
                 case "Stub":
                 case "Forwarder":
                     $("#divOptionsMenu").show();
@@ -2647,7 +2562,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
                     break;
 
                 case "Secondary":
-                case "SecondaryForwarder":
                     $("#lnkEditZoneFile").hide();
                     $("#lnkImportZone").hide();
                     $("#lnkExportZone").show();
@@ -2663,7 +2577,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
             switch (responseJSON.response.zone.type) {
                 case "Primary":
                 case "Secondary":
-                case "SecondaryForwarder":
                 case "Forwarder":
                     $("#lnkZoneConvert").show();
                     break;
@@ -2687,7 +2600,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
             switch (responseJSON.response.zone.type) {
                 case "Primary":
                 case "Secondary":
-                case "SecondaryForwarder":
                 case "Stub":
                 case "Forwarder":
                     $("#lnkZoneOptions").show();
@@ -2701,7 +2613,6 @@ function showEditZone(zone, showPageNumber, zoneFilterName, zoneFilterType) {
             switch (responseJSON.response.zone.type) {
                 case "Primary":
                 case "Secondary":
-                case "SecondaryForwarder":
                 case "Stub":
                 case "Forwarder":
                     $("#btnZonePermissions").show();
@@ -3534,7 +3445,6 @@ function getZoneRecordRowHtml(index, zone, zoneType, record) {
 
     switch (zoneType) {
         case "Secondary":
-        case "SecondaryForwarder":
         case "Stub":
             hideActionButtons = true;
             break;

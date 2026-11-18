@@ -42,7 +42,7 @@ namespace DnsServerCore.Auth
         readonly string _token;
         UserSessionType _type;
         readonly string _tokenName;
-        User _user;
+        readonly User _user;
         DateTime _lastSeen;
         IPAddress _lastSeenRemoteAddress;
         string _lastSeenUserAgent;
@@ -118,12 +118,6 @@ namespace DnsServerCore.Auth
         #endregion
 
         #region public
-
-        public void UpdateUserObject(IReadOnlyDictionary<string, User> users)
-        {
-            if (users.TryGetValue(_user.Username, out User user))
-                _user = user;
-        }
 
         public void UpdateLastSeen(IPAddress remoteAddress, string lastSeenUserAgent)
         {
