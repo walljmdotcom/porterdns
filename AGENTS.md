@@ -20,7 +20,7 @@ PorterDNS is Boss's personal hard fork of Technitium DNS Server, for use on his 
 
 1. Delete the code, its API endpoints, its console JS, and its references. Use `dotnet sln DnsServer.sln remove <abs-path>` for a whole project, with absolute paths, since relative ones resolve against the shell's working directory.
 2. Build and publish as above.
-3. Add the feature to the skip list in `UPSTREAM.md`, so later security triage can skip upstream fixes to it.
+3. Add the feature to the skip list in `UPSTREAM.md`, so later security triage can skip upstream fixes to it. A feature that moves into the core code isn't skip-listed (see UPSTREAM.md).
 
 ## Decision table
 
