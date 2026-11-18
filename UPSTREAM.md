@@ -9,6 +9,8 @@ PorterDNS is a hard fork of two GPL-3.0 repos. Nothing is merged from either; fi
 
 Update the table whenever a sync lands.
 
+The tag `fork-point` marks `c11fec68`, the last upstream DnsServer commit before PorterDNS diverged. It never moves: `git diff fork-point main` shows everything PorterDNS has changed, and `git log fork-point..upstream/master` lists every upstream commit since the fork.
+
 ## Porting a release
 
 **DnsServer.** Read the release's entry in upstream's `CHANGELOG.md`, then the commits behind it:
