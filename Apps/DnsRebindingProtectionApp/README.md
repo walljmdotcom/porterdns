@@ -47,7 +47,7 @@ The app processes responses **after** the DNS server completes resolution but **
 
 2. Navigate to **Apps** section
 
-3. Click **App Store** and find the DNS Rebinding Protection App to install
+3. Click **Install**, enter the app name, and select a zip file of the app's build output
 
 4. Configure the app by clicking on the **Config** button
 

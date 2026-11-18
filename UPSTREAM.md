@@ -21,7 +21,7 @@ git log --oneline <synced-tag>..<new-tag>
 git show <commit>
 ```
 
-Upstream commits each touch one file and often mix a fix with unrelated changes, so cherry-picks rarely apply once a file has diverged. Port the fix itself by hand. Skip anything that only touches code PorterDNS removed: the Windows service, tray app, and installer, LDAP sign-in, clustering and catalog zones, and the apps under `Apps/` that are not in the solution. Add each feature here as its removal lands.
+Upstream commits each touch one file and often mix a fix with unrelated changes, so cherry-picks rarely apply once a file has diverged. Port the fix itself by hand. Skip anything that only touches code PorterDNS removed: the Windows service, tray app, and installer, LDAP sign-in, clustering and catalog zones, the app store and app auto-update, the server update check, and the apps under `Apps/` that are not in the solution. Add each feature here as its removal lands.
 
 **TechnitiumLibrary.** The vendored copy stays unmodified, so upstream's diff applies directly:
 

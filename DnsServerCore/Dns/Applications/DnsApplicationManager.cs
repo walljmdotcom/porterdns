@@ -23,23 +23,16 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
-using System.Net.Http;
-using System.Reflection;
 using System.Text;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using TechnitiumLibrary;
-using TechnitiumLibrary.IO;
-using TechnitiumLibrary.Net.Http.Client;
 
 namespace DnsServerCore.Dns.Applications
 {
     public sealed class DnsApplicationManager : IDisposable
     {
         #region variables
-
-        readonly static Uri APP_STORE_URI = new Uri("https://go.technitium.com/?id=44");
 
         readonly DnsServer _dnsServer;
 
@@ -52,14 +45,6 @@ namespace DnsServerCore.Dns.Applications
         IReadOnlyList<IDnsRequestBlockingHandler> _dnsRequestBlockingHandlers = [];
         IReadOnlyList<IDnsQueryLogger> _dnsQueryLoggers = [];
         IReadOnlyList<IDnsPostProcessor> _dnsPostProcessors = [];
-
-        string _storeAppsJsonData;
-        DateTime _storeAppsJsonDataUpdatedOn;
-        const int STORE_APPS_JSON_DATA_CACHE_TIME_SECONDS = 900;
-
-        Timer _appUpdateTimer;
-        const int APP_UPDATE_TIMER_INITIAL_INTERVAL = 10000;
-        const int APP_UPDATE_TIMER_PERIODIC_INTERVAL = 86400000;
 
         SemaphoreSlim _opsLock = new SemaphoreSlim(1, 1);
 
@@ -90,8 +75,6 @@ namespace DnsServerCore.Dns.Applications
 
             if (disposing)
             {
-                _appUpdateTimer?.Dispose();
-
                 if (_applications != null)
                     UnloadAllApplicationsAsync().Sync();
 
@@ -209,117 +192,6 @@ namespace DnsServerCore.Dns.Applications
                 yp = 100;
 
             return xp.CompareTo(yp);
-        }
-
-        private void StartAutomaticUpdate()
-        {
-            async Task DownloadAndUpdateAsync(DnsApplication application, string url)
-            {
-                try
-                {
-                    await DownloadAndUpdateAppAsync(application.Name, new Uri(url));
-
-                    _dnsServer.LogManager.Write("DNS application '" + application.Name + "' was automatically updated successfully from: " + url);
-                }
-                catch (Exception ex)
-                {
-                    _dnsServer.LogManager.Write("Failed to automatically download and update DNS application '" + application.Name + "'.", ex);
-                }
-            }
-
-            if (_appUpdateTimer is null)
-            {
-                _appUpdateTimer = new Timer(async delegate (object state)
-                {
-                    try
-                    {
-                        if (_applications.IsEmpty)
-                            return;
-
-                        _dnsServer.LogManager.Write("DNS Server has started automatic update check for DNS Apps.");
-
-                        string storeAppsJsonData = await GetStoreAppsJsonData();
-                        using JsonDocument jsonDocument = JsonDocument.Parse(storeAppsJsonData);
-                        JsonElement jsonStoreAppsArray = jsonDocument.RootElement;
-
-                        Version currentVersion = Assembly.GetExecutingAssembly().GetName().Version;
-                        List<Task> tasks = new List<Task>();
-
-                        foreach (DnsApplication application in _applications.Values)
-                        {
-                            foreach (JsonElement jsonStoreApp in jsonStoreAppsArray.EnumerateArray())
-                            {
-                                string name = jsonStoreApp.GetProperty("name").GetString();
-                                if (name.Equals(application.Name, StringComparison.Ordinal))
-                                {
-                                    string url = null;
-                                    Version storeAppVersion = null;
-                                    Version lastServerVersion = null;
-
-                                    foreach (JsonElement jsonVersion in jsonStoreApp.GetProperty("versions").EnumerateArray())
-                                    {
-                                        string strServerVersion = jsonVersion.GetProperty("serverVersion").GetString();
-                                        Version requiredServerVersion = new Version(strServerVersion);
-
-                                        if (currentVersion < requiredServerVersion)
-                                            continue;
-
-                                        if ((lastServerVersion is not null) && (lastServerVersion > requiredServerVersion))
-                                            continue;
-
-                                        string version = jsonVersion.GetProperty("version").GetString();
-                                        url = jsonVersion.GetProperty("url").GetString();
-
-                                        storeAppVersion = new Version(version);
-                                        lastServerVersion = requiredServerVersion;
-                                    }
-
-                                    if ((storeAppVersion is not null) && (storeAppVersion > application.Version))
-                                        tasks.Add(DownloadAndUpdateAsync(application, url));
-
-                                    break;
-                                }
-                            }
-                        }
-
-                        await Task.WhenAll(tasks);
-                    }
-                    catch (Exception ex)
-                    {
-                        _dnsServer.LogManager.Write(ex);
-                    }
-                });
-
-                _appUpdateTimer.Change(APP_UPDATE_TIMER_INITIAL_INTERVAL, APP_UPDATE_TIMER_PERIODIC_INTERVAL);
-            }
-        }
-
-        private void StopAutomaticUpdate()
-        {
-            if (_appUpdateTimer is not null)
-            {
-                _appUpdateTimer.Dispose();
-                _appUpdateTimer = null;
-            }
-        }
-
-        internal async Task<string> GetStoreAppsJsonData()
-        {
-            if ((_storeAppsJsonData is null) || (DateTime.UtcNow > _storeAppsJsonDataUpdatedOn.AddSeconds(STORE_APPS_JSON_DATA_CACHE_TIME_SECONDS)))
-            {
-                HttpClientNetworkHandler handler = new HttpClientNetworkHandler();
-                handler.Proxy = _dnsServer.Proxy;
-                handler.NetworkType = HttpClientNetworkHandler.GetNetworkType(_dnsServer.IPv6Mode);
-                handler.DnsClient = _dnsServer;
-
-                using (HttpClient http = new HttpClient(handler))
-                {
-                    _storeAppsJsonData = await http.GetStringAsync(APP_STORE_URI);
-                    _storeAppsJsonDataUpdatedOn = DateTime.UtcNow;
-                }
-            }
-
-            return _storeAppsJsonData;
         }
 
         #endregion
@@ -535,94 +407,6 @@ namespace DnsServerCore.Dns.Applications
             }
         }
 
-        public async Task<DnsApplication> DownloadAndInstallAppAsync(string applicationName, Uri uri)
-        {
-            string tmpFile = Path.GetTempFileName();
-            try
-            {
-                await using (FileStream fS = new FileStream(tmpFile, FileMode.Create, FileAccess.ReadWrite))
-                {
-                    //download to temp file
-                    HttpClientNetworkHandler handler = new HttpClientNetworkHandler();
-                    handler.Proxy = _dnsServer.Proxy;
-                    handler.NetworkType = HttpClientNetworkHandler.GetNetworkType(_dnsServer.IPv6Mode);
-                    handler.DnsClient = _dnsServer;
-
-                    using (HttpClient http = new HttpClient(handler))
-                    {
-                        HttpResponseMessage httpResponse = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead);
-
-                        httpResponse.EnsureSuccessStatusCode();
-
-                        await using (Stream httpStream = await httpResponse.Content.ReadAsStreamAsync())
-                        {
-                            //copy stream with idle timeout
-                            await httpStream.CopyToAsync(fS, TimeSpan.FromSeconds(60));
-                        }
-                    }
-
-                    //install app
-                    fS.Position = 0;
-                    return await InstallApplicationAsync(applicationName, fS);
-                }
-            }
-            finally
-            {
-                try
-                {
-                    File.Delete(tmpFile);
-                }
-                catch (Exception ex)
-                {
-                    _dnsServer.LogManager.Write(ex);
-                }
-            }
-        }
-
-        public async Task<DnsApplication> DownloadAndUpdateAppAsync(string applicationName, Uri uri)
-        {
-            string tmpFile = Path.GetTempFileName();
-            try
-            {
-                await using (FileStream fS = new FileStream(tmpFile, FileMode.Create, FileAccess.ReadWrite))
-                {
-                    //download to temp file
-                    HttpClientNetworkHandler handler = new HttpClientNetworkHandler();
-                    handler.Proxy = _dnsServer.Proxy;
-                    handler.NetworkType = HttpClientNetworkHandler.GetNetworkType(_dnsServer.IPv6Mode);
-                    handler.DnsClient = _dnsServer;
-
-                    using (HttpClient http = new HttpClient(handler))
-                    {
-                        HttpResponseMessage httpResponse = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead);
-
-                        httpResponse.EnsureSuccessStatusCode();
-
-                        await using (Stream httpStream = await httpResponse.Content.ReadAsStreamAsync())
-                        {
-                            //copy stream with idle timeout
-                            await httpStream.CopyToAsync(fS, TimeSpan.FromSeconds(60));
-                        }
-                    }
-
-                    //update app
-                    fS.Position = 0;
-                    return await UpdateApplicationAsync(applicationName, fS);
-                }
-            }
-            finally
-            {
-                try
-                {
-                    File.Delete(tmpFile);
-                }
-                catch (Exception ex)
-                {
-                    _dnsServer.LogManager.Write(ex);
-                }
-            }
-        }
-
         #endregion
 
         #region properties
@@ -644,18 +428,6 @@ namespace DnsServerCore.Dns.Applications
 
         public IReadOnlyList<IDnsPostProcessor> DnsPostProcessors
         { get { return _dnsPostProcessors; } }
-
-        public bool EnableAutomaticUpdate
-        {
-            get { return _appUpdateTimer is not null; }
-            set
-            {
-                if (value)
-                    StartAutomaticUpdate();
-                else
-                    StopAutomaticUpdate();
-            }
-        }
 
         #endregion
     }

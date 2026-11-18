@@ -25,7 +25,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace DnsServerCore
@@ -51,54 +50,13 @@ namespace DnsServerCore
 
             #region private
 
-            private void WriteAppAsJson(Utf8JsonWriter jsonWriter, DnsApplication application, JsonElement jsonStoreAppsArray = default)
+            private static void WriteAppAsJson(Utf8JsonWriter jsonWriter, DnsApplication application)
             {
                 jsonWriter.WriteStartObject();
 
                 jsonWriter.WriteString("name", application.Name);
                 jsonWriter.WriteString("description", application.Description);
                 jsonWriter.WriteString("version", DnsWebService.GetCleanVersion(application.Version));
-
-                if (jsonStoreAppsArray.ValueKind != JsonValueKind.Undefined)
-                {
-                    foreach (JsonElement jsonStoreApp in jsonStoreAppsArray.EnumerateArray())
-                    {
-                        string name = jsonStoreApp.GetProperty("name").GetString();
-                        if (name.Equals(application.Name, StringComparison.Ordinal))
-                        {
-                            string version = null;
-                            string url = null;
-                            Version storeAppVersion = null;
-                            Version lastServerVersion = null;
-
-                            foreach (JsonElement jsonVersion in jsonStoreApp.GetProperty("versions").EnumerateArray())
-                            {
-                                string strServerVersion = jsonVersion.GetProperty("serverVersion").GetString();
-                                Version requiredServerVersion = new Version(strServerVersion);
-
-                                if (_dnsWebService._currentVersion < requiredServerVersion)
-                                    continue;
-
-                                if ((lastServerVersion is not null) && (lastServerVersion > requiredServerVersion))
-                                    continue;
-
-                                version = jsonVersion.GetProperty("version").GetString();
-                                url = jsonVersion.GetProperty("url").GetString();
-
-                                storeAppVersion = new Version(version);
-                                lastServerVersion = requiredServerVersion;
-                            }
-
-                            if (storeAppVersion is null)
-                                break; //no compatible update available
-
-                            jsonWriter.WriteString("updateVersion", version);
-                            jsonWriter.WriteString("updateUrl", url);
-                            jsonWriter.WriteBoolean("updateAvailable", storeAppVersion > application.Version);
-                            break;
-                        }
-                    }
-                }
 
                 jsonWriter.WritePropertyName("dnsApps");
                 {
@@ -141,7 +99,7 @@ namespace DnsServerCore
 
             #region public
 
-            public async Task ListInstalledAppsAsync(HttpContext context)
+            public void ListInstalledApps(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -157,173 +115,18 @@ namespace DnsServerCore
                 List<string> apps = new List<string>(_dnsWebService._dnsServer.DnsApplicationManager.Applications.Keys);
                 apps.Sort();
 
-                JsonDocument jsonDocument = null;
-                try
-                {
-                    JsonElement jsonStoreAppsArray = default;
-
-                    if (apps.Count > 0)
-                    {
-                        try
-                        {
-                            string storeAppsJsonData = await TechnitiumLibrary.TaskExtensions.TimeoutAsync(delegate (CancellationToken cancellationToken1)
-                            {
-                                return _dnsWebService._dnsServer.DnsApplicationManager.GetStoreAppsJsonData();
-                            }, 5000);
-
-                            jsonDocument = JsonDocument.Parse(storeAppsJsonData);
-                            jsonStoreAppsArray = jsonDocument.RootElement;
-                        }
-                        catch (Exception ex)
-                        {
-                            _dnsWebService._log.Write(ex);
-                        }
-                    }
-
-                    Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
-
-                    jsonWriter.WritePropertyName("apps");
-                    jsonWriter.WriteStartArray();
-
-                    foreach (string app in apps)
-                    {
-                        if (_dnsWebService._dnsServer.DnsApplicationManager.Applications.TryGetValue(app, out DnsApplication application))
-                            WriteAppAsJson(jsonWriter, application, jsonStoreAppsArray);
-                    }
-
-                    jsonWriter.WriteEndArray();
-                }
-                finally
-                {
-                    if (jsonDocument is not null)
-                        jsonDocument.Dispose();
-                }
-            }
-
-            public async Task ListStoreApps(HttpContext context)
-            {
-                User sessionUser = _dnsWebService.GetSessionUser(context);
-
-                if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Apps, sessionUser, PermissionFlag.View))
-                    throw new DnsWebServiceException("Access was denied.");
-
-                string storeAppsJsonData = await TechnitiumLibrary.TaskExtensions.TimeoutAsync(delegate (CancellationToken cancellationToken1)
-                {
-                    return _dnsWebService._dnsServer.DnsApplicationManager.GetStoreAppsJsonData();
-                }, 30000);
-
-                using JsonDocument jsonDocument = JsonDocument.Parse(storeAppsJsonData);
-                JsonElement jsonStoreAppsArray = jsonDocument.RootElement;
-
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
 
-                jsonWriter.WritePropertyName("storeApps");
+                jsonWriter.WritePropertyName("apps");
                 jsonWriter.WriteStartArray();
 
-                foreach (JsonElement jsonStoreApp in jsonStoreAppsArray.EnumerateArray())
+                foreach (string app in apps)
                 {
-                    string name = jsonStoreApp.GetProperty("name").GetString();
-                    string description = jsonStoreApp.GetProperty("description").GetString();
-                    string version = null;
-                    string url = null;
-                    string size = null;
-                    Version storeAppVersion = null;
-                    Version lastServerVersion = null;
-
-                    foreach (JsonElement jsonVersion in jsonStoreApp.GetProperty("versions").EnumerateArray())
-                    {
-                        string strServerVersion = jsonVersion.GetProperty("serverVersion").GetString();
-                        Version requiredServerVersion = new Version(strServerVersion);
-
-                        if (_dnsWebService._currentVersion < requiredServerVersion)
-                            continue;
-
-                        if ((lastServerVersion is not null) && (lastServerVersion > requiredServerVersion))
-                            continue;
-
-                        version = jsonVersion.GetProperty("version").GetString();
-                        url = jsonVersion.GetProperty("url").GetString();
-                        size = jsonVersion.GetProperty("size").GetString();
-
-                        storeAppVersion = new Version(version);
-                        lastServerVersion = requiredServerVersion;
-                    }
-
-                    if (storeAppVersion is null)
-                        continue; //app is not compatible
-
-                    jsonWriter.WriteStartObject();
-
-                    jsonWriter.WriteString("name", name);
-                    jsonWriter.WriteString("description", description);
-                    jsonWriter.WriteString("version", version);
-                    jsonWriter.WriteString("url", url);
-                    jsonWriter.WriteString("size", size);
-
-                    bool installed = _dnsWebService._dnsServer.DnsApplicationManager.Applications.TryGetValue(name, out DnsApplication installedApp);
-
-                    jsonWriter.WriteBoolean("installed", installed);
-
-                    if (installed)
-                    {
-                        jsonWriter.WriteString("installedVersion", DnsWebService.GetCleanVersion(installedApp.Version));
-                        jsonWriter.WriteBoolean("updateAvailable", storeAppVersion > installedApp.Version);
-                    }
-
-                    jsonWriter.WriteEndObject();
+                    if (_dnsWebService._dnsServer.DnsApplicationManager.Applications.TryGetValue(app, out DnsApplication application))
+                        WriteAppAsJson(jsonWriter, application);
                 }
 
                 jsonWriter.WriteEndArray();
-            }
-
-            public async Task DownloadAndInstallAppAsync(HttpContext context)
-            {
-                User sessionUser = _dnsWebService.GetSessionUser(context);
-
-                if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Apps, sessionUser, PermissionFlag.Delete))
-                    throw new DnsWebServiceException("Access was denied.");
-
-                HttpRequest request = context.Request;
-
-                string name = request.GetQueryOrForm("name").Trim();
-                string url = request.GetQueryOrForm("url");
-
-                if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                    throw new DnsWebServiceException("Parameter 'url' value must start with 'https://'.");
-
-                DnsApplication application = await _dnsWebService._dnsServer.DnsApplicationManager.DownloadAndInstallAppAsync(name, new Uri(url));
-
-                _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DNS application '" + name + "' was installed successfully from: " + url);
-
-                Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
-
-                jsonWriter.WritePropertyName("installedApp");
-                WriteAppAsJson(jsonWriter, application);
-            }
-
-            public async Task DownloadAndUpdateAppAsync(HttpContext context)
-            {
-                User sessionUser = _dnsWebService.GetSessionUser(context);
-
-                if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Apps, sessionUser, PermissionFlag.Delete))
-                    throw new DnsWebServiceException("Access was denied.");
-
-                HttpRequest request = context.Request;
-
-                string name = request.GetQueryOrForm("name").Trim();
-                string url = request.GetQueryOrForm("url");
-
-                if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                    throw new DnsWebServiceException("Parameter 'url' value must start with 'https://'.");
-
-                DnsApplication application = await _dnsWebService._dnsServer.DnsApplicationManager.DownloadAndUpdateAppAsync(name, new Uri(url));
-
-                _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DNS application '" + name + "' was updated successfully from: " + url);
-
-                Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
-
-                jsonWriter.WritePropertyName("updatedApp");
-                WriteAppAsJson(jsonWriter, application);
             }
 
             public async Task InstallAppAsync(HttpContext context)

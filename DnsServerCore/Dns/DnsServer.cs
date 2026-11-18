@@ -153,8 +153,6 @@ namespace DnsServerCore.Dns
         IReadOnlyCollection<NetworkAddress> _zoneTransferAllowedNetworks;
         IReadOnlyCollection<NetworkAddress> _notifyAllowedNetworks;
 
-        bool _enableCheckForUpdate = true;
-
         IPv6Mode _ipv6Mode;
         bool _enableUdpSocketPool;
         ushort _udpPayloadSize = DnsDatagram.EDNS_DEFAULT_UDP_PAYLOAD_SIZE;
@@ -477,9 +475,6 @@ namespace DnsServerCore.Dns
                 if (!string.IsNullOrEmpty(serverDomain))
                     ServerDomain = serverDomain;
 
-                EnableCheckForUpdate = true;
-                _dnsApplicationManager.EnableAutomaticUpdate = true;
-
                 string strPreferIPv6 = Environment.GetEnvironmentVariable("DNS_SERVER_PREFER_IPV6");
                 if (!string.IsNullOrEmpty(strPreferIPv6))
                     IPv6Mode = bool.Parse(strPreferIPv6) ? IPv6Mode.Preferred : IPv6Mode.Disabled;
@@ -731,12 +726,11 @@ namespace DnsServerCore.Dns
             _zoneTransferAllowedNetworks = AuthZoneInfo.ReadNetworkAddressesFrom(bR);
             _notifyAllowedNetworks = AuthZoneInfo.ReadNetworkAddressesFrom(bR);
 
+            //discard the removed server update check and app auto-update flags
             if (version >= 4)
-                _enableCheckForUpdate = bR.ReadBoolean();
-            else
-                _enableCheckForUpdate = true;
+                _ = bR.ReadBoolean();
 
-            _dnsApplicationManager.EnableAutomaticUpdate = bR.ReadBoolean();
+            _ = bR.ReadBoolean();
 
             if (version >= 3)
             {
@@ -1259,8 +1253,9 @@ namespace DnsServerCore.Dns
             AuthZoneInfo.WriteNetworkAddressesTo(_zoneTransferAllowedNetworks, bW);
             AuthZoneInfo.WriteNetworkAddressesTo(_notifyAllowedNetworks, bW);
 
-            bW.Write(_enableCheckForUpdate);
-            bW.Write(_dnsApplicationManager.EnableAutomaticUpdate);
+            //placeholders for the removed server update check and app auto-update flags, kept so the format version stays the same
+            bW.Write(false);
+            bW.Write(false);
 
             bW.Write((byte)_ipv6Mode);
             bW.Write(_enableUdpSocketPool);
@@ -7022,12 +7017,6 @@ namespace DnsServerCore.Dns
                 else
                     _notifyAllowedNetworks = value;
             }
-        }
-
-        public bool EnableCheckForUpdate
-        {
-            get { return _enableCheckForUpdate; }
-            set { _enableCheckForUpdate = value; }
         }
 
         public IPv6Mode IPv6Mode

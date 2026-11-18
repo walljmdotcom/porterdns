@@ -153,7 +153,7 @@ namespace DnsServerCore
 
         #region constructor
 
-        public DnsWebService(bool isPortableApp, string configFolder = null, Uri updateCheckUri = null)
+        public DnsWebService(bool isPortableApp, string configFolder = null)
         {
             Assembly assembly = Assembly.GetExecutingAssembly();
 
@@ -172,7 +172,7 @@ namespace DnsServerCore
             _log = new LogManager(isPortableApp, _configFolder);
             _authManager = new AuthManager(_configFolder, _log);
 
-            _api = new WebServiceApi(this, updateCheckUri);
+            _api = new WebServiceApi(this);
             _dashboardApi = new WebServiceDashboardApi(this);
             _zonesApi = new WebServiceZonesApi(this);
             _otherZonesApi = new WebServiceOtherZonesApi(this);
@@ -1800,7 +1800,6 @@ namespace DnsServerCore
             _webService.MapGetAndPost("/api/user/2fa/disable", _authApi.Disable2FA);
             _webService.MapGetAndPost("/api/user/profile/get", _authApi.GetProfile);
             _webService.MapGetAndPost("/api/user/profile/set", _authApi.SetProfile);
-            _webService.MapGetAndPost("/api/user/checkForUpdate", _api.CheckForUpdateAsync);
 
             //dashboard
             _webService.MapGetAndPost("/api/dashboard/metrics/json", _dashboardApi.GetMetricsJson);
@@ -1867,10 +1866,7 @@ namespace DnsServerCore
             _webService.MapGetAndPost("/api/blocked/export", _otherZonesApi.ExportBlockedZonesAsync);
 
             //apps
-            _webService.MapGetAndPost("/api/apps/list", _appsApi.ListInstalledAppsAsync);
-            _webService.MapGetAndPost("/api/apps/listStoreApps", _appsApi.ListStoreApps);
-            _webService.MapGetAndPost("/api/apps/downloadAndInstall", _appsApi.DownloadAndInstallAppAsync);
-            _webService.MapGetAndPost("/api/apps/downloadAndUpdate", _appsApi.DownloadAndUpdateAppAsync);
+            _webService.MapGetAndPost("/api/apps/list", _appsApi.ListInstalledApps);
             _webService.MapPost("/api/apps/install", _appsApi.InstallAppAsync);
             _webService.MapPost("/api/apps/update", _appsApi.UpdateAppAsync);
             _webService.MapGetAndPost("/api/apps/uninstall", _appsApi.UninstallAppAsync);

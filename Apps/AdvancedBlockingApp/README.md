@@ -29,7 +29,7 @@ The Advanced Blocking App extends the DNS server's blocking capabilities by allo
 
 1. Open Technitium DNS Server web console
 2. Navigate to **Apps** section
-3. Click **App Store** and find the Advanced Blocking App to install
+3. Click **Install**, enter the app name, and select a zip file of the app's build output
 4. Configure the app by clicking on the **Config** button
 
 ## Configuration

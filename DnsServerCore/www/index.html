@@ -68,9 +68,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <li><a href="#" onclick="showCreateMyApiTokenModal(); return false;">Create API Token</a></li>
                 <li role="separator" class="divider"></li>
                 <li><a href="#" onclick="showChangeThemeModal(); return false;">Change Theme</a></li>
-                <li><a id="mnuDisableCheckForUpdateNotification" href="#" onclick="disableUpdateNotification(); return false;" style="display: none;">Disable Update Notification</a></li>
-                <li><a id="mnuEnableCheckForUpdateNotification" href="#" onclick="enableUpdateNotification(); return false;" style="display: none;">Enable Update Notification</a></li>
-                <li><a href="#" onclick="checkForUpdate(true); return false;">Check For Update</a></li>
                 <li role="separator" class="divider"></li>
                 <li><a href="#" onclick="logout(); return false;">Logout</a></li>
             </ul>
@@ -135,9 +132,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <div class="panel-heading" style="height: 38px;">
                         <div style="float: left;">
                             <h3 class="panel-title">DNS Server<span id="lblDnsServerDomain"></span></h3>
-                        </div>
-                        <div style="float: right;">
-                            <a href="#" data-toggle="modal" data-target="#modalUpdateAvailable" id="lnkUpdateAvailable" style="display: none; color: red !important;">New Update Available!</a>
                         </div>
                     </div>
 
@@ -797,7 +791,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     <div id="divViewApps">
                                         <div class="form-inline">
                                             <div style="float: right;">
-                                                <button type="button" class="btn btn-primary" style="padding: 2px 0px; width: 100px;" onclick="showStoreAppsModal();">App Store</button>
                                                 <button type="button" class="btn btn-primary" style="padding: 2px 0px; width: 100px;" onclick="showInstallAppModal();">Install</button>
                                             </div>
                                             <div style="clear: both;"></div>
@@ -1077,27 +1070,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                             <div class="col-sm-6">
                                                                 <textarea id="txtNotifyAllowedNetworks" class="form-control" rows="3" spellcheck="false"></textarea>
                                                                 <div style="padding-top: 5px;">Enter IP addresses or network addresses one below another that are allowed to Notify all Secondary Zones.</div>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-
-                                                    <div id="divSettingsGeneralSoftwareUpdate" class="well well-sm form-horizontal">
-                                                        <div class="form-group">
-                                                            <label class="col-sm-3 control-label">Software Update</label>
-                                                            <div class="col-sm-8">
-                                                                <div class="checkbox">
-                                                                    <label>
-                                                                        <input id="chkDnsServerEnableCheckForUpdate" type="checkbox"> Enable Check For Update
-                                                                    </label>
-                                                                </div>
-                                                                <div style="padding-top: 5px; padding-left: 20px;">Enables the DNS Server to check if an update is available when the Check For Update API is called which usually occurs after a user logs into the Web Console.</div>
-
-                                                                <div class="checkbox">
-                                                                    <label>
-                                                                        <input id="chkDnsAppsEnableAutomaticUpdate" type="checkbox"> Enable Automatic Update
-                                                                    </label>
-                                                                </div>
-                                                                <div style="padding-top: 5px; padding-left: 20px;">The DNS Server will check for DNS Apps update once every day and will automatically download and install the updates.</div>
                                                             </div>
                                                         </div>
                                                     </div>
@@ -3807,40 +3779,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
     </div>
 
-    <div id="modalUpdateAvailable" class="modal fade" tabindex="-1" role="dialog">
-        <div class="modal-dialog" role="document">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-                    <h4 class="modal-title" id="lblUpdateAvailableTitle">New Update Available</h4>
-                </div>
-                <div class="modal-body">
-                    <div style="margin-bottom: 20px;">
-                        <div id="lblUpdateMessage" style="margin-bottom: 10px;"></div>
-                        <a id="lnkUpdateDownload" href="#" target="_blank" style="font-weight: bold; font-size: 18px;">Download Now!</a>
-                        <a id="lnkUpdateInstructions" href="#" target="_blank" style="font-weight: bold; font-size: 18px;">Update Instructions</a>
-                    </div>
-                    <div style="margin-bottom: 10px;">
-                        <div style="font-weight: bold;">Update Version: <span id="lblUpdateVersion"></span></div>
-                        <div>Current Version: <span id="lblCurrentVersion"></span></div>
-                    </div>
-                    <div style="margin-bottom: 10px;">
-                        <a id="lnkUpdateChangeLog" href="#" target="_blank" style="font-weight: bold;">Read Change Logs</a>
-                    </div>
-                    <div style="margin-bottom: 10px;">
-                        <b>Note!</b> It is highly recommended to Backup Settings before installing the update.
-                    </div>
-                    <div>
-                        <b>Note!</b> You will have to refresh this web page manually after updating the DNS Server so that new UI changes are loaded.
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
 
     <div id="modalAddZone" class="modal fade" tabindex="-1" role="dialog">
         <form class="form-horizontal">
@@ -6016,43 +5954,6 @@ MII...
         </div>
     </div>
 
-
-    <div id="modalStoreApps" class="modal fade" tabindex="-1" role="dialog">
-        <form class="form-horizontal">
-            <div class="modal-dialog" role="document" style="width: 800px;">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-                        <h4 class="modal-title">DNS App Store</h4>
-                    </div>
-                    <div class="modal-body">
-                        <div id="divStoreAppsAlert"></div>
-
-                        <div id="divStoreAppsLoader" style="height: 500px;"></div>
-
-                        <div id="divStoreApps" style="max-height: 500px; overflow-y: auto; display: none;">
-                            <table class="table table-hover">
-                                <thead>
-                                    <tr>
-                                        <th style="min-width: 120px;"><a href="#" onclick="sortTable('tableStoreAppsBody', 0); return false;">Store Apps</a></th>
-                                        <th style="width: 96px;"></th>
-                                    </tr>
-                                </thead>
-                                <tbody id="tableStoreAppsBody">
-                                </tbody>
-                                <tfoot id="tableStoreAppsFooter">
-                                    <tr><td colspan="3"><b>Total Apps: 0</b></td></tr>
-                                </tfoot>
-                            </table>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
-                    </div>
-                </div>
-            </div>
-        </form>
-    </div>
 
     <div id="modalInstallApp" class="modal fade" tabindex="-1" role="dialog">
         <form class="form-horizontal">

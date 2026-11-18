@@ -260,8 +260,6 @@ function showPageMain() {
 
     $("#pageMain").show();
 
-    checkForUpdate();
-
     refreshTimerHandle = setInterval(function () {
         var type = $("input[name=rdStatType]:checked").val();
         if (type === "lastHour")
@@ -273,7 +271,6 @@ function showPageMain() {
 
 $(function () {
     initTheme();
-    initUpdateNotificationMenu();
 
     var headerHtml = $("#header").html();
 
@@ -706,117 +703,6 @@ function showAbout() {
     }
 }
 
-function initUpdateNotificationMenu() {
-    var disableUpdateNotification = localStorage.getItem("disableUpdateNotification");
-    if (disableUpdateNotification === "true") {
-        $("#mnuDisableCheckForUpdateNotification").hide();
-        $("#mnuEnableCheckForUpdateNotification").show();
-    }
-    else {
-        $("#mnuEnableCheckForUpdateNotification").hide();
-        $("#mnuDisableCheckForUpdateNotification").show();
-    }
-}
-
-function disableUpdateNotification() {
-    if (!confirm("Disabling update notification will prevent the Web Console from showing new update notification when you login. You will have to manually find out if a new update is available.\r\n\r\nAre you sure you want to disable update notification?"))
-        return;
-
-    localStorage.setItem("disableUpdateNotification", true);
-    $("#mnuDisableCheckForUpdateNotification").hide();
-    $("#mnuEnableCheckForUpdateNotification").show();
-    $("#lnkUpdateAvailable").hide();
-
-    showAlert("success", "Notification Disabled!", "Update notification was disabled successfully.");
-}
-
-function enableUpdateNotification() {
-    localStorage.setItem("disableUpdateNotification", false);
-    $("#mnuEnableCheckForUpdateNotification").hide();
-    $("#mnuDisableCheckForUpdateNotification").show();
-
-    showAlert("success", "Notification Enabled!", "Update notification was enabled successfully.");
-}
-
-function checkForUpdate(force) {
-    if (!force) {
-        var disableUpdateNotification = localStorage.getItem("disableUpdateNotification");
-        if (disableUpdateNotification === "true")
-            return;
-    }
-
-    HTTPRequest({
-        url: "api/user/checkForUpdate",
-        token: sessionData.token,
-        success: function (responseJSON) {
-            var lnkUpdateAvailable = $("#lnkUpdateAvailable");
-
-            if (responseJSON.response.updateAvailable) {
-                $("#lblUpdateVersion").text(responseJSON.response.updateVersion);
-                $("#lblCurrentVersion").text(responseJSON.response.currentVersion);
-
-                if (responseJSON.response.updateTitle == null)
-                    responseJSON.response.updateTitle = "New Update Available!";
-
-                lnkUpdateAvailable.text(responseJSON.response.updateTitle);
-                $("#lblUpdateAvailableTitle").text(responseJSON.response.updateTitle);
-
-                var lblUpdateMessage = $("#lblUpdateMessage");
-                var lnkUpdateDownload = $("#lnkUpdateDownload");
-                var lnkUpdateInstructions = $("#lnkUpdateInstructions");
-                var lnkUpdateChangeLog = $("#lnkUpdateChangeLog");
-
-                if (responseJSON.response.updateMessage == null) {
-                    lblUpdateMessage.hide();
-                }
-                else {
-                    lblUpdateMessage.text(responseJSON.response.updateMessage);
-                    lblUpdateMessage.show();
-                }
-
-                if (responseJSON.response.downloadLink == null) {
-                    lnkUpdateDownload.hide();
-                }
-                else {
-                    lnkUpdateDownload.attr("href", responseJSON.response.downloadLink);
-                    lnkUpdateDownload.show();
-                }
-
-                if (responseJSON.response.instructionsLink == null) {
-                    lnkUpdateInstructions.hide();
-                }
-                else {
-                    lnkUpdateInstructions.attr("href", responseJSON.response.instructionsLink);
-                    lnkUpdateInstructions.show();
-                }
-
-                if (responseJSON.response.changeLogLink == null) {
-                    lnkUpdateChangeLog.hide();
-                }
-                else {
-                    lnkUpdateChangeLog.attr("href", responseJSON.response.changeLogLink);
-                    lnkUpdateChangeLog.show();
-                }
-
-                lnkUpdateAvailable.show();
-            }
-            else {
-                lnkUpdateAvailable.hide();
-
-                if (force) {
-                    if (responseJSON.response.dnsServerEnableCheckForUpdate)
-                        showAlert("success", "No Update Available!", "Check for update was done and no new update was found to be available.");
-                    else
-                        showAlert("danger", "Update Check Disabled!", "Failed to check for update due to Check For Update option being disabled on the DNS Server.");
-                }
-            }
-        },
-        invalidToken: function () {
-            showPageLogin();
-        }
-    });
-}
-
 function loadQuickBlockLists() {
     $.ajax({
         type: "GET",
@@ -993,9 +879,6 @@ function loadDnsSettings(responseJSON) {
 
     $("#txtZoneTransferAllowedNetworks").val(getArrayAsString(responseJSON.response.zoneTransferAllowedNetworks));
     $("#txtNotifyAllowedNetworks").val(getArrayAsString(responseJSON.response.notifyAllowedNetworks));
-
-    $("#chkDnsServerEnableCheckForUpdate").prop("checked", responseJSON.response.dnsServerEnableCheckForUpdate);
-    $("#chkDnsAppsEnableAutomaticUpdate").prop("checked", responseJSON.response.dnsAppsEnableAutomaticUpdate);
 
     switch (responseJSON.response.ipv6Mode) {
         case "Enabled":
@@ -1479,10 +1362,7 @@ function saveDnsSettings(objBtn) {
         else
             $("#txtNotifyAllowedNetworks").val(notifyAllowedNetworks.replace(/,/g, "\n") + "\n");
 
-        var dnsServerEnableCheckForUpdate = $("#chkDnsServerEnableCheckForUpdate").prop("checked");
-        var dnsAppsEnableAutomaticUpdate = $("#chkDnsAppsEnableAutomaticUpdate").prop("checked");
-
-        formData += "&defaultRecordTtl=" + encodeURIComponent(defaultRecordTtl) + "&defaultNsRecordTtl=" + encodeURIComponent(defaultNsRecordTtl) + "&defaultSoaRecordTtl=" + encodeURIComponent(defaultSoaRecordTtl) + "&defaultResponsiblePerson=" + encodeURIComponent(defaultResponsiblePerson) + "&useSoaSerialDateScheme=" + useSoaSerialDateScheme + "&minSoaRefresh=" + encodeURIComponent(minSoaRefresh) + "&minSoaRetry=" + encodeURIComponent(minSoaRetry) + "&zoneTransferAllowedNetworks=" + encodeURIComponent(zoneTransferAllowedNetworks) + "&notifyAllowedNetworks=" + encodeURIComponent(notifyAllowedNetworks) + "&dnsServerEnableCheckForUpdate=" + dnsServerEnableCheckForUpdate + "&dnsAppsEnableAutomaticUpdate=" + dnsAppsEnableAutomaticUpdate;
+        formData += "&defaultRecordTtl=" + encodeURIComponent(defaultRecordTtl) + "&defaultNsRecordTtl=" + encodeURIComponent(defaultNsRecordTtl) + "&defaultSoaRecordTtl=" + encodeURIComponent(defaultSoaRecordTtl) + "&defaultResponsiblePerson=" + encodeURIComponent(defaultResponsiblePerson) + "&useSoaSerialDateScheme=" + useSoaSerialDateScheme + "&minSoaRefresh=" + encodeURIComponent(minSoaRefresh) + "&minSoaRetry=" + encodeURIComponent(minSoaRetry) + "&zoneTransferAllowedNetworks=" + encodeURIComponent(zoneTransferAllowedNetworks) + "&notifyAllowedNetworks=" + encodeURIComponent(notifyAllowedNetworks);
     }
 
     {

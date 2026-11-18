@@ -25,7 +25,6 @@ using Microsoft.AspNetCore.Http;
 using System;
 using System.Collections.Generic;
 using System.Net;
-using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -33,7 +32,6 @@ using TechnitiumLibrary;
 using TechnitiumLibrary.Net;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
-using TechnitiumLibrary.Net.Http.Client;
 using TechnitiumLibrary.Net.Proxy;
 
 namespace DnsServerCore
@@ -47,101 +45,19 @@ namespace DnsServerCore
             static readonly char[] _domainTrimChars = new char[] { '\t', ' ', '.' };
 
             readonly DnsWebService _dnsWebService;
-            readonly Uri _updateCheckUri;
-
-            string _checkForUpdateJsonData;
-            DateTime _checkForUpdateJsonDataUpdatedOn;
-            const int CHECK_FOR_UPDATE_JSON_DATA_CACHE_TIME_SECONDS = 3600;
 
             #endregion
 
             #region constructor
 
-            public WebServiceApi(DnsWebService dnsWebService, Uri updateCheckUri)
+            public WebServiceApi(DnsWebService dnsWebService)
             {
                 _dnsWebService = dnsWebService;
-                _updateCheckUri = updateCheckUri;
-            }
-
-            #endregion
-
-            #region private
-
-            private async Task<string> GetCheckForUpdateJsonData()
-            {
-                if ((_checkForUpdateJsonData is null) || (DateTime.UtcNow > _checkForUpdateJsonDataUpdatedOn.AddSeconds(CHECK_FOR_UPDATE_JSON_DATA_CACHE_TIME_SECONDS)))
-                {
-                    HttpClientNetworkHandler handler = new HttpClientNetworkHandler();
-                    handler.Proxy = _dnsWebService._dnsServer.Proxy;
-                    handler.NetworkType = HttpClientNetworkHandler.GetNetworkType(_dnsWebService._dnsServer.IPv6Mode);
-                    handler.DnsClient = _dnsWebService._dnsServer;
-
-                    using (HttpClient http = new HttpClient(handler))
-                    {
-                        _checkForUpdateJsonData = await http.GetStringAsync(_updateCheckUri);
-                        _checkForUpdateJsonDataUpdatedOn = DateTime.UtcNow;
-                    }
-                }
-
-                return _checkForUpdateJsonData;
             }
 
             #endregion
 
             #region public
-
-            public async Task CheckForUpdateAsync(HttpContext context)
-            {
-                Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
-
-                if (!_dnsWebService._dnsServer.EnableCheckForUpdate || (_updateCheckUri is null))
-                {
-                    jsonWriter.WriteBoolean("dnsServerEnableCheckForUpdate", false);
-                    jsonWriter.WriteBoolean("updateAvailable", false);
-
-                    _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "Check for update was done {dnsServerEnableCheckForUpdate: False; updateAvailable: False;}");
-                    return;
-                }
-
-                try
-                {
-                    string jsonData = await GetCheckForUpdateJsonData();
-                    using JsonDocument jsonDocument = JsonDocument.Parse(jsonData);
-                    JsonElement jsonResponse = jsonDocument.RootElement;
-
-                    string updateVersion = jsonResponse.GetProperty("updateVersion").GetString();
-                    string updateTitle = jsonResponse.GetPropertyValue("updateTitle", null);
-                    string updateMessage = jsonResponse.GetPropertyValue("updateMessage", null);
-                    string downloadLink = jsonResponse.GetPropertyValue("downloadLink", null);
-                    string instructionsLink = jsonResponse.GetPropertyValue("instructionsLink", null);
-                    string changeLogLink = jsonResponse.GetPropertyValue("changeLogLink", null);
-
-                    bool updateAvailable = new Version(updateVersion) > _dnsWebService._currentVersion;
-
-                    jsonWriter.WriteBoolean("dnsServerEnableCheckForUpdate", true);
-                    jsonWriter.WriteBoolean("updateAvailable", updateAvailable);
-                    jsonWriter.WriteString("updateVersion", updateVersion);
-                    jsonWriter.WriteString("currentVersion", _dnsWebService.GetServerVersion());
-
-                    if (updateAvailable)
-                    {
-                        jsonWriter.WriteString("updateTitle", updateTitle);
-                        jsonWriter.WriteString("updateMessage", updateMessage);
-                        jsonWriter.WriteString("downloadLink", downloadLink);
-                        jsonWriter.WriteString("instructionsLink", instructionsLink);
-                        jsonWriter.WriteString("changeLogLink", changeLogLink);
-                    }
-
-                    _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "Check for update was done {dnsServerEnableCheckForUpdate: True; updateAvailable: " + updateAvailable + "; updateVersion: " + updateVersion + ";}");
-                }
-                catch (Exception ex)
-                {
-                    _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "Check for update was done {dnsServerEnableCheckForUpdate: True; updateAvailable: False;}", ex);
-
-                    jsonWriter.WriteBoolean("dnsServerEnableCheckForUpdate", true);
-                    jsonWriter.WriteBoolean("updateAvailable", false);
-                }
-            }
 
             public async Task ResolveQueryAsync(HttpContext context)
             {

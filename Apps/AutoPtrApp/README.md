@@ -24,7 +24,7 @@ This app is particularly valuable for environments requiring consistent, pattern
 
 2. Navigate to **Apps** section.
 
-3. Click **App Store** and find the Auto PTR app to install.
+3. Click **Install**, enter the app name, and select a zip file of the app's build output.
 
 4. Configure APP records in the appropriate reverse DNS zone(s).
 
