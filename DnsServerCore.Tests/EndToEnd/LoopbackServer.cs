@@ -122,7 +122,7 @@ internal sealed class LoopbackServer : IAsyncDisposable
     /// Sends one UDP packet and waits for one reply. Unlike <see cref="DnsClient"/>, this neither
     /// retries nor follows a truncated answer over TCP, so it shows a dropped or truncated reply.
     /// </summary>
-    public async Task<DnsDatagram?> SendUdpAsync(string name, IPAddress client, TimeSpan timeout)
+    public Task<DnsDatagram?> SendUdpAsync(string name, IPAddress client, TimeSpan timeout)
     {
         DnsDatagram request = new(
             (ushort)Random.Shared.Next(1, ushort.MaxValue),
@@ -144,6 +144,12 @@ internal sealed class LoopbackServer : IAsyncDisposable
             EDnsClientSubnetOptionData.GetEDnsClientSubnetOption(32, 0, client)
         );
 
+        return SendUdpAsync(request, timeout);
+    }
+
+    /// <inheritdoc cref="SendUdpAsync(string, IPAddress, TimeSpan)"/>
+    public async Task<DnsDatagram?> SendUdpAsync(DnsDatagram request, TimeSpan timeout)
+    {
         byte[] bytes;
         using (MemoryStream stream = new())
         {
