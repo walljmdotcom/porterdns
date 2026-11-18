@@ -1,0 +1,95 @@
+{
+  "enableBlocking": true,
+  "blockingAnswerTtl": 45,
+  "blockListUrlUpdateIntervalHours": 12,
+  "blockListUrlUpdateIntervalMinutes": 30,
+  "localEndPointGroupMap": {
+    "127.0.0.1:15354": "home"
+  },
+  "networkGroupMap": {
+    "0.0.0.0/0": "home",
+    "::/0": "home",
+    "192.168.77.0/24": "home",
+    "192.168.77.128/25": "kids"
+  },
+  "groups": [
+    {
+      "name": "home",
+      "enableBlocking": true,
+      "allowTxtBlockingReport": true,
+      "blockAsNxDomain": true,
+      "blockingAddresses": [
+        "0.0.0.0",
+        "::"
+      ],
+      "allowed": [
+        "allowed.porter.test",
+        "cdn.porter.test"
+      ],
+      "blocked": [
+        "ads.porter.test",
+        "tracker.porter.test"
+      ],
+      "allowListUrls": [
+        "https://lists.porter.test/home-allow.txt"
+      ],
+      "blockListUrls": [
+        "https://lists.porter.test/home-block.txt",
+        {
+          "url": "https://lists.porter.test/home-block-custom.txt",
+          "blockAsNxDomain": false,
+          "blockingAddresses": [
+            "192.0.2.200"
+          ]
+        }
+      ],
+      "allowedRegex": [
+        "^good\\.porter\\.test$"
+      ],
+      "blockedRegex": [
+        "(^|\\.)doubleclick\\.porter\\.test$",
+        "^ad[0-9]+\\."
+      ],
+      "regexAllowListUrls": [],
+      "regexBlockListUrls": [
+        "https://lists.porter.test/home-regex.txt"
+      ],
+      "adblockListUrls": [
+        "https://lists.porter.test/home-adblock.txt"
+      ]
+    },
+    {
+      "name": "kids",
+      "enableBlocking": true,
+      "allowTxtBlockingReport": false,
+      "blockAsNxDomain": false,
+      "blockingAddresses": [
+        "192.0.2.250",
+        "2001:db8::250"
+      ],
+      "allowed": [
+        "school.porter.test"
+      ],
+      "blocked": [
+        "games.porter.test",
+        "video.porter.test"
+      ],
+      "allowListUrls": [],
+      "blockListUrls": [
+        "https://lists.porter.test/kids-block.txt"
+      ],
+      "allowedRegex": [],
+      "blockedRegex": [
+        "^.*\\.social\\.porter\\.test$"
+      ],
+      "regexAllowListUrls": [
+        "https://lists.porter.test/kids-regex-allow.txt"
+      ],
+      "regexBlockListUrls": [],
+      "adblockListUrls": [
+        "https://lists.porter.test/kids-adblock.txt",
+        "https://lists.porter.test/home-adblock.txt"
+      ]
+    }
+  ]
+}
