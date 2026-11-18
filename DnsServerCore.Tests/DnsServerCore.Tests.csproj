@@ -16,6 +16,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="$(RepoRoot)DnsServerCore\DnsServerCore.csproj" />
+		<ProjectReference Include="$(RepoRoot)Apps\AdvancedBlockingApp\AdvancedBlockingApp.csproj" />
 	</ItemGroup>
 
 	<ItemGroup>
