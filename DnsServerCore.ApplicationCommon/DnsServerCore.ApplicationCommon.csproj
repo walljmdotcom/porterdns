@@ -17,10 +17,9 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<Reference Include="TechnitiumLibrary.Net">
-			<HintPath>..\..\TechnitiumLibrary\bin\TechnitiumLibrary.Net.dll</HintPath>
+		<ProjectReference Include="$(RepoRoot)TechnitiumLibrary\TechnitiumLibrary.Net\TechnitiumLibrary.Net.csproj">
 			<Private>false</Private>
-		</Reference>
+		</ProjectReference>
 	</ItemGroup>
 
 </Project>

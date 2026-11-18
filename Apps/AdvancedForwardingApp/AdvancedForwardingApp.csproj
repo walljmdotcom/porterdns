@@ -25,14 +25,12 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<Reference Include="TechnitiumLibrary">
-			<HintPath>..\..\..\TechnitiumLibrary\bin\TechnitiumLibrary.dll</HintPath>
+		<ProjectReference Include="$(RepoRoot)TechnitiumLibrary\TechnitiumLibrary\TechnitiumLibrary.csproj">
 			<Private>false</Private>
-		</Reference>
-		<Reference Include="TechnitiumLibrary.Net">
-			<HintPath>..\..\..\TechnitiumLibrary\bin\TechnitiumLibrary.Net.dll</HintPath>
+		</ProjectReference>
+		<ProjectReference Include="$(RepoRoot)TechnitiumLibrary\TechnitiumLibrary.Net\TechnitiumLibrary.Net.csproj">
 			<Private>false</Private>
-		</Reference>
+		</ProjectReference>
 	</ItemGroup>
 
 	<ItemGroup>
