@@ -33,7 +33,7 @@ Settled by Boss.
 
 ## Phases
 
-1. **Tests for the code that works today.** The repo has no tests, and every later phase rewrites something. Before any of it, pin down current behavior so a rewrite that changes it fails a test. One test project, run by `dotnet test` from the solution.
+1. **Tests for the code that works today.** The repo has no tests, and every later phase rewrites something. Before any of it, pin down current behavior so a rewrite that changes it fails a test. One xUnit test project, run by `dotnet test` from the solution.
    - **Config compatibility.** Fixtures in Technitium 15.6.2's formats: `dns.config`, `webservice.config`, `auth.config`, `log.config`, zone files of each kept type, DHCP scopes, and the Advanced Blocking config. Each loads, saves, and loads again with the same values, and the bytes match upstream's for unchanged settings.
    - **Queries end to end.** Start the server on loopback against a fake upstream and assert the answers: local zones, cached, forwarded, NXDOMAIN, blocked by a built-in list and by Advanced Blocking, allowed by a rule, client groups, the blocked-answer styles, pausing blocking, and rate limiting.
    - **Blocking decisions.** List parsing for hosts, plain domain, and Adblock formats, including malformed lines. Parent-domain and wildcard matching, regex rules, and picking a group by client address.
