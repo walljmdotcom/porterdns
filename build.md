@@ -8,6 +8,12 @@ dotnet build DnsServer.sln -c Release
 
 The solution builds the five DNS apps PorterDNS uses: AdvancedBlockingApp, AdvancedForwardingApp, AutoPtrApp, DnsRebindingProtectionApp, and QueryLogsSqliteApp. The other projects under `Apps/` are not in the solution and do not build.
 
+The tests in `DnsServerCore.Tests/` run from the repo root, where `global.json` switches `dotnet test` to Microsoft.Testing.Platform:
+
+```
+dotnet test --solution DnsServer.sln
+```
+
 The Dockerfile copies the publish output of the host project, so publish before building an image:
 
 ```

@@ -4,92 +4,103 @@
   "blockListUrlUpdateIntervalHours": 12,
   "blockListUrlUpdateIntervalMinutes": 30,
   "localEndPointGroupMap": {
-    "127.0.0.1:15354": "home"
+    "127.0.0.1": "bypass",
+    "192.168.50.2:53": "bypass",
+    "kids.dot.fixture.test": "kids"
   },
   "networkGroupMap": {
+    "192.168.50.20": "kids",
+    "192.168.50.0/24": "home",
     "0.0.0.0/0": "home",
-    "::/0": "home",
-    "192.168.77.0/24": "home",
-    "192.168.77.128/25": "kids"
+    "[::]/0": "home"
   },
   "groups": [
     {
       "name": "home",
       "enableBlocking": true,
-      "allowTxtBlockingReport": true,
+      "allowTxtBlockingReport": false,
       "blockAsNxDomain": true,
       "blockingAddresses": [
         "0.0.0.0",
         "::"
       ],
       "allowed": [
-        "allowed.porter.test",
-        "cdn.porter.test"
+        "allowed.fixture.test"
       ],
       "blocked": [
-        "ads.porter.test",
-        "tracker.porter.test"
+        "blocked.fixture.test",
+        "tracker.fixture.test"
       ],
       "allowListUrls": [
-        "https://lists.porter.test/home-allow.txt"
+        "http://192.0.2.1/allow.txt"
       ],
       "blockListUrls": [
-        "https://lists.porter.test/home-block.txt",
+        "http://192.0.2.1/hosts.txt",
         {
-          "url": "https://lists.porter.test/home-block-custom.txt",
+          "url": "http://192.0.2.1/custom.txt",
           "blockAsNxDomain": false,
           "blockingAddresses": [
-            "192.0.2.200"
+            "192.168.50.250"
           ]
         }
       ],
       "allowedRegex": [
-        "^good\\.porter\\.test$"
+        "^good\\."
       ],
       "blockedRegex": [
-        "(^|\\.)doubleclick\\.porter\\.test$",
-        "^ad[0-9]+\\."
+        "^ads\\.",
+        "(^|\\.)doubleclick\\.net$"
       ],
-      "regexAllowListUrls": [],
+      "regexAllowListUrls": [
+        "http://192.0.2.1/regex-allow.txt"
+      ],
       "regexBlockListUrls": [
-        "https://lists.porter.test/home-regex.txt"
+        "http://192.0.2.1/regex-block.txt"
       ],
       "adblockListUrls": [
-        "https://lists.porter.test/home-adblock.txt"
+        "http://192.0.2.1/adblock.txt"
       ]
     },
     {
       "name": "kids",
       "enableBlocking": true,
-      "allowTxtBlockingReport": false,
+      "allowTxtBlockingReport": true,
       "blockAsNxDomain": false,
       "blockingAddresses": [
-        "192.0.2.250",
-        "2001:db8::250"
+        "192.168.50.250"
       ],
-      "allowed": [
-        "school.porter.test"
-      ],
+      "allowed": [],
       "blocked": [
-        "games.porter.test",
-        "video.porter.test"
+        "games.fixture.test"
       ],
       "allowListUrls": [],
       "blockListUrls": [
-        "https://lists.porter.test/kids-block.txt"
+        "http://192.0.2.1/social.txt"
       ],
       "allowedRegex": [],
-      "blockedRegex": [
-        "^.*\\.social\\.porter\\.test$"
-      ],
-      "regexAllowListUrls": [
-        "https://lists.porter.test/kids-regex-allow.txt"
-      ],
+      "blockedRegex": [],
+      "regexAllowListUrls": [],
       "regexBlockListUrls": [],
-      "adblockListUrls": [
-        "https://lists.porter.test/kids-adblock.txt",
-        "https://lists.porter.test/home-adblock.txt"
-      ]
+      "adblockListUrls": []
+    },
+    {
+      "name": "bypass",
+      "enableBlocking": false,
+      "allowTxtBlockingReport": true,
+      "blockAsNxDomain": true,
+      "blockingAddresses": [
+        "0.0.0.0",
+        "::"
+      ],
+      "allowed": [],
+      "blocked": [],
+      "allowListUrls": [],
+      "blockListUrls": [],
+      "allowedRegex": [],
+      "blockedRegex": [],
+      "regexAllowListUrls": [],
+      "regexBlockListUrls": [],
+      "adblockListUrls": []
     }
   ]
 }

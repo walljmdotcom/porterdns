@@ -35,6 +35,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TechnitiumLibrary.Net", "Te
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TechnitiumLibrary.Security.OTP", "TechnitiumLibrary\TechnitiumLibrary.Security.OTP\TechnitiumLibrary.Security.OTP.csproj", "{1796B013-40AA-4BB3-ADA2-E51DB043DACE}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DnsServerCore.Tests", "DnsServerCore.Tests\DnsServerCore.Tests.csproj", "{2ED03AA3-D7D8-4F4A-B455-4E183EA60317}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -213,6 +215,18 @@ Global
 		{1796B013-40AA-4BB3-ADA2-E51DB043DACE}.Release|x64.Build.0 = Release|Any CPU
 		{1796B013-40AA-4BB3-ADA2-E51DB043DACE}.Release|x86.ActiveCfg = Release|Any CPU
 		{1796B013-40AA-4BB3-ADA2-E51DB043DACE}.Release|x86.Build.0 = Release|Any CPU
+		{2ED03AA3-D7D8-4F4A-B455-4E183EA60317}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2ED03AA3-D7D8-4F4A-B455-4E183EA60317}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2ED03AA3-D7D8-4F4A-B455-4E183EA60317}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{2ED03AA3-D7D8-4F4A-B455-4E183EA60317}.Debug|x64.Build.0 = Debug|Any CPU
+		{2ED03AA3-D7D8-4F4A-B455-4E183EA60317}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{2ED03AA3-D7D8-4F4A-B455-4E183EA60317}.Debug|x86.Build.0 = Debug|Any CPU
+		{2ED03AA3-D7D8-4F4A-B455-4E183EA60317}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2ED03AA3-D7D8-4F4A-B455-4E183EA60317}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2ED03AA3-D7D8-4F4A-B455-4E183EA60317}.Release|x64.ActiveCfg = Release|Any CPU
+		{2ED03AA3-D7D8-4F4A-B455-4E183EA60317}.Release|x64.Build.0 = Release|Any CPU
+		{2ED03AA3-D7D8-4F4A-B455-4E183EA60317}.Release|x86.ActiveCfg = Release|Any CPU
+		{2ED03AA3-D7D8-4F4A-B455-4E183EA60317}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

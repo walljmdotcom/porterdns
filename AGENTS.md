@@ -1,14 +1,17 @@
 # PorterDNS
 
-PorterDNS is Boss's personal hard fork of Technitium DNS Server, for use on his home network and never shipped to anyone. `TechnitiumLibrary/` is a vendored copy of upstream's DNS protocol library, kept close to upstream so security fixes apply as a diff. Everything else is the server, its web console (`DnsServerCore/www/`), and the DNS apps under `Apps/`. "PorterDNS" is the repo name and branding only: namespaces, project names, and assembly names stay upstream's.
+PorterDNS is Boss's personal hard fork of Technitium DNS Server, for use on his home network and never shipped to anyone. `TechnitiumLibrary/` is a vendored copy of upstream's DNS protocol library, kept close to upstream so security fixes apply as a diff. Everything else is the server, its web console (`DnsServerCore/www/`), the DNS apps under `Apps/`, and the tests in `DnsServerCore.Tests/`. "PorterDNS" is the repo name and branding only: namespaces, project names, and assembly names stay upstream's.
 
 ## Common workflows
 
-**Build and check a change.** There are no tests yet, so a clean build plus a clean publish is the floor.
+**Build and check a change.**
 
 1. `dotnet build DnsServer.sln -c Release -nologo -v:minimal 2>&1 | grep -oE '(warning|error) [A-Z]+[0-9]+' | sort | uniq -c`
 2. Expect no output. The solution builds with zero warnings, so any code that appears is new and yours.
-3. `dotnet publish DnsServerApp/DnsServerApp.csproj -c Release` when the change touches project files, content files, or references. Duplicate output files only fail at publish (NETSDK1152), never at build.
+3. `dotnet test --solution DnsServer.sln`, run from the repo root. `global.json` there switches `dotnet test` to Microsoft.Testing.Platform, and the .NET 10 SDK refuses the xUnit v3 project without it.
+4. `dotnet publish DnsServerApp/DnsServerApp.csproj -c Release` when the change touches project files, content files, or references. Duplicate output files only fail at publish (NETSDK1152), never at build.
+
+**Change a config file format.** The tests in `DnsServerCore.Tests/Config/` load config files that upstream Technitium 15.6.2 wrote and check that saving them writes the same content back. A failure there means the change breaks reading production's config. To rebuild the fixtures, run `tools/fixtures/generate-upstream.sh`, which needs Docker and network access.
 
 **Port an upstream security fix.** Only security fixes are ported; everything else upstream does is ignored. The full procedure is in [UPSTREAM.md](UPSTREAM.md).
 
@@ -19,7 +22,7 @@ PorterDNS is Boss's personal hard fork of Technitium DNS Server, for use on his 
 **Remove a feature.**
 
 1. Delete the code, its API endpoints, its console JS, and its references. Use `dotnet sln DnsServer.sln remove <abs-path>` for a whole project, with absolute paths, since relative ones resolve against the shell's working directory.
-2. Build and publish as above.
+2. Build, test, and publish as above.
 3. Add the feature to the skip list in `UPSTREAM.md`, so later security triage can skip upstream fixes to it. A feature that moves into the core code isn't skip-listed (see UPSTREAM.md).
 
 ## Decision table
