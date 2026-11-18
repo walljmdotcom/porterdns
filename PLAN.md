@@ -2,7 +2,7 @@
 
 What PorterDNS changes from upstream Technitium, and in what order. This is a worklist: delete an item once it lands on main, and record removed features in the skip list in [UPSTREAM.md](UPSTREAM.md) so later ports ignore them.
 
-The goal is a pared-down server for one home network that stays cheap to port upstream security fixes into. Every change keeps its diff to upstream files as small as it can.
+The goal is a pared-down server for one home network. Only upstream security fixes get ported, so changes here can restructure or rewrite upstream code wherever that serves the goal.
 
 ## Contents
 
@@ -22,7 +22,7 @@ The goal is a pared-down server for one home network that stays cheap to port up
 
 Advanced Blocking becomes a first-class server feature instead of an `IDnsRequestBlockingHandler` app, and the built-in blocking it replaces goes away.
 
-1. Move the AdvancedBlockingApp logic into `DnsServerCore`, keeping its groups, per-client mapping, allow and block lists, regex lists, and adblock list support. Add tests with this move, since it is new code that upstream ports will not touch.
+1. Move the AdvancedBlockingApp logic into `DnsServerCore`, keeping its groups, per-client mapping, allow and block lists, regex lists, and adblock list support. Add tests with this move, since it is new code.
 2. **Block list management in the console**, Pi-hole style: add, remove, enable, and disable list URLs, and edit allowed and blocked domains in the UI. This replaces hand-editing `allowlist.txt` and `blocklist.txt`.
 3. **Why a domain was blocked.** Each blocked query records which list or rule matched, and the query log and console show it.
 4. Remove the built-in blocking: `BlockedZoneManager`, `BlockListZoneManager`, `AllowedZoneManager`, their settings and API endpoints, and their console views. This lands after step 1 so blocking never goes missing on main.
@@ -35,5 +35,5 @@ Improve the existing console in place. No rewrite. Specific changes get listed h
 ## Open questions
 
 - **Deploying the remaining apps.** With the store gone, the four kept apps need another way onto the server: bundle them in the image and install them on first start, or keep manual zip upload.
-- **Unbuilt apps under `Apps/`.** The 22 projects outside the solution don't build. Delete them, or keep them as reference for upstream ports.
+- **Unbuilt apps under `Apps/`.** The 22 projects outside the solution don't build. Delete them, or keep them as reference.
 - **Replacing production.** Whether PorterDNS eventually replaces the Technitium container on core.home, and how its config moves over. PorterDNS reads only the split config format that Technitium v14 and later write, which production on v15.6.2 already uses.
