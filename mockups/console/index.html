@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Overview | Porter</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js"></script>
+    <style>
+        .door-panel { padding: 22px 22px 14px; }
+
+        .door-legend {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+            gap: 4px 28px;
+            align-items: end;
+            margin-bottom: 18px;
+        }
+
+        .door-legend .item { display: grid; gap: 2px; }
+
+        .door-legend .label { display: flex; align-items: center; gap: 7px; color: var(--ink-2); font-weight: 600; font-size: 13px; }
+
+        .door-legend .value { font-size: 26px; font-weight: 650; letter-spacing: -.02em; line-height: 1.1; }
+
+        .door-legend .share { color: var(--muted); font-size: 13px; }
+
+        .door-legend .item.blocked .value { color: var(--bad); }
+
+        .door-legend .tools { display: flex; gap: 6px; }
+
+        .door-wrap { position: relative; }
+
+        .door svg { display: block; width: 100%; height: auto; overflow: visible; }
+
+        .door .axis-label { fill: var(--muted); font-size: 11.5px; }
+
+        .door .side-label { fill: var(--ink-2); font-size: 12px; font-weight: 600; }
+
+        .door .grid { stroke: var(--line); stroke-width: 1; }
+
+        .door .baseline { stroke: var(--ink-2); stroke-width: 1; }
+
+        .door .hit { fill: transparent; cursor: crosshair; }
+
+        .door .hover-band { fill: var(--ink); opacity: 0; pointer-events: none; }
+
+        .door .bar { transform-box: fill-box; }
+
+        .door.animate .up { transform-origin: bottom; animation: grow .55s cubic-bezier(.2, .7, .2, 1) both; }
+
+        .door.animate .down { transform-origin: top; animation: grow .55s cubic-bezier(.2, .7, .2, 1) both; }
+
+        @keyframes grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+
+        .tooltip {
+            position: absolute;
+            pointer-events: none;
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 9px;
+            box-shadow: var(--shadow-pop);
+            padding: 10px 12px;
+            font-size: 12.5px;
+            min-width: 170px;
+            opacity: 0;
+            transition: opacity .08s;
+            z-index: 5;
+        }
+
+        .tooltip.show { opacity: 1; }
+
+        .tooltip .when { font-weight: 650; margin-bottom: 6px; }
+
+        .tooltip .row { display: flex; align-items: center; gap: 8px; }
+
+        .tooltip .row b { margin-left: auto; font-weight: 600; }
+
+        .tooltip hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
+
+        .door-table { display: none; max-height: 320px; overflow: auto; margin-top: 8px; }
+
+        .door-panel.as-table .door-wrap { display: none; }
+
+        .door-panel.as-table .door-table { display: block; }
+
+        .health {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            margin-top: 14px;
+            border: 1px solid var(--line);
+            border-radius: var(--r-panel);
+            background: var(--surface);
+            overflow: hidden;
+        }
+
+        .health a { display: grid; gap: 2px; padding: 12px 18px; text-decoration: none; border-right: 1px solid var(--line); }
+
+        .health a:last-child { border-right: 0; }
+
+        .health a:hover { background: var(--surface-2); }
+
+        .health .h-label { font-size: 12.5px; color: var(--ink-2); font-weight: 600; display: flex; gap: 6px; align-items: center; }
+
+        .health .h-value { font-size: 18px; font-weight: 650; }
+
+        .health .h-note { font-size: 12px; color: var(--muted); }
+
+        .health .warn .h-value { color: var(--bad); }
+
+        @media (max-width: 900px) { .health { grid-template-columns: 1fr 1fr; } .health a { border-bottom: 1px solid var(--line); } }
+
+        .below {
+            display: grid;
+            grid-template-columns: 1.25fr 1fr 1fr;
+            gap: 20px;
+            margin-top: 22px;
+        }
+
+        .below .panel { overflow: hidden; }
+
+        .below .section-title { padding: 18px 20px 0; }
+
+        .feed { list-style: none; margin: 0; padding: 4px 0 8px; max-height: 470px; overflow: hidden; }
+
+        .feed li {
+            display: grid;
+            grid-template-columns: 9px 1fr auto;
+            gap: 4px 12px;
+            align-items: center;
+            padding: 8px 20px;
+        }
+
+        .feed li.new { animation: slide-in .35s ease-out; }
+
+        @keyframes slide-in { from { opacity: 0; transform: translateY(-8px); background: var(--brass-wash); } to { opacity: 1; transform: none; } }
+
+        .feed .who { grid-column: 2 / 4; font-size: 12.5px; color: var(--muted); margin-top: -3px; }
+
+        .feed .when { font-size: 12px; color: var(--muted); }
+
+        .feed .domain { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+        @media (max-width: 1200px) {
+            .below { grid-template-columns: 1fr 1fr; }
+            .below .live { grid-column: 1 / -1; }
+        }
+
+        @media (max-width: 900px) {
+            .door-legend { grid-template-columns: 1fr 1fr; }
+            .door-legend .tools { grid-column: 1 / -1; }
+            .below { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body data-page="overview">
+<div class="shell">
+    <aside class="rail" id="rail"></aside>
+    <div class="main">
+        <header class="topbar" id="topbar"></header>
+        <main class="page">
+            <div class="page-head">
+                <div>
+                    <h1>Last 24 hours</h1>
+                    <p id="summary"></p>
+                </div>
+                <div class="actions">
+                    <div class="seg" role="group" aria-label="Time range">
+                        <button type="button" aria-pressed="false">1h</button>
+                        <button type="button" aria-pressed="true">24h</button>
+                        <button type="button" aria-pressed="false">7d</button>
+                        <button type="button" aria-pressed="false">30d</button>
+                        <button type="button" aria-pressed="false">1y</button>
+                        <button type="button" aria-pressed="false">Custom</button>
+                    </div>
+                </div>
+            </div>
+
+            <section class="panel door-panel" id="door-panel" aria-labelledby="door-title">
+                <h2 class="sr-only" id="door-title">Queries answered and turned away, every 15 minutes</h2>
+                <div class="door-legend" id="legend"></div>
+                <div class="door-wrap">
+                    <div class="door animate" id="door"></div>
+                    <div class="tooltip" id="tip" role="presentation"></div>
+                </div>
+                <div class="door-table" id="door-table"></div>
+            </section>
+
+            <section class="health" id="health" aria-label="Answer codes"></section>
+
+            <div class="below">
+                <section class="panel">
+                    <h2 class="section-title">Turned away most<a class="link" href="queries.html?result=blocked">All blocked queries</a></h2>
+                    <table class="table" id="top-blocked">
+                        <thead><tr><th>Domain and the list that matched</th><th class="num">Hits</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </section>
+
+                <section class="panel">
+                    <h2 class="section-title">Busiest devices<a class="link" href="clients.html">All devices</a></h2>
+                    <table class="table" id="top-clients">
+                        <thead><tr><th>Device</th><th class="num">Queries</th><th style="width:30%">Turned away</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </section>
+
+                <section class="panel live">
+                    <h2 class="section-title">Happening now<button class="btn small quiet" id="feed-toggle" type="button" style="margin-left:auto">Pause feed</button></h2>
+                    <ul class="feed" id="feed" aria-live="off"></ul>
+                </section>
+            </div>
+        </main>
+    </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const P = Porter;
+    const series = P.daySeries();
+    const keys = ["local", "cached", "resolved", "blocked"];
+    const sums = Object.fromEntries(keys.map(k => [k, series.reduce((s, b) => s + b[k], 0)]));
+    const total = keys.reduce((s, k) => s + sums[k], 0);
+    const clientCount = 10;
+
+    document.getElementById("summary").textContent =
+        `${P.fmt(total)} queries from ${clientCount} devices. ${P.fmt(sums.blocked)} were turned away, and the cache answered ${P.pct(sums.cached, total - sums.blocked)} of the rest.`;
+
+    // Legend doubles as the headline numbers, so identity is never color alone.
+    const names = { local: "Local", cached: "Cached", resolved: "Resolved", blocked: "Blocked" };
+    document.getElementById("legend").innerHTML = keys.map(k => `
+        <div class="item ${k}">
+            <span class="label"><span class="swatch" style="background:var(--s-${k})"></span>${names[k]}</span>
+            <span class="value">${P.fmt(sums[k])}</span>
+            <span class="share">${P.pct(sums[k], total)} of queries</span>
+        </div>`).join("") + `
+        <div class="tools"><button class="btn small" type="button" id="as-table" aria-pressed="false">Show as table</button></div>`;
+
+    document.getElementById("as-table").addEventListener("click", e => {
+        const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
+        e.currentTarget.setAttribute("aria-pressed", on);
+        e.currentTarget.textContent = on ? "Show as chart" : "Show as table";
+        document.getElementById("door-panel").classList.toggle("as-table", on);
+    });
+
+    // ----- The door: answered stacks up from the baseline, blocked hangs below it. -----
+    function drawDoor() {
+        const host = document.getElementById("door");
+        // Draw at the real pixel width so text stays legible on a phone.
+        const W = Math.max(320, host.clientWidth);
+        const narrow = W < 700;
+        const padL = narrow ? 40 : 92, padR = 8, padT = 10, padB = 26;
+        const up = series.map(b => b.local + b.cached + b.resolved);
+        const maxUp = Math.max(...up), maxDown = Math.max(...series.map(b => b.blocked));
+        const plotH = narrow ? 200 : 250;
+        const k = plotH / (maxUp + maxDown);
+        const base = padT + maxUp * k;
+        const H = padT + plotH + padB;
+        const slot = (W - padL - padR) / series.length;
+        const bw = Math.max(1.5, slot - (narrow ? 1 : 2));
+        const r = Math.min(3, bw / 2);
+
+        // Rounded only at the data end; flat against the baseline.
+        const topRounded = (x, y, w, h) => h < r ? `M${x},${y + h}V${y}H${x + w}V${y + h}Z` :
+            `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+        const bottomRounded = (x, y, w, h) => h < r ? `M${x},${y}V${y + h}H${x + w}V${y}Z` :
+            `M${x},${y}V${y + h - r}Q${x},${y + h} ${x + r},${y + h}H${x + w - r}Q${x + w},${y + h} ${x + w},${y + h - r}V${y}Z`;
+
+        let bars = "", hits = "", ticks = "";
+        series.forEach((b, i) => {
+            const x = padL + i * slot + 1;
+            const delay = (i * 5) + "ms";
+            let y = base;
+            const stack = ["local", "cached", "resolved"];
+            stack.forEach((s, j) => {
+                const h = b[s] * k;
+                const gap = j > 0 ? 2 : 0;
+                const segH = Math.max(0, h - gap);
+                y -= h;
+                const d = j === stack.length - 1 ? topRounded(x, y, bw, segH) : `M${x},${y}h${bw}v${segH}h${-bw}Z`;
+                bars += `<path class="bar up" style="animation-delay:${delay}" d="${d}" fill="var(--s-${s})"/>`;
+            });
+            const bh = b.blocked * k;
+            bars += `<path class="bar down" style="animation-delay:${delay}" d="${bottomRounded(x, base + 1.5, bw, Math.max(0, bh - 1.5))}" fill="var(--s-blocked)"/>`;
+            hits += `<rect class="hit" data-i="${i}" x="${padL + i * slot}" y="${padT}" width="${slot}" height="${plotH}"/>`;
+            if (b.t.getMinutes() === 0 && b.t.getHours() % (narrow ? 6 : 3) === 0) {
+                ticks += `<text class="axis-label" x="${x + bw / 2}" y="${H - 6}" text-anchor="middle">${P.hourLabel(b.t)}</text>`;
+            }
+        });
+
+        const step = maxUp > 1000 ? 500 : 200;
+        let grid = "";
+        for (let v = step; v < maxUp; v += step) {
+            const gy = base - v * k;
+            grid += `<line class="grid" x1="${padL}" x2="${W - padR}" y1="${gy}" y2="${gy}"/><text class="axis-label" x="${padL - 8}" y="${gy + 4}" text-anchor="end">${P.fmt(v)}</text>`;
+        }
+
+        host.innerHTML = `
+            <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Queries per 15 minutes over the last 24 hours. Answered queries stack above the line, blocked queries hang below it.">
+                ${grid}
+                ${narrow ? "" : `<text class="side-label" x="0" y="${padT + 12}">Let in</text>
+                <text class="side-label" x="0" y="${base + 16}" fill="var(--bad)">Turned</text>
+                <text class="side-label" x="0" y="${base + 31}" fill="var(--bad)">away</text>`}
+                <rect class="hover-band" id="band" y="${padT}" height="${plotH}" width="${slot}" rx="3"/>
+                ${bars}
+                <line class="baseline" x1="${padL}" x2="${W - padR}" y1="${base}" y2="${base}"/>
+                ${ticks}
+                ${hits}
+            </svg>`;
+
+        const tip = document.getElementById("tip");
+        const band = document.getElementById("band");
+        const svgEl = host.querySelector("svg");
+        host.querySelectorAll(".hit").forEach(rect => {
+            rect.addEventListener("mouseenter", () => {
+                const i = Number(rect.dataset.i), b = series[i];
+                const end = new Date(b.t.getTime() + 15 * 60000);
+                const t = b.local + b.cached + b.resolved + b.blocked;
+                tip.innerHTML = `
+                    <div class="when">${b.t.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} to ${end.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</div>
+                    ${["resolved", "cached", "local"].map(s => `<div class="row"><span class="swatch" style="background:var(--s-${s})"></span>${names[s]}<b>${P.fmt(b[s])}</b></div>`).join("")}
+                    <hr>
+                    <div class="row"><span class="swatch" style="background:var(--s-blocked)"></span>Blocked<b>${P.fmt(b.blocked)} (${P.pct(b.blocked, t)})</b></div>`;
+                band.setAttribute("x", rect.getAttribute("x"));
+                band.style.opacity = .06;
+                const box = svgEl.getBoundingClientRect();
+                const scale = box.width / W;
+                const px = (Number(rect.getAttribute("x")) + slot / 2) * scale;
+                tip.style.left = Math.min(box.width - 190, Math.max(0, px + 14)) + "px";
+                tip.style.top = "8px";
+                tip.classList.add("show");
+            });
+            rect.addEventListener("mouseleave", () => { tip.classList.remove("show"); band.style.opacity = 0; });
+            rect.addEventListener("click", () => {
+                const b = series[Number(rect.dataset.i)];
+                location.href = `queries.html?from=${b.t.getTime()}&to=${b.t.getTime() + 900000}`;
+            });
+        });
+    }
+    drawDoor();
+    setTimeout(() => document.getElementById("door").classList.remove("animate"), 1200);
+    let lastWidth = document.getElementById("door").clientWidth;
+    new ResizeObserver(() => {
+        const w = document.getElementById("door").clientWidth;
+        if (w !== lastWidth) { lastWidth = w; drawDoor(); }
+    }).observe(document.getElementById("door"));
+
+    // Hourly table view of the same data.
+    const hours = [];
+    for (let i = 0; i < series.length; i += 4) {
+        const chunk = series.slice(i, i + 4);
+        hours.push({ t: chunk[0].t, ...Object.fromEntries(keys.map(k => [k, chunk.reduce((s, b) => s + b[k], 0)])) });
+    }
+    document.getElementById("door-table").innerHTML = `
+        <table class="table"><thead><tr><th>Hour</th>${keys.map(k => `<th class="num">${names[k]}</th>`).join("")}</tr></thead>
+        <tbody>${hours.map(h => `<tr><td>${h.t.toLocaleTimeString("en-US", { hour: "numeric" })}</td>${keys.map(k => `<td class="num">${P.fmt(h[k])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+
+    // ----- Answer codes: the early warning for a broken forwarder -----
+    const codes = [
+        { label: "No error", n: Math.round(total * .903), q: "rcode=NoError" },
+        { label: "Name doesn't exist", n: Math.round(total * .081), q: "rcode=NxDomain", note: "Mostly typos and device probes" },
+        { label: "Server failure", n: Math.round(total * .012), q: "rcode=ServerFailure", warn: true, note: "Up from 0.2% yesterday. Quad9 timed out at 3:10 pm" },
+        { label: "Refused", n: Math.round(total * .003), q: "rcode=Refused", note: "Outside the recursion list" },
+        { label: "Dropped", n: 212, q: "rcode=Dropped", note: "Rate limited, Living room TV" },
+    ];
+    document.getElementById("health").innerHTML = codes.map(c => `
+        <a href="queries.html?${c.q}" class="${c.warn ? "warn" : ""}">
+            <span class="h-label">${c.warn ? `<span class="swatch" style="background:var(--bad)" title="Needs a look"></span>` : ""}${c.label}</span>
+            <span class="h-value">${P.pct(c.n, total)}</span>
+            <span class="h-note">${P.fmt(c.n)}${c.note ? `, ${c.note}` : ""}</span>
+        </a>`).join("");
+
+    // ----- Turned away most -----
+    const top = P.blockedDomains.slice().sort((a, b) => b.w - a.w).slice(0, 7);
+    document.querySelector("#top-blocked tbody").innerHTML = top.map(b => `
+        <tr>
+            <td>${P.domainHtml(b.d)}<div class="client-ip">${P.esc(P.listById(b.list).name)}</div></td>
+            <td class="num">${P.fmt(Math.round(b.w * sums.blocked / 140))}</td>
+            <td style="width:1%"><div class="row-actions"><button class="btn small good" type="button" data-allow="${P.esc(b.d)}">Allow</button></div></td>
+        </tr>`).join("");
+    document.querySelectorAll("[data-allow]").forEach(btn => btn.addEventListener("click", () => {
+        const d = btn.dataset.allow;
+        btn.closest("tr").style.opacity = .4;
+        P.toast(`Allowed ${d} for everyone`, "Undo", () => { btn.closest("tr").style.opacity = 1; });
+    }));
+
+    // ----- Busiest devices -----
+    const busiest = P.clients.slice().sort((a, b) => b.w - a.w).slice(0, 7);
+    const totalW = P.clients.reduce((s, c) => s + c.w, 0);
+    document.querySelector("#top-clients tbody").innerHTML = busiest.map(c => {
+        const q = Math.round(total * c.w / totalW);
+        const share = c.group === "iot" ? 0.3 + P.rand() * 0.15 : 0.1 + P.rand() * 0.08;
+        return `
+        <tr>
+            <td><a class="client-name" href="client.html?id=${c.id}">${P.esc(c.name)}</a><div class="client-ip">${c.ip}</div></td>
+            <td class="num">${P.fmt(q)}</td>
+            <td><div class="share"><div class="track"><span style="width:${share * 100}%;background:var(--s-blocked)"></span></div><span class="muted">${(share * 100).toFixed(0)}%</span></div></td>
+        </tr>`;
+    }).join("");
+
+    // ----- Happening now -----
+    const feed = document.getElementById("feed");
+    const row = (q, isNew) => `
+        <li class="${isNew ? "new" : ""}">
+            <span class="swatch" style="background:${P.resultMeta[q.result].color}" title="${P.resultMeta[q.result].label}"></span>
+            ${P.domainHtml(q.domain)}
+            <span class="when">${q.result === "blocked" ? `<span class="chip blocked">Blocked</span>` : P.resultMeta[q.result].label}</span>
+            <span class="who">${P.esc(q.client.name)}${q.result === "blocked" ? `, ${P.esc(q.list.name)}` : q.result === "resolved" ? `, ${q.ms} ms` : ""}</span>
+        </li>`;
+    feed.innerHTML = P.recentQueries(12).map(q => row(q, false)).join("");
+    let live = true;
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setInterval(() => {
+        if (!live) return;
+        feed.insertAdjacentHTML("afterbegin", row(P.makeQuery(Date.now()), !reduce));
+        while (feed.children.length > 14) feed.lastElementChild.remove();
+    }, 1600);
+    document.getElementById("feed-toggle").addEventListener("click", e => {
+        live = !live;
+        e.currentTarget.textContent = live ? "Pause feed" : "Resume feed";
+    });
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Zones | Porter</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js"></script>
+    <style>
+        .zones-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; align-items: start; }
+
+        .zone-list { padding: 8px; position: sticky; top: 86px; }
+
+        .zl-tools { display: flex; gap: 6px; padding: 4px 4px 8px; }
+
+        .zl-tools .input { flex: 1; min-width: 0; padding: 6px 9px; }
+
+        .bulk { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 8px 4px; border-top: 1px solid var(--line); margin-top: 6px; font-weight: 600; font-size: 13px; }
+
+        .zone-list label.zsel { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 8px; cursor: pointer; }
+
+        .zone-list label.zsel:hover { background: var(--surface-2); }
+
+        .zone-list label.zsel input { width: 16px; height: 16px; accent-color: var(--primary); }
+
+        .zone-list a { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 10px 12px; border-radius: 8px; text-decoration: none; }
+
+        .zone-list a:hover { background: var(--surface-2); }
+
+        .zone-list a[aria-current="true"] { background: var(--brass-wash); }
+
+        .zone-list .zn { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+
+        .zone-list .zt { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); }
+
+        .zone-list .zc { font-size: 12.5px; color: var(--muted); }
+
+        .zone-list a.off .zn { color: var(--muted); text-decoration: line-through; }
+
+        .zone-head { display: flex; align-items: center; gap: 10px; padding: 18px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+
+        .zone-head h2 { margin: 0; font-size: 20px; letter-spacing: -.01em; }
+
+        .zone-head .actions { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+
+        .zone-tools { display: flex; gap: 10px; padding: 12px 20px; align-items: center; flex-wrap: wrap; }
+
+        .zone-tools .input { width: 220px; }
+
+        .records td.data { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+
+        .records td.rname { font-weight: 600; }
+
+        .records .apex { color: var(--muted); font-weight: 400; }
+
+        .records .type { font-weight: 650; font-size: 12.5px; }
+
+        .records .comment { font-family: var(--font); font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+        .records tr.off td:not(:last-child) { opacity: .45; }
+
+        .records tr.added td { animation: flash 1.2s ease-out; }
+
+        @keyframes flash { from { background: var(--brass-wash); } }
+
+        .rec-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; align-items: start; }
+
+        .rec-fields .wide { grid-column: 1 / -1; }
+
+        .opt-group { display: grid; gap: 12px; padding-bottom: 6px; }
+
+        .opt-group h3 { margin: 0; font-size: 14px; }
+
+        .radio-row { display: flex; gap: 14px; flex-wrap: wrap; }
+
+        .radio-row label { display: flex; gap: 6px; align-items: center; }
+
+        @media (max-width: 1000px) {
+            .zones-layout { grid-template-columns: 1fr; }
+            .zone-list { position: static; }
+            #zone-items { display: flex; overflow-x: auto; }
+            .rec-fields { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body data-page="zones">
+<div class="shell">
+    <aside class="rail" id="rail"></aside>
+    <div class="main">
+        <header class="topbar" id="topbar"></header>
+        <main class="page">
+            <div class="page-head">
+                <div>
+                    <h1>Zones</h1>
+                    <p>Names this server answers for itself, like your .home hosts. Everything else is resolved on the internet.</p>
+                </div>
+                <div class="actions">
+                    <button class="btn" type="button" id="import-zone">Import a zone file</button>
+                    <button class="btn primary" type="button" id="new-zone">Add zone</button>
+                </div>
+            </div>
+
+            <div class="zones-layout">
+                <div class="panel zone-list">
+                    <div class="zl-tools">
+                        <label class="sr-only" for="zfilter">Filter zones</label>
+                        <input class="input" id="zfilter" type="search" placeholder="Filter zones">
+                        <button class="btn small quiet" type="button" id="select-mode" aria-pressed="false">Select</button>
+                    </div>
+                    <nav id="zone-items" aria-label="Zones"></nav>
+                    <div class="bulk" id="bulk" hidden><span id="bulk-count">0 selected</span><button class="btn small bad" type="button" id="bulk-delete">Delete</button></div>
+                </div>
+                <section class="panel" style="overflow:hidden">
+                    <div class="zone-head" id="zone-head"></div>
+                    <div class="zone-tools">
+                        <label class="sr-only" for="rfilter">Filter records</label>
+                        <input class="input" id="rfilter" type="search" placeholder="Filter records">
+                        <div class="filter-chips" id="types" role="group" aria-label="Record type"></div>
+                        <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-left:auto"><input type="checkbox" class="switch" id="show-dnssec"> DNSSEC records</label>
+                        <button class="btn primary" type="button" id="add-record">Add record</button>
+                    </div>
+                    <table class="table records">
+                        <thead><tr>
+                            <th style="width:26%"><button class="th-sort" data-sort="name" type="button" aria-sort="ascending">Name</button></th>
+                            <th style="width:90px"><button class="th-sort" data-sort="type" type="button">Type</button></th>
+                            <th style="width:80px" class="num">TTL</th>
+                            <th>Value</th>
+                            <th style="width:1%"><span class="sr-only">Actions</span></th>
+                        </tr></thead>
+                        <tbody id="records"></tbody>
+                    </table>
+                </section>
+            </div>
+        </main>
+    </div>
+</div>
+
+<aside class="sheet" id="record-sheet" role="dialog" aria-modal="true" aria-labelledby="rec-title">
+    <header><h2 id="rec-title">Add record</h2><button class="btn small quiet" type="button" data-close>Close</button></header>
+    <form class="sheet-body" id="rec-form">
+        <div class="rec-fields">
+            <div class="field"><label for="r-name">Name</label><input class="input" id="r-name" placeholder="@ for the zone itself"><span class="hint" id="r-fqdn"></span></div>
+            <div class="field"><label for="r-type">Type</label><select class="input" id="r-type"></select></div>
+            <div class="field"><label for="r-ttl">TTL</label><input class="input" id="r-ttl" value="3600"><span class="hint">Seconds.</span></div>
+            <div class="field"><label for="r-expiry">Delete automatically after</label><select class="input" id="r-expiry"><option value="">Never</option><option>1 hour</option><option>1 day</option><option>7 days</option></select></div>
+        </div>
+        <div class="rec-fields" id="type-fields"></div>
+        <div class="field"><label for="r-comment">Comment</label><input class="input" id="r-comment" placeholder="Why this record exists"></div>
+        <label style="display:flex;gap:10px;align-items:center"><input type="checkbox" class="switch" id="r-on" checked> Answer with this record</label>
+    </form>
+    <footer><button class="btn quiet" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="r-save">Add record</button></footer>
+</aside>
+
+<aside class="sheet" id="options-sheet" role="dialog" aria-modal="true" aria-labelledby="opt-title">
+    <header><h2 id="opt-title">Zone options</h2><button class="btn small quiet" type="button" data-close>Close</button></header>
+    <form class="sheet-body">
+        <div class="opt-group">
+            <h3>Who may query</h3>
+            <div class="radio-row"><label><input type="radio" name="qa" checked> Anyone this server answers</label><label><input type="radio" name="qa"> Only the LAN</label><label><input type="radio" name="qa"> Only these</label></div>
+        </div>
+        <div class="opt-group">
+            <h3>Zone transfer</h3>
+            <div class="radio-row"><label><input type="radio" name="zt" checked> Nobody</label><label><input type="radio" name="zt"> Name servers in the zone</label><label><input type="radio" name="zt"> Only these</label></div>
+            <div class="field"><label for="zt-tsig">Require a TSIG key</label><select class="input" id="zt-tsig"><option>No key</option><option>secondary-ns</option></select></div>
+        </div>
+        <div class="opt-group">
+            <h3>Notify secondaries of changes</h3>
+            <div class="radio-row"><label><input type="radio" name="nt"> Off</label><label><input type="radio" name="nt" checked> Name servers in the zone</label><label><input type="radio" name="nt"> These servers</label></div>
+        </div>
+        <div class="opt-group">
+            <h3>Dynamic updates</h3>
+            <p class="muted" style="margin:0;font-size:13px">Lets DHCP and tools like certbot add records. Porter's own DHCP updates this zone without needing this.</p>
+            <div class="radio-row"><label><input type="radio" name="du" checked> Nobody</label><label><input type="radio" name="du"> These addresses</label><label><input type="radio" name="du"> Anyone with a TSIG key</label></div>
+            <div class="field"><label>Who may change what</label>
+                <div class="kv" style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:8px"><input class="input" value="acme-update" aria-label="TSIG key"><input class="input" value="_acme-challenge.*" aria-label="Names"><input class="input" value="TXT" aria-label="Types"><button class="btn small quiet" type="button">Remove</button></div>
+                <div><button class="btn small" type="button">Add a rule</button></div>
+            </div>
+        </div>
+    </form>
+    <footer><button class="btn quiet" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="opt-save">Save options</button></footer>
+</aside>
+
+<aside class="sheet" id="dnssec-sheet" role="dialog" aria-modal="true" aria-labelledby="ds-title">
+    <header><h2 id="ds-title">Sign zone</h2><button class="btn small quiet" type="button" data-close>Close</button></header>
+    <form class="sheet-body">
+        <p class="muted" style="margin:0">Signing lets resolvers prove answers came from you. For a zone only your LAN uses, it mostly matters if devices validate DNSSEC themselves.</p>
+        <div class="rec-fields">
+            <div class="field"><label for="ds-alg">Algorithm</label><select class="input" id="ds-alg"><option selected>ECDSA P-256 with SHA-256</option><option>Ed25519</option><option>RSA with SHA-256</option></select></div>
+            <div class="field"><label for="ds-nx">Proof of nonexistence</label><select class="input" id="ds-nx"><option selected>NSEC3, 0 iterations</option><option>NSEC</option></select></div>
+            <div class="field"><label for="ds-roll">Roll the signing key every</label><select class="input" id="ds-roll"><option>30 days</option><option selected>90 days</option><option>Never</option></select></div>
+            <div class="field"><label for="ds-ttl">DNSKEY TTL</label><input class="input" id="ds-ttl" value="3600"></div>
+        </div>
+        <details class="more"><summary>Use your own keys</summary><div class="field"><label for="ds-pem">Key signing key, PEM</label><textarea class="input" id="ds-pem" rows="5" style="font-family:var(--mono);font-size:12px" placeholder="-----BEGIN PRIVATE KEY-----"></textarea></div></details>
+    </form>
+    <footer><button class="btn quiet" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="ds-sign">Sign zone</button></footer>
+</aside>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const P = Porter;
+    // Record: [name, type, ttl, value, comment, on]
+    const zones = {
+        "home": { type: "Primary", on: true, signed: false, serial: 2026111804, records: [
+            ["@", "SOA", 900, "dns.core.home. hostadmin.home. 2026111804 900 300 604800 900", "", true],
+            ["@", "NS", 3600, "dns.core.home.", "", true],
+            ["web", "A", 3600, "192.168.1.10", "VM on the Proxmox host", true],
+            ["peakpenguin", "CNAME", 3600, "web.home.", "", true],
+            ["printer", "A", 3600, "192.168.1.80", "", true],
+            ["nas", "A", 3600, "192.168.1.5", "", true],
+            ["nas", "AAAA", 3600, "fd00:1::5", "", true],
+            ["tv", "A", 300, "192.168.1.61", "Added by DHCP", true],
+            ["oldnas", "A", 3600, "192.168.1.6", "Retired, kept for a week", false],
+            ["_ipp._tcp", "SRV", 3600, "0 0 631 printer.home.", "", true],
+            ["@", "MX", 3600, "10 mail.walljm.com.", "", true],
+        ]},
+        "core.home": { type: "Primary", on: true, signed: true, serial: 2026111201, records: [
+            ["@", "SOA", 900, "dns.core.home. hostadmin.home. 2026111201 900 300 604800 900", "", true],
+            ["@", "NS", 3600, "dns.core.home.", "", true],
+            ["@", "A", 3600, "192.168.1.2", "", true],
+            ["dns", "A", 3600, "192.168.1.2", "", true],
+            ["ca", "A", 3600, "192.168.1.2", "step-ca", true],
+            ["grafana", "CNAME", 3600, "core.home.", "", true],
+            ["keycloak", "CNAME", 3600, "core.home.", "", true],
+            ["@", "CAA", 3600, "0 issue \"ca.core.home\"", "Only step-ca may issue", true],
+            ["@", "HTTPS", 3600, "1 . alpn=\"h2,h3\"", "", true],
+            ["@", "DNSKEY", 3600, "257 3 13 mdsswUyr3DPW132mOi8V9xESWE8jTo0d…", "", true],
+            ["@", "RRSIG", 3600, "SOA 13 2 900 20261202 20261118 32014 core.home. …", "", true],
+        ]},
+        "1.168.192.in-addr.arpa": { type: "Primary", on: true, signed: false, serial: 2026111804, records: [
+            ["@", "SOA", 900, "dns.core.home. hostadmin.home. 2026111804 900 300 604800 900", "", true],
+            ["@", "NS", 3600, "dns.core.home.", "", true],
+            ["2", "PTR", 3600, "core.home.", "", true],
+            ["10", "PTR", 3600, "web.home.", "", true],
+            ["61", "PTR", 300, "tv.home.", "Added by DHCP", true],
+        ]},
+        "walljm.com": { type: "Forwarder", on: true, signed: false, serial: 0, records: [
+            ["@", "FWD", 0, "Cloudflare (1.1.1.1) over HTTPS", "Split horizon: public answers for the LAN", true],
+        ]},
+        "lab.walljm.com": { type: "Secondary", on: true, signed: false, serial: 2026111702, sync: "Synced 4 min ago from 192.168.1.5", records: [
+            ["@", "SOA", 900, "ns1.lab.walljm.com. admin.walljm.com. 2026111702 900 300 604800 900", "", true],
+            ["@", "NS", 3600, "ns1.lab.walljm.com.", "", true],
+            ["proxmox", "A", 3600, "10.20.0.2", "", true],
+            ["k3s", "A", 3600, "10.20.0.10", "", true],
+        ]},
+        "corp.example": { type: "Stub", on: false, signed: false, serial: 0, sync: "Last refresh failed: no answer from 10.8.0.1", records: [
+            ["@", "NS", 3600, "ns1.corp.example.", "", true],
+        ]},
+    };
+    const dnssecTypes = ["DNSKEY", "RRSIG", "NSEC", "NSEC3", "NSEC3PARAM", "DS"];
+    const params = new URLSearchParams(location.search);
+    let current = zones[params.get("zone")] ? params.get("zone") : "home";
+    let typeFilter = params.get("type") || "";
+    let sort = { key: "name", dir: 1 };
+    let editIdx = -1;
+    let flash = -1;
+
+    function sync() {
+        const p = new URLSearchParams({ zone: current });
+        if (typeFilter) p.set("type", typeFilter);
+        history.replaceState(null, "", "?" + p);
+    }
+
+    // ----- Type-specific fields for the record editor -----
+    const fieldsFor = {
+        A: [["Address", "192.168.1.x"]], AAAA: [["Address", "fd00::1"]], CNAME: [["Points to", "host.home."]], PTR: [["Host name", "host.home."]], NS: [["Name server", "ns.home."], ["Glue addresses", "optional"]],
+        MX: [["Priority", "10"], ["Mail server", "mail.example."]], TXT: [["Text", "v=spf1 -all", "wide"]],
+        SRV: [["Priority", "0"], ["Weight", "0"], ["Port", "631"], ["Target", "printer.home."]],
+        CAA: [["Flags", "0"], ["Tag", "issue"], ["Value", "ca.core.home", "wide"]],
+        HTTPS: [["Priority", "1"], ["Target", ". for the same name"], ["Parameters", "alpn=h2,h3 ipv4hint=192.168.1.2", "wide"]],
+        SVCB: [["Priority", "1"], ["Target", "svc.home."], ["Parameters", "alpn=dot port=853", "wide"]],
+        TLSA: [["Usage", "3, domain-issued cert"], ["Selector", "1, public key"], ["Matching", "1, SHA-256"], ["Data", "5F9525…", "wide"]],
+        SSHFP: [["Algorithm", "4, Ed25519"], ["Fingerprint type", "2, SHA-256"], ["Fingerprint", "", "wide"]],
+        DS: [["Key tag", "32014"], ["Algorithm", "13, ECDSA P-256"], ["Digest type", "2, SHA-256"], ["Digest", "", "wide"]],
+        NAPTR: [["Order", "100"], ["Preference", "10"], ["Flags", "S"], ["Services", "SIP+D2U"], ["Regular expression", ""], ["Replacement", "_sip._udp.home."]],
+        URI: [["Priority", "10"], ["Weight", "1"], ["URI", "https://…", "wide"]],
+        RP: [["Mailbox", "admin.home."], ["TXT record", "info.home."]],
+        SOA: [["Primary name server", "dns.core.home."], ["Responsible person", "hostadmin.home."], ["Serial", ""], ["Refresh", "900"], ["Retry", "300"], ["Expire", "604800"], ["Minimum", "900"]],
+        FWD: [["Forward to", "1.1.1.1 or a DoH URL"], ["Protocol", "HTTPS"], ["Proxy", "none"], ["DNSSEC validation", "on"]],
+        APP: [["App", "Auto PTR"], ["Class", "AutoPtr.App"], ["Settings", "{}", "wide"]],
+        Other: [["Type number", "65280"], ["Data, hex", "", "wide"]],
+    };
+    const types = Object.keys(fieldsFor);
+    document.getElementById("r-type").innerHTML = types.map(t => `<option>${t}</option>`).join("");
+
+    function renderTypeFields(type, value = "") {
+        const parts = value ? (fieldsFor[type].length > 1 ? value.split(" ") : [value]) : [];
+        document.getElementById("type-fields").innerHTML = fieldsFor[type].map(([label, ph, wide], i) => {
+            const v = i === fieldsFor[type].length - 1 ? parts.slice(i).join(" ") : (parts[i] || "");
+            return `<div class="field ${wide ? "wide" : ""}"><label for="tf-${i}">${label}</label><input class="input" id="tf-${i}" placeholder="${P.esc(ph)}" value="${P.esc(v)}"></div>`;
+        }).join("");
+    }
+    const nameIn = document.getElementById("r-name");
+    function showFqdn() { const n = nameIn.value.trim(); document.getElementById("r-fqdn").textContent = n ? (n === "@" ? current : `${n}.${current}`) : ""; }
+    nameIn.addEventListener("input", showFqdn);
+    document.getElementById("r-type").addEventListener("change", e => renderTypeFields(e.target.value));
+
+    function openRecord(idx) {
+        editIdx = idx;
+        const r = idx >= 0 ? zones[current].records[idx] : ["", "A", 3600, "", "", true];
+        document.getElementById("rec-title").textContent = idx >= 0 ? `Edit ${r[1]} record` : "Add record";
+        document.getElementById("r-save").textContent = idx >= 0 ? "Save record" : "Add record";
+        nameIn.value = r[0];
+        document.getElementById("r-type").value = types.includes(r[1]) ? r[1] : "A";
+        document.getElementById("r-ttl").value = r[2];
+        document.getElementById("r-comment").value = r[4];
+        document.getElementById("r-on").checked = r[5];
+        renderTypeFields(document.getElementById("r-type").value, r[3]);
+        showFqdn();
+        P.openSheet("record-sheet");
+        nameIn.focus();
+    }
+    function saveRecord() {
+        const type = document.getElementById("r-type").value;
+        const value = [...document.querySelectorAll("#type-fields input")].map(i => i.value.trim()).filter(Boolean).join(" ");
+        const name = nameIn.value.trim() || "@";
+        if (!value) { document.getElementById("tf-0").focus(); return; }
+        const rec = [name, type, Number(document.getElementById("r-ttl").value) || 3600, value, document.getElementById("r-comment").value, document.getElementById("r-on").checked];
+        const z = zones[current];
+        if (editIdx >= 0) z.records[editIdx] = rec; else z.records.push(rec);
+        flash = editIdx >= 0 ? editIdx : z.records.length - 1;
+        z.serial++;
+        P.closeSheets();
+        render();
+        P.toast(`${editIdx >= 0 ? "Saved" : "Added"} ${type} record for ${name === "@" ? current : name + "." + current}`);
+    }
+    document.getElementById("r-save").addEventListener("click", saveRecord);
+    document.getElementById("rec-form").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); saveRecord(); } });
+
+    // ----- Zone list and header -----
+    let selecting = false;
+    const selected = new Set();
+    function renderList() {
+        const needle = document.getElementById("zfilter").value.toLowerCase();
+        const entries = Object.entries(zones).filter(([name]) => !needle || name.includes(needle));
+        const sub = z => `${z.type}${z.signed ? ", signed" : ""}${z.on ? "" : ", off"}${z.sync && z.sync.startsWith("Last refresh failed") ? ", sync failing" : ""}`;
+        document.getElementById("zone-items").innerHTML = entries.map(([name, z]) => selecting
+            ? `<label class="zsel"><input type="checkbox" data-sel="${P.esc(name)}" ${selected.has(name) ? "checked" : ""}><span><span class="zn" style="display:block">${P.esc(name)}</span><span class="zt">${sub(z)}</span></span></label>`
+            : `<a href="?zone=${encodeURIComponent(name)}" data-z="${P.esc(name)}" aria-current="${name === current}" class="${z.on ? "" : "off"}">
+                <span class="zn">${P.esc(name)}</span><span class="zc">${z.records.filter(r => !dnssecTypes.includes(r[1])).length}</span>
+                <span class="zt">${sub(z)}</span>
+            </a>`).join("") || `<p class="muted" style="padding:8px 12px;margin:0">No zones match.</p>`;
+        document.querySelectorAll("#zone-items a").forEach(a => a.addEventListener("click", e => {
+            e.preventDefault(); current = a.dataset.z; typeFilter = ""; sync(); render();
+        }));
+        document.querySelectorAll("[data-sel]").forEach(cb => cb.addEventListener("change", () => {
+            if (cb.checked) selected.add(cb.dataset.sel); else selected.delete(cb.dataset.sel);
+            updateBulk();
+        }));
+        updateBulk();
+    }
+    function updateBulk() {
+        document.getElementById("bulk").hidden = !selecting;
+        document.getElementById("bulk-count").textContent = `${selected.size} selected`;
+        document.getElementById("bulk-delete").disabled = !selected.size;
+    }
+    document.getElementById("zfilter").addEventListener("input", renderList);
+    document.getElementById("select-mode").addEventListener("click", e => {
+        selecting = !selecting;
+        selected.clear();
+        e.currentTarget.setAttribute("aria-pressed", selecting);
+        e.currentTarget.textContent = selecting ? "Done" : "Select";
+        renderList();
+    });
+    document.getElementById("bulk-delete").addEventListener("click", () => {
+        const gone = [...selected].map(n => [n, zones[n]]);
+        gone.forEach(([n]) => delete zones[n]);
+        selected.clear();
+        if (!zones[current]) current = Object.keys(zones)[0];
+        sync(); render();
+        P.toast(`Deleted ${gone.length} ${gone.length === 1 ? "zone" : "zones"}`, "Undo", () => { gone.forEach(([n, z]) => zones[n] = z); render(); });
+    });
+
+    function renderHead() {
+        const z = zones[current];
+        document.getElementById("zone-head").innerHTML = `
+            <h2>${P.esc(current)}</h2>
+            <span class="chip">${z.type}</span>
+            ${z.signed ? `<span class="chip good">Signed</span>` : ""}
+            ${z.type === "Primary" || z.type === "Secondary" ? `<span class="muted" style="font-size:13px">Serial ${z.serial}</span>` : ""}
+            ${z.sync ? `<span class="chip ${z.sync.startsWith("Last refresh failed") ? "blocked" : "good"}">${P.esc(z.sync)}</span>` : ""}
+            <div class="actions">
+                <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" class="switch" id="zone-on" ${z.on ? "checked" : ""}> Answering</label>
+                <button class="btn small" type="button" id="zone-options">Options</button>
+                <div class="menu-wrap"><button class="btn small" type="button" id="dnssec-btn" aria-haspopup="true" aria-expanded="false">DNSSEC</button>
+                    <div class="popover" role="menu" id="dnssec-menu">${z.signed
+                        ? `<button class="item" role="menuitem" data-act="ds">View DS records<span>For the parent zone</span></button><button class="item" role="menuitem" data-act="keys">Keys and rollover</button><button class="item" role="menuitem" data-act="nsec">Switch to NSEC</button><hr><button class="item danger" role="menuitem" data-act="unsign">Unsign zone</button>`
+                        : `<button class="item" role="menuitem" data-act="sign">Sign zone</button>`}</div></div>
+                <div class="menu-wrap"><button class="btn small quiet" type="button" id="more-btn" aria-haspopup="true" aria-expanded="false">More</button>
+                    <div class="popover" role="menu" id="more-menu">
+                        ${z.sync ? `<button class="item" role="menuitem" data-act="resync">Resync now<span>Fetch the whole zone again</span></button><hr>` : ""}
+                        <button class="item" role="menuitem" data-act="file">Edit as zone file</button>
+                        <button class="item" role="menuitem" data-act="import">Import records</button>
+                        <button class="item" role="menuitem" data-act="export">Export zone file</button>
+                        <button class="item" role="menuitem" data-act="clone">Clone to a new zone</button>
+                        <button class="item" role="menuitem" data-act="convert">Convert type<span>${z.type === "Primary" ? "to Forwarder" : "to Primary"}</span></button>
+                        <hr>
+                        <button class="item danger" role="menuitem" data-act="delete">Delete zone</button>
+                    </div></div>
+            </div>`;
+        P.menu(document.getElementById("dnssec-btn"), document.getElementById("dnssec-menu"));
+        P.menu(document.getElementById("more-btn"), document.getElementById("more-menu"));
+        document.getElementById("zone-on").addEventListener("change", e => { z.on = e.target.checked; renderList(); P.toast(`${current} ${z.on ? "is answering again" : "stopped answering; queries for it go to the internet"}`); });
+        document.getElementById("zone-options").addEventListener("click", () => P.openSheet("options-sheet"));
+        document.querySelectorAll("#zone-head [data-act]").forEach(b => b.addEventListener("click", () => zoneAction(b.dataset.act)));
+    }
+
+    function zoneAction(act) {
+        const z = zones[current];
+        if (act === "sign") return P.openSheet("dnssec-sheet");
+        if (act === "delete") {
+            const name = current, gone = z;
+            delete zones[name];
+            current = Object.keys(zones)[0];
+            sync(); render();
+            return P.toast(`Deleted ${name}`, "Undo", () => { zones[name] = gone; current = name; sync(); render(); });
+        }
+        if (act === "resync") { z.sync = "Synced just now"; render(); return P.toast(`${current} transferred again from its primary`); }
+        const msg = { ds:"Shows the DS records to give your registrar", keys: "Opens key list: signing keys, rollover dates, and DNSKEY TTL", nsec: "Switched to NSEC", unsign: "Unsigned " + current, file: "Opens the zone in a text editor, checked on save", import: "Opens a box to paste records in zone file format", export: `Downloaded ${current}.zone`, clone: "Asks for the new zone's name", convert: "Converted" };
+        P.toast(msg[act]);
+    }
+
+    // ----- Records -----
+    function render() {
+        renderList();
+        renderHead();
+        const z = zones[current];
+        const showDnssec = document.getElementById("show-dnssec").checked;
+        const visible = z.records.map((r, i) => [r, i]).filter(([r]) => showDnssec || !dnssecTypes.includes(r[1]));
+        const presentTypes = [...new Set(visible.map(([r]) => r[1]))];
+        if (typeFilter && !presentTypes.includes(typeFilter)) typeFilter = "";
+        document.getElementById("types").innerHTML = [["", "All"]].concat(presentTypes.map(t => [t, t]))
+            .map(([v, l]) => `<button type="button" data-t="${v}" aria-pressed="${typeFilter === v}">${l}</button>`).join("");
+        document.querySelectorAll("#types button").forEach(b => b.addEventListener("click", () => { typeFilter = b.dataset.t; sync(); render(); }));
+
+        const needle = document.getElementById("rfilter").value.toLowerCase();
+        const rows = visible
+            .filter(([r]) => (!typeFilter || r[1] === typeFilter) && (!needle || r.join(" ").toLowerCase().includes(needle)))
+            .sort(([a], [b]) => sort.dir * (sort.key === "type" ? a[1].localeCompare(b[1]) : (a[0] === "@" ? "" : a[0]).localeCompare(b[0] === "@" ? "" : b[0])));
+        const copy = z.type === "Secondary" || z.type === "Stub";
+        const addBtn = document.getElementById("add-record");
+        addBtn.disabled = copy;
+        addBtn.title = copy ? "Records in a secondary or stub zone come from its primary" : "";
+        const readOnly = r => copy || r[1] === "SOA" || dnssecTypes.includes(r[1]);
+
+        document.getElementById("records").innerHTML = rows.map(([r, i]) => {
+            const fq = r[0] === "@" ? `<span class="apex">${P.esc(current)}</span>` : `${P.esc(r[0])}<span class="apex">.${P.esc(current)}</span>`;
+            return `
+                <tr class="${r[5] ? "" : "off"} ${i === flash ? "added" : ""}">
+                    <td class="rname">${fq}${r[5] ? "" : ` <span class="chip">Off</span>`}</td>
+                    <td class="type">${r[1]}</td>
+                    <td class="num muted">${r[2] || ""}</td>
+                    <td class="data">${P.esc(r[3])}${r[4] ? `<div class="comment">${P.esc(r[4])}</div>` : ""}</td>
+                    <td><div class="row-actions">${readOnly(r) ? (r[1] === "SOA" && !copy ?`<button class="btn small quiet" type="button" data-edit="${i}">Edit</button>` : "") :
+                        `<button class="btn small quiet" type="button" data-edit="${i}">Edit</button>
+                         <button class="btn small quiet" type="button" data-toggle="${i}">${r[5] ? "Turn off" : "Turn on"}</button>
+                         <button class="btn small quiet bad" type="button" data-del="${i}">Delete</button>`}</div></td>
+                </tr>`;
+        }).join("") || `<tr><td colspan="5" class="muted" style="padding:28px;text-align:center">No records match. Clear the filter, or add one with N.</td></tr>`;
+        flash = -1;
+
+        document.querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => openRecord(Number(b.dataset.edit))));
+        document.querySelectorAll("[data-toggle]").forEach(b => b.addEventListener("click", () => { const r = z.records[Number(b.dataset.toggle)]; r[5] = !r[5]; z.serial++; render(); P.toast(`${r[0]} ${r[1]} turned ${r[5] ? "on" : "off"}`); }));
+        document.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", () => {
+            const i = Number(b.dataset.del);
+            const [gone] = z.records.splice(i, 1);
+            render();
+            P.toast(`Deleted ${gone[0]} ${gone[1]}`, "Undo", () => { z.records.splice(i, 0, gone); render(); });
+        }));
+        document.querySelectorAll(".th-sort").forEach(b => b.setAttribute("aria-sort", b.dataset.sort === sort.key ? (sort.dir > 0 ? "ascending" : "descending") : "none"));
+    }
+
+    document.querySelectorAll(".th-sort").forEach(b => b.addEventListener("click", () => { sort = { key: b.dataset.sort, dir: sort.key === b.dataset.sort ? -sort.dir : 1 }; render(); }));
+    document.getElementById("add-record").addEventListener("click", () => openRecord(-1));
+    document.getElementById("rfilter").addEventListener("input", render);
+    document.getElementById("show-dnssec").addEventListener("change", render);
+    document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", P.closeSheets));
+    document.getElementById("opt-save").addEventListener("click", () => { P.closeSheets(); P.toast("Zone options saved"); });
+    document.getElementById("ds-sign").addEventListener("click", () => { zones[current].signed = true; P.closeSheets(); render(); P.toast(`${current} signed. Give the DS record to the parent zone to finish the chain.`); });
+    document.getElementById("new-zone").addEventListener("click", () => P.toast("Asks for the zone name, then Primary, Secondary, Stub, or Forwarder"));
+    document.getElementById("import-zone").addEventListener("click", () => P.toast("Opens a box to paste or upload a zone file"));
+    document.addEventListener("keydown", e => {
+        if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || e.metaKey || e.ctrlKey || document.querySelector(".sheet.open")) return;
+        if (e.key === "n") { e.preventDefault(); openRecord(-1); }
+    });
+
+    sync();
+    render();
+});
+</script>
+</body>
+</html>

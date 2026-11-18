@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Queries | Porter</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js"></script>
+    <style>
+        .filters {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            flex-wrap: wrap;
+            margin-bottom: 14px;
+        }
+
+        .filters .grow { flex: 1; min-width: 240px; max-width: 420px; position: relative; }
+
+        .filters .grow .input { width: 100%; padding-left: 34px; }
+
+        .filters .grow svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+
+        .more-filters { align-items: end; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-panel); }
+
+        .more-filters .field label { font-size: 12.5px; color: var(--ink-2); }
+
+        .live-toggle { display: flex; align-items: center; gap: 8px; margin-left: auto; font-weight: 600; font-size: 13px; }
+
+        .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); animation: pulse 1.6s ease-in-out infinite; }
+
+        .live-toggle.off .live-dot { background: var(--line-strong); animation: none; }
+
+        @keyframes pulse { 50% { opacity: .35; } }
+
+        .log { overflow: hidden; }
+
+        .log-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); color: var(--ink-2); font-size: 13px; }
+
+        .log-head .keys { margin-left: auto; display: flex; gap: 14px; color: var(--muted); font-size: 12px; }
+
+        .log table { table-layout: fixed; }
+
+        .log td, .log th { padding-top: 8px; padding-bottom: 8px; }
+
+        .log tbody tr.q { cursor: pointer; }
+
+        .log tbody tr.q.focused td { background: var(--brass-wash); }
+
+        .log tbody tr.q.focused td:first-child { box-shadow: inset 3px 0 0 var(--brass); }
+
+        .log tbody tr.q.fresh td { animation: fresh 1.2s ease-out; }
+
+        @keyframes fresh { from { background: var(--brass-wash); } }
+
+        .log .time { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+
+        .log .result { display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; }
+
+        .log .result .detail { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
+
+        .log .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+        tr.why td { background: var(--surface-2); padding: 0; }
+
+        tr.why:hover td { background: var(--surface-2) !important; }
+
+        .why-body {
+            display: grid;
+            grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+            gap: 24px;
+            padding: 16px 22px 18px 22px;
+            border-left: 3px solid var(--brass);
+            animation: open .16s ease-out;
+        }
+
+        @keyframes open { from { opacity: 0; transform: translateY(-4px); } }
+
+        .why-body h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+
+        .why-body p { margin: 0 0 10px; color: var(--ink-2); max-width: 70ch; }
+
+        .rule {
+            font-family: var(--mono);
+            font-size: 12.5px;
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 6px;
+            padding: 2px 7px;
+            color: var(--ink);
+        }
+
+        .why-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+
+        .facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; font-size: 13px; }
+
+        .facts dt { color: var(--muted); }
+
+        .facts dd { margin: 0; }
+
+        .empty { padding: 48px 20px; text-align: center; color: var(--ink-2); }
+
+        .empty strong { display: block; color: var(--ink); font-size: 16px; margin-bottom: 4px; }
+
+        @media (max-width: 900px) {
+            .why-body { grid-template-columns: 1fr; }
+            .log .col-type, .log .col-time { display: none; }
+            .log-head .keys { display: none; }
+        }
+    </style>
+</head>
+<body data-page="queries">
+<div class="shell">
+    <aside class="rail" id="rail"></aside>
+    <div class="main">
+        <header class="topbar" id="topbar"></header>
+        <main class="page">
+            <div class="page-head">
+                <div>
+                    <h1>Queries</h1>
+                    <p>Every lookup your network made. Open a row to see why it was answered or blocked, and change that in one step.</p>
+                </div>
+                <div class="actions">
+                    <button class="btn" type="button" id="export">Export CSV</button>
+                </div>
+            </div>
+
+            <div class="filters">
+                <div class="grow">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                    <label class="sr-only" for="q">Filter by domain</label>
+                    <input class="input" id="q" type="search" placeholder="Filter by domain, like doubleclick.net" autocomplete="off">
+                </div>
+                <label class="sr-only" for="client">Device</label>
+                <select class="input" id="client"><option value="">All devices</option></select>
+                <div class="filter-chips" id="chips" role="group" aria-label="Result"></div>
+                <button class="btn" type="button" id="more-toggle" aria-expanded="false" aria-controls="more-filters">More filters</button>
+                <label class="live-toggle" id="live-label"><span class="live-dot"></span><input type="checkbox" class="switch" id="live" checked> Live</label>
+            </div>
+            <div class="filters more-filters" id="more-filters" hidden>
+                <div class="field"><label for="from">From</label><input class="input" id="from" type="datetime-local"></div>
+                <div class="field"><label for="to">To</label><input class="input" id="to" type="datetime-local"></div>
+                <div class="field"><label for="qtype">Type</label><select class="input" id="qtype"><option value="">Any</option><option>A</option><option>AAAA</option><option>HTTPS</option><option>CNAME</option><option>MX</option><option>TXT</option><option>PTR</option><option>SRV</option></select></div>
+                <div class="field"><label for="rcode">Answer code</label><select class="input" id="rcode"><option value="">Any</option><option value="NoError">No error</option><option value="NxDomain">Name doesn't exist</option><option value="ServerFailure">Server failure</option><option value="Refused">Refused</option><option value="Dropped">Dropped</option></select></div>
+                <div class="field"><label for="proto">Protocol</label><select class="input" id="proto"><option value="">Any</option><option value="Udp">UDP</option><option value="Tcp">TCP</option><option value="Tls">TLS</option><option value="Https">HTTPS</option><option value="Quic">QUIC</option></select></div>
+                <button class="btn quiet" type="button" id="clear">Clear all filters</button>
+            </div>
+
+            <section class="panel log">
+                <div class="log-head">
+                    <span id="status"></span>
+                    <span class="keys" aria-hidden="true"><span><kbd>J</kbd> <kbd>K</kbd> move</span><span><kbd>↵</kbd> why</span><span><kbd>A</kbd> allow</span><span><kbd>B</kbd> block</span><span><kbd>F</kbd> filter</span></span>
+                </div>
+                <table class="table">
+                    <colgroup>
+                        <col class="col-time" style="width:118px">
+                        <col style="width:22%">
+                        <col>
+                        <col class="col-type" style="width:74px">
+                        <col style="width:26%">
+                    </colgroup>
+                    <thead>
+                        <tr><th class="col-time">Time</th><th>Device</th><th>Domain</th><th class="col-type">Type</th><th>Result</th></tr>
+                    </thead>
+                    <tbody id="rows"></tbody>
+                </table>
+            </section>
+        </main>
+    </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const P = Porter;
+    let all = P.recentQueries(260);
+    const params = new URLSearchParams(location.search);
+    const state = {
+        q: params.get("q") || "",
+        result: params.get("result") || "",
+        client: params.get("client") || "",
+        qtype: params.get("qtype") || "",
+        rcode: params.get("rcode") || "",
+        proto: params.get("proto") || "",
+        from: params.get("from") || "",
+        to: params.get("to") || "",
+    };
+    const extra = ["qtype", "rcode", "proto", "from", "to"];
+    const toLocal = ms => { const d = new Date(Number(ms)); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+    extra.forEach(k => {
+        const el = document.getElementById(k);
+        if (state[k]) el.value = k === "from" || k === "to" ? toLocal(state[k]) : state[k];
+        el.addEventListener("change", () => {
+            state[k] = k === "from" || k === "to" ? (el.value ? String(new Date(el.value).getTime()) : "") : el.value;
+            focusIdx = -1; update();
+        });
+    });
+    const moreBtn = document.getElementById("more-toggle");
+    const morePanel = document.getElementById("more-filters");
+    const setMore = open => { morePanel.hidden = !open; moreBtn.setAttribute("aria-expanded", open); };
+    setMore(extra.some(k => state[k]));
+    moreBtn.addEventListener("click", () => setMore(morePanel.hidden));
+    document.getElementById("clear").addEventListener("click", () => {
+        Object.keys(state).forEach(k => state[k] = "");
+        extra.forEach(k => document.getElementById(k).value = "");
+        qInput.value = ""; clientSel.value = "";
+        focusIdx = -1; update();
+    });
+    let focusIdx = -1;
+    let openId = null;
+    let live = true;
+    all.forEach((q, i) => q.id = "q" + i);
+    let nextId = all.length;
+
+    // The URL owns the filters, so reload, back, and bookmarks all work.
+    function syncUrl() {
+        const p = new URLSearchParams();
+        Object.entries(state).forEach(([k, v]) => { if (v) p.set(k, v); });
+        history.replaceState(null, "", p.toString() ? "?" + p : location.pathname);
+    }
+
+    const qInput = document.getElementById("q");
+    qInput.value = state.q;
+    const clientSel = document.getElementById("client");
+    clientSel.innerHTML += P.clients.map(c => `<option value="${c.id}">${P.esc(c.name)}</option>`).join("");
+    clientSel.value = state.client;
+
+    function matches(q, ignoreResult) {
+        if (state.q && !q.domain.includes(state.q.toLowerCase())) return false;
+        if (state.client && q.client.id !== state.client) return false;
+        if (!ignoreResult && state.result && q.result !== state.result) return false;
+        if (state.qtype && q.type !== state.qtype) return false;
+        if (state.rcode && q.rcode !== state.rcode) return false;
+        if (state.proto && q.protocol !== state.proto) return false;
+        if (state.from && q.time < Number(state.from)) return false;
+        if (state.to && q.time > Number(state.to)) return false;
+        return true;
+    }
+
+    function renderChips() {
+        const base = all.filter(q => matches(q, true));
+        const counts = { "": base.length };
+        ["blocked", "resolved", "cached", "local"].forEach(r => counts[r] = base.filter(q => q.result === r).length);
+        document.getElementById("chips").innerHTML = [["", "All"], ["blocked", "Blocked"], ["resolved", "Resolved"], ["cached", "Cached"], ["local", "Local"]]
+            .map(([v, l]) => `<button type="button" data-r="${v}" aria-pressed="${state.result === v}">${v ? `<span class="swatch" style="background:var(--s-${v})"></span>` : ""}${l} <span class="count">${P.fmt(counts[v])}</span></button>`).join("");
+        document.querySelectorAll("#chips button").forEach(b => b.addEventListener("click", () => { state.result = b.dataset.r; focusIdx = -1; update(); }));
+    }
+
+    function resultCell(q) {
+        if (q.result === "blocked") return `<span class="chip blocked">Blocked</span><span class="detail">${P.esc(q.list.name)}</span>`;
+        if (q.result === "resolved") return `<span class="swatch" style="background:var(--s-resolved)"></span>Resolved <span class="detail">${q.ms} ms</span>`;
+        if (q.result === "cached") return `<span class="swatch" style="background:var(--s-cached)"></span>Cached`;
+        return `<span class="swatch" style="background:var(--s-local)"></span>Local <span class="detail">core.home zone</span>`;
+    }
+
+    function whyRow(q) {
+        const group = P.groupById(q.client.group);
+        if (q.result === "blocked") {
+            return `<tr class="why"><td colspan="5"><div class="why-body">
+                <div>
+                    <h3>Why it was blocked</h3>
+                    <p><span class="rule">${P.esc(q.rule)}</span> in <a href="blocking.html#lists">${P.esc(q.list.name)}</a> matched ${P.esc(q.domain)}. ${P.esc(q.client.name)} is in <a href="blocking.html#groups">${P.esc(group.name)}</a>, which uses that list.</p>
+                    <div class="why-actions">
+                        <button class="btn small primary" type="button" data-act="allow-client">Allow for ${P.esc(q.client.name)}</button>
+                        <button class="btn small" type="button" data-act="allow-group">Allow for ${P.esc(group.name)}</button>
+                        <button class="btn small" type="button" data-act="allow-all">Allow for everyone</button>
+                    </div>
+                </div>
+                <dl class="facts">
+                    <dt>Answered with</dt><dd>${q.answer} (blocked address)</dd>
+                    <dt>Seen</dt><dd>${P.fmt(40 + Math.round(P.rand() * 400))} times today, from ${1 + Math.round(P.rand() * 3)} devices</dd>
+                    <dt>Protocol</dt><dd>UDP</dd>
+                    <dt>Time</dt><dd>${new Date(q.time).toLocaleString("en-US")}</dd>
+                </dl>
+            </div></td></tr>`;
+        }
+        const how = q.result === "cached" ? "Answered from the cache. The record expires in 4 minutes." :
+            q.result === "local" ? "Answered by your <a href=\"zones.html?zone=core.home\">core.home</a> zone." :
+            `Resolved through Cloudflare (1.1.1.1) over DNS-over-HTTPS in ${q.ms} ms. No block list matched.`;
+        return `<tr class="why"><td colspan="5"><div class="why-body">
+            <div>
+                <h3>How it was answered</h3>
+                <p>${how}</p>
+                <div class="why-actions">
+                    <button class="btn small" type="button" data-act="block-client">Block for ${P.esc(q.client.name)}</button>
+                    <button class="btn small" type="button" data-act="block-all">Block for everyone</button>
+                    <a class="btn small quiet" href="blocking.html?test=${encodeURIComponent(q.domain)}">Check against lists</a>
+                </div>
+            </div>
+            <dl class="facts">
+                <dt>Answer</dt><dd>${q.type} ${q.answer}</dd>
+                <dt>TTL</dt><dd>${q.result === "local" ? "3600" : "300"} seconds</dd>
+                <dt>Protocol</dt><dd>${q.client.id === "macbook" ? "DNS-over-HTTPS" : "UDP"}</dd>
+                <dt>Time</dt><dd>${new Date(q.time).toLocaleString("en-US")}</dd>
+            </dl>
+        </div></td></tr>`;
+    }
+
+    let shown = [];
+    function renderRows(freshIds = new Set()) {
+        shown = all.filter(q => matches(q)).slice(0, 200);
+        const tbody = document.getElementById("rows");
+        if (!shown.length) {
+            tbody.innerHTML = `<tr><td colspan="5"><div class="empty"><strong>No queries match these filters</strong>Clear the domain filter or pick All to see everything from the last 24 hours.</div></td></tr>`;
+        } else {
+            tbody.innerHTML = shown.map((q, i) => `
+                <tr class="q ${i === focusIdx ? "focused" : ""} ${freshIds.has(q.id) ? "fresh" : ""}" data-id="${q.id}" data-i="${i}" tabindex="-1" aria-expanded="${openId === q.id}">
+                    <td class="time col-time">${P.clock(q.time)}</td>
+                    <td class="cut"><a class="client-name" href="client.html?id=${q.client.id}">${P.esc(q.client.name)}</a></td>
+                    <td class="cut">${P.domainHtml(q.domain)}</td>
+                    <td class="muted col-type">${q.type}</td>
+                    <td><div class="result">${resultCell(q)}</div></td>
+                </tr>${openId === q.id ? whyRow(q) : ""}`).join("");
+        }
+        tbody.querySelectorAll("tr.q").forEach(tr => tr.addEventListener("click", e => {
+            if (e.target.closest("a")) return;
+            focusIdx = Number(tr.dataset.i);
+            toggle(tr.dataset.id);
+        }));
+        tbody.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", () => act(b.dataset.act)));
+        const blockedToday = all.filter(q => matches(q, true) && q.result === "blocked").length;
+        document.getElementById("status").textContent = `Showing ${P.fmt(shown.length)} of ${P.fmt(all.filter(q => matches(q)).length)} matching queries. ${P.fmt(blockedToday)} blocked.`;
+    }
+
+    function toggle(id) {
+        openId = openId === id ? null : id;
+        renderRows();
+    }
+
+    function act(kind) {
+        const q = shown[focusIdx] || all.find(x => x.id === openId);
+        if (!q) return;
+        const group = P.groupById(q.client.group).name;
+        const who = { "allow-client": q.client.name, "allow-group": group, "allow-all": "everyone", "block-client": q.client.name, "block-all": "everyone" }[kind];
+        const verb = kind.startsWith("allow") ? "Allowed" : "Blocked";
+        P.toast(`${verb} ${q.domain} for ${who}`, "Undo", () => P.toast(`Undid: ${verb.toLowerCase()} ${q.domain}`));
+        openId = null;
+        renderRows();
+    }
+
+    function update() {
+        syncUrl();
+        renderChips();
+        renderRows();
+    }
+
+    qInput.addEventListener("input", () => { state.q = qInput.value.trim(); focusIdx = -1; update(); });
+    clientSel.addEventListener("change", () => { state.client = clientSel.value; focusIdx = -1; update(); });
+    document.getElementById("live").addEventListener("change", e => {
+        live = e.target.checked;
+        document.getElementById("live-label").classList.toggle("off", !live);
+    });
+    document.getElementById("export").addEventListener("click", () => P.toast(`Exported ${P.fmt(all.filter(q => matches(q)).length)} queries`));
+
+    // New queries arrive at the top unless you're reading an open row.
+    setInterval(() => {
+        if (!live || openId) return;
+        const fresh = new Set();
+        const n = 1 + Math.floor(P.rand() * 2);
+        for (let i = 0; i < n; i++) {
+            const q = P.makeQuery(Date.now() - i * 300);
+            q.id = "q" + nextId++;
+            all.unshift(q);
+            if (matches(q)) fresh.add(q.id);
+        }
+        if (focusIdx >= 0) focusIdx += fresh.size;
+        renderChips();
+        renderRows(fresh);
+    }, 2200);
+
+    document.addEventListener("keydown", e => {
+        if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
+            if (e.key === "Escape") document.activeElement.blur();
+            return;
+        }
+        if (e.metaKey || e.ctrlKey || e.altKey || document.getElementById("palette").classList.contains("open")) return;
+        if (e.key === "j" || e.key === "k") {
+            focusIdx = Math.max(0, Math.min(shown.length - 1, focusIdx + (e.key === "j" ? 1 : -1)));
+            renderRows();
+            document.querySelector(`tr.q[data-i="${focusIdx}"]`)?.scrollIntoView({ block: "nearest" });
+        } else if (e.key === "Enter" && shown[focusIdx]) {
+            toggle(shown[focusIdx].id);
+        } else if (e.key === "a" && shown[focusIdx]) {
+            act(shown[focusIdx].result === "blocked" ? "allow-client" : "allow-all");
+        } else if (e.key === "b" && shown[focusIdx]) {
+            act("block-all");
+        } else if (e.key === "f") {
+            e.preventDefault();
+            qInput.focus();
+        } else if (e.key === "Escape") {
+            openId = null; renderRows();
+        }
+    });
+
+    update();
+});
+</script>
+</body>
+</html>

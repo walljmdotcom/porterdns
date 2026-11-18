@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Settings | Porter</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js"></script>
+    <style>
+        .settings-layout { display: grid; grid-template-columns: 200px minmax(0, 760px); gap: 40px; align-items: start; }
+
+        .toc { position: sticky; top: 86px; display: grid; gap: 2px; }
+
+        .toc .toc-label { font-size: 12px; color: var(--muted); font-weight: 600; padding: 14px 10px 4px; }
+
+        .toc a { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 7px; text-decoration: none; color: var(--ink-2); font-weight: 500; }
+
+        .toc a:hover { background: var(--surface); color: var(--ink); }
+
+        .toc a.active { color: var(--ink); background: var(--surface); box-shadow: inset 2px 0 0 var(--brass); }
+
+        .toc a .dirty { width: 7px; height: 7px; border-radius: 50%; background: var(--brass); margin-left: auto; display: none; }
+
+        .toc a.is-dirty .dirty { display: block; }
+
+        .group-title { font-size: 13px; font-weight: 650; color: var(--muted); margin: 34px 0 12px; }
+
+        .group-title:first-child { margin-top: 0; }
+
+        form.section { margin-bottom: 18px; scroll-margin-top: 86px; overflow: hidden; }
+
+        form.section > header { padding: 18px 22px 4px; }
+
+        form.section > header h2 { margin: 0; font-size: 17px; font-weight: 650; }
+
+        form.section > header p { margin: 4px 0 0; color: var(--ink-2); font-size: 13.5px; max-width: 66ch; }
+
+        .body { padding: 14px 22px 20px; display: grid; gap: 18px; }
+
+        .toggle-row { display: flex; align-items: flex-start; gap: 14px; }
+
+        .toggle-row .switch { margin-top: 2px; }
+
+        .toggle-row b { font-weight: 600; display: block; }
+
+        .toggle-row span { color: var(--muted); font-size: 13px; }
+
+        .fwd { display: grid; gap: 8px; }
+
+        .fwd-row { display: grid; grid-template-columns: 22px 110px 1fr 160px; gap: 8px; align-items: center; }
+
+        .fwd-row .handle { color: var(--muted); text-align: center; }
+
+        .fwd-row > span:last-child { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+
+        .rows { display: grid; gap: 8px; }
+
+        .rows .r { display: grid; gap: 8px; align-items: center; }
+
+        .tsig { grid-template-columns: 1fr 160px 1fr auto; }
+
+        .kvmap { grid-template-columns: 1fr 24px 1fr auto; }
+
+        .kvmap .arrow { text-align: center; color: var(--muted); }
+
+        .radio-row { display: flex; gap: 16px; flex-wrap: wrap; }
+
+        .radio-row label { display: flex; gap: 6px; align-items: center; }
+
+        .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; }
+
+        .checks label { display: flex; gap: 8px; align-items: center; }
+
+        .save-bar { display: none; align-items: center; gap: 10px; padding: 12px 22px; background: var(--brass-wash); border-top: 1px solid var(--line); }
+
+        form.section.dirty .save-bar { display: flex; animation: rise .16s ease-out; }
+
+        @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+
+        .save-bar .msg { font-weight: 600; font-size: 13px; color: var(--brass-ink); }
+
+        .save-bar .btn:first-of-type { margin-left: auto; }
+
+        @media (max-width: 1000px) {
+            .settings-layout { grid-template-columns: 1fr; }
+            .toc { display: none; }
+            .fwd-row, .tsig, .kvmap, .checks { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body data-page="settings">
+<div class="shell">
+    <aside class="rail" id="rail"></aside>
+    <div class="main">
+        <header class="topbar" id="topbar"></header>
+        <main class="page">
+            <div class="page-head">
+                <div>
+                    <h1>Settings</h1>
+                    <p>Each section saves on its own, so a half-finished change in one never rides along with another.</p>
+                </div>
+            </div>
+
+            <div class="settings-layout">
+                <nav class="toc" id="toc" aria-label="Settings sections"></nav>
+
+                <div id="sections">
+                    <h2 class="group-title" data-group>Resolving</h2>
+
+                    <form class="panel section" id="forwarders" data-title="Forwarders">
+                        <header><h2>Forwarders</h2><p>Where this server sends lookups it can't answer itself. It tries them in order and moves on when one fails.</p></header>
+                        <div class="body">
+                            <div class="fwd" id="fwd-list"></div>
+                            <div class="menu-wrap"><button class="btn small" type="button" id="add-fwd" aria-haspopup="true" aria-expanded="false">Add forwarder</button>
+                                <div class="popover" role="menu" id="fwd-menu" style="left:0;right:auto;min-width:280px">
+                                    <h4>Well-known resolvers</h4>
+                                    <button class="item" role="menuitem" data-preset="cf">Cloudflare<span>HTTPS, TLS, or UDP</span></button>
+                                    <button class="item" role="menuitem" data-preset="q9">Quad9, with malware blocking<span>HTTPS</span></button>
+                                    <button class="item" role="menuitem" data-preset="g">Google<span>HTTPS</span></button>
+                                    <button class="item" role="menuitem" data-preset="ag">AdGuard<span>HTTPS</span></button>
+                                    <button class="item" role="menuitem" data-preset="router">Your router<span>192.168.1.1, UDP</span></button>
+                                    <hr>
+                                    <button class="item" role="menuitem" data-preset="">Another server…</button>
+                                </div>
+                            </div>
+                            <div class="toggle-row"><input type="checkbox" class="switch" id="no-fwd"><label for="no-fwd"><b>Resolve from the root servers instead</b><span>Ignores the forwarders and asks the authoritative servers directly. Slower to warm up, no third party sees your lookups.</span></label></div>
+                            <details class="more"><summary>Retries, timeouts, and an upstream proxy</summary>
+                                <div style="display:grid;gap:14px">
+                                    <div class="kv-grid">
+                                        <div class="field"><label for="f-retries">Retries per forwarder</label><input class="input" id="f-retries" value="3"></div>
+                                        <div class="field"><label for="f-timeout">Timeout</label><input class="input" id="f-timeout" value="2000 ms"></div>
+                                        <div class="field"><label for="f-conc">Ask this many at once</label><input class="input" id="f-conc" value="2"><span class="hint">Takes the fastest answer.</span></div>
+                                    </div>
+                                    <div class="field"><label for="proxy">Reach forwarders through a proxy</label><select class="input" id="proxy"><option value="">No proxy</option><option>SOCKS5</option><option>HTTP</option></select></div>
+                                    <div class="kv-grid" id="proxy-fields" hidden>
+                                        <div class="field"><label for="px-addr">Proxy address</label><input class="input" id="px-addr" placeholder="192.168.1.5"></div>
+                                        <div class="field"><label for="px-port">Port</label><input class="input" id="px-port" placeholder="1080"></div>
+                                        <div class="field"><label for="px-user">Username</label><input class="input" id="px-user" autocomplete="off"></div>
+                                        <div class="field"><label for="px-pass">Password</label><input class="input" id="px-pass" type="password" autocomplete="new-password"></div>
+                                        <div class="field" style="grid-column:1 / -1"><label for="px-bypass">Go direct for</label><input class="input" id="px-bypass" value="127.0.0.0/8, 169.254.0.0/16, fe80::/10, ::1, localhost"></div>
+                                    </div>
+                                </div>
+                            </details>
+                        </div>
+                        <div class="save-bar"><span class="msg">Unsaved changes</span><button class="btn small" type="reset">Discard</button><button class="btn small primary" type="submit">Save forwarders</button></div>
+                    </form>
+
+                    <form class="panel section" id="recursion" data-title="Recursion">
+                        <header><h2>Recursion</h2><p>Who may use this server to look up names on the internet. Everyone else only gets answers from your own zones.</p></header>
+                        <div class="body">
+                            <div class="radio-row"><label><input type="radio" name="rec"> Anyone</label><label><input type="radio" name="rec" checked> Private networks only</label><label><input type="radio" name="rec"> These networks</label><label><input type="radio" name="rec"> Nobody</label></div>
+                            <div class="toggle-row"><input type="checkbox" class="switch" checked id="dnssec"><label for="dnssec"><b>Validate DNSSEC</b><span>Reject answers whose signatures don't check out.</span></label></div>
+                            <div class="toggle-row"><input type="checkbox" class="switch" checked id="qmin"><label for="qmin"><b>Send each server only the part of the name it needs</b><span>QNAME minimization, when resolving from the root.</span></label></div>
+                            <div class="toggle-row"><input type="checkbox" class="switch" checked id="rand"><label for="rand"><b>Randomize letter case in queries</b><span>Makes spoofed answers harder to slip in.</span></label></div>
+                            <details class="more"><summary>Resolver retries and timeouts</summary>
+                                <div class="kv-grid">
+                                    <div class="field"><label for="rs-retries">Retries</label><input class="input" id="rs-retries" value="2"></div>
+                                    <div class="field"><label for="rs-timeout">Timeout</label><input class="input" id="rs-timeout" value="1500 ms"></div>
+                                    <div class="field"><label for="rs-conc">Ask this many name servers at once</label><input class="input" id="rs-conc" value="2"></div>
+                                    <div class="field"><label for="rs-stack">Deepest referral chain</label><input class="input" id="rs-stack" value="16"></div>
+                                </div>
+                            </details>
+                        </div>
+                        <div class="save-bar"><span class="msg">Unsaved changes</span><button class="btn small" type="reset">Discard</button><button class="btn small primary" type="submit">Save recursion</button></div>
+                    </form>
+
+                    <form class="panel section" id="cache" data-title="Cache">
+                        <header><h2>Cache</h2><p>Answers are kept so repeat lookups return instantly. 18,204 entries are cached right now. <a href="lookup.html">Browse the cache</a></p></header>
+                        <div class="body">
+                            <div class="kv-grid">
+                                <div class="field"><label for="max-entries">Most entries to keep</label><input class="input" id="max-entries" value="100000"><span class="hint">0 means no limit.</span></div>
+                                <div class="field"><label for="min-ttl">Keep answers at least</label><input class="input" id="min-ttl" value="10 seconds"></div>
+                                <div class="field"><label for="max-ttl">Keep answers at most</label><input class="input" id="max-ttl" value="7 days"></div>
+                                <div class="field"><label for="neg-ttl">Keep "doesn't exist" answers</label><input class="input" id="neg-ttl" value="300 seconds"></div>
+                            </div>
+                            <div class="toggle-row"><input type="checkbox" class="switch" checked id="serve-stale"><label for="serve-stale"><b>Serve expired answers when forwarders are down</b><span>Keeps the house online through an upstream outage, for up to 3 days.</span></label></div>
+                            <div class="toggle-row"><input type="checkbox" class="switch" checked id="prefetch"><label for="prefetch"><b>Refresh popular answers before they expire</b><span>Domains asked for 5 or more times an hour stay warm.</span></label></div>
+                        </div>
+                        <div class="save-bar"><span class="msg">Unsaved changes</span><button class="btn small" type="reset">Discard</button><button class="btn small primary" type="submit">Save cache settings</button></div>
+                    </form>
+
+                    <h2 class="group-title" data-group>Serving</h2>
+
+                    <form class="panel section" id="server" data-title="Server">
+                        <header><h2>Server</h2><p>How this server names itself and where it listens.</p></header>
+                        <div class="body">
+                            <div class="kv-grid">
+                                <div class="field"><label for="srv-domain">Server name</label><input class="input" id="srv-domain" value="dns.core.home"><span class="hint">Used in new zones' SOA and NS records.</span></div>
+                                <div class="field"><label for="srv-listen">Listen on</label><input class="input" id="srv-listen" value="192.168.1.2:53, [::]:53"></div>
+                                <div class="field"><label for="srv-ipv6">IPv6</label><select class="input" id="srv-ipv6"><option>Use when available</option><option>Prefer IPv6</option><option>Off</option></select></div>
+                                <div class="field"><label for="srv-ttl">Default TTL for new records</label><input class="input" id="srv-ttl" value="3600 seconds"></div>
+                            </div>
+                            <details class="more"><summary>Defaults for new zones, and zone transfer</summary>
+                                <div style="display:grid;gap:14px">
+                                    <div class="kv-grid">
+                                        <div class="field"><label for="z-ns-ttl">NS record TTL</label><input class="input" id="z-ns-ttl" value="3600 seconds"></div>
+                                        <div class="field"><label for="z-soa-ttl">SOA record TTL</label><input class="input" id="z-soa-ttl" value="900 seconds"></div>
+                                        <div class="field"><label for="z-rp">Responsible person</label><input class="input" id="z-rp" value="hostadmin@home"></div>
+                                        <div class="field"><label for="z-min">Shortest SOA refresh and retry</label><input class="input" id="z-min" value="300 seconds"><span class="hint">Secondary zones never poll faster than this.</span></div>
+                                    </div>
+                                    <div class="field"><label for="z-xfr">Allow zone transfer from</label><input class="input" id="z-xfr" placeholder="None, besides each zone's own setting"><span class="hint">Applies to every zone, on top of its own options.</span></div>
+                                    <div class="field"><label for="z-notify">Accept NOTIFY from</label><input class="input" id="z-notify" placeholder="Each secondary zone's primary only"></div>
+                                </div>
+                            </details>
+                        </div>
+                        <div class="save-bar"><span class="msg">Unsaved changes</span><button class="btn small" type="reset">Discard</button><button class="btn small primary" type="submit">Save server</button></div>
+                    </form>
+
+                    <form class="panel section" id="protocols" data-title="Encrypted DNS">
+                        <header><h2>Encrypted DNS</h2><p>Let devices reach this server over TLS, HTTPS, or QUIC. All three use the certificate from step-ca.</p></header>
+                        <div class="body">
+                            <div class="toggle-row"><input type="checkbox" class="switch" checked id="doh"><label for="doh"><b>DNS over HTTPS</b><span>https://dns.core.home/dns-query</span></label></div>
+                            <div class="toggle-row"><input type="checkbox" class="switch" checked id="dot"><label for="dot"><b>DNS over TLS</b><span>dns.core.home, port 853</span></label></div>
+                            <div class="toggle-row"><input type="checkbox" class="switch" id="doq"><label for="doq"><b>DNS over QUIC</b><span>dns.core.home, port 853 over UDP</span></label></div>
+                            <div class="field"><label for="cert">Certificate</label><input class="input" id="cert" value="/etc/porter/dns.core.home.pfx"><span class="hint">Issued by Walljm Home CA, renews automatically, expires in 21 days.</span></div>
+                            <details class="more"><summary>Behind a reverse proxy</summary>
+                                <div style="display:grid;gap:14px">
+                                    <div class="toggle-row"><input type="checkbox" class="switch" id="doh-plain"><label for="doh-plain"><b>DNS over plain HTTP, for a proxy that handles TLS</b><span>Port 8053. Only accepted from the proxies below.</span></label></div>
+                                    <div class="toggle-row"><input type="checkbox" class="switch" id="proxy-proto"><label for="proxy-proto"><b>Accept the PROXY protocol on UDP and TCP</b><span>Port 538 for both, so a load balancer can pass the real client address.</span></label></div>
+                                    <div class="kv-grid">
+                                        <div class="field"><label for="dns-proxy">Trust these proxies</label><input class="input" id="dns-proxy" value="192.168.1.2"></div>
+                                        <div class="field"><label for="dns-realip">Real client address header</label><input class="input" id="dns-realip" value="X-Real-IP"></div>
+                                    </div>
+                                </div>
+                            </details>
+                        </div>
+                        <div class="save-bar"><span class="msg">Unsaved changes</span><button class="btn small" type="reset">Discard</button><button class="btn small primary" type="submit">Save encrypted DNS</button></div>
+                    </form>
+
+                    <form class="panel section" id="ratelimit" data-title="Rate limiting">
+                        <header><h2>Rate limiting</h2><p>Stops one device from flooding the server. A TV stuck in a retry loop is the usual cause.</p></header>
+                        <div class="body">
+                            <div class="kv-grid">
+                                <div class="field"><label for="qpm">Most queries per minute, per device</label><input class="input" id="qpm" value="600"><span class="hint">0 turns the limit off.</span></div>
+                                <div class="field"><label for="qpm-over">Over the limit</label><select class="input" id="qpm-over"><option>Truncate UDP answers</option><option>Drop queries</option></select></div>
+                            </div>
+                            <div class="field"><label for="qpm-bypass">Never limit</label><input class="input" id="qpm-bypass" value="127.0.0.0/8, 192.168.1.2"></div>
+                        </div>
+                        <div class="save-bar"><span class="msg">Unsaved changes</span><button class="btn small" type="reset">Discard</button><button class="btn small primary" type="submit">Save rate limiting</button></div>
+                    </form>
+
+                    <form class="panel section" id="tsig" data-title="TSIG keys">
+                        <header><h2>TSIG keys</h2><p>Shared secrets for zone transfers and dynamic updates.</p></header>
+                        <div class="body">
+                            <div class="rows" id="tsig-rows"></div>
+                            <div><button class="btn small" type="button" id="add-tsig">Add key</button></div>
+                        </div>
+                        <div class="save-bar"><span class="msg">Unsaved changes</span><button class="btn small" type="reset">Discard</button><button class="btn small primary" type="submit">Save keys</button></div>
+                    </form>
+
+                    <h2 class="group-title" data-group>Console and access</h2>
+
+                    <form class="panel section" id="console" data-title="Web console">
+                        <header><h2>Web console</h2><p>Where this page is served. Changing these can lock you out, so the old address keeps working for 2 minutes after you save.</p></header>
+                        <div class="body">
+                            <div class="kv-grid">
+                                <div class="field"><label for="web-addr">Listen on</label><input class="input" id="web-addr" value="127.0.0.1"></div>
+                                <div class="field"><label for="web-http">HTTP port</label><input class="input" id="web-http" value="5380"></div>
+                                <div class="field"><label for="web-https">HTTPS port</label><input class="input" id="web-https" value="53443"></div>
+                                <div class="field"><label for="web-proxy">Trust these reverse proxies</label><input class="input" id="web-proxy" value="127.0.0.1"><span class="hint">Caddy on this host.</span></div>
+                                <div class="field"><label for="web-realip">Real client address header</label><input class="input" id="web-realip" value="X-Real-IP"></div>
+                            </div>
+                            <div class="field"><label for="web-cert">HTTPS certificate</label><select class="input" id="web-cert"><option>Same as encrypted DNS (dns.core.home)</option><option>Another certificate file</option><option>Self-signed</option></select></div>
+                            <div class="toggle-row"><input type="checkbox" class="switch" id="web-redirect" checked><label for="web-redirect"><b>Send HTTP visitors to HTTPS</b><span>Leave off when Caddy already does it.</span></label></div>
+                            <div class="toggle-row"><input type="checkbox" class="switch" id="web-h3"><label for="web-h3"><b>HTTP/3</b><span>Over QUIC on the HTTPS port.</span></label></div>
+                        </div>
+                        <div class="save-bar"><span class="msg">Unsaved changes</span><button class="btn small" type="reset">Discard</button><button class="btn small primary" type="submit">Save web console</button></div>
+                    </form>
+
+                    <form class="panel section" id="signin" data-title="Sign-in">
+                        <header><h2>Sign-in</h2><p>People sign in through Keycloak. Keycloak groups decide what each person can change. <a href="system.html#access">Tokens and sessions</a></p></header>
+                        <div class="body">
+                            <div class="kv-grid">
+                                <div class="field"><label for="issuer">Keycloak realm address</label><input class="input" id="issuer" value="https://keycloak.core.home/realms/home"></div>
+                                <div class="field"><label for="client-id">Client ID</label><input class="input" id="client-id" value="porterdns"></div>
+                                <div class="field"><label for="client-secret">Client secret</label><input class="input" id="client-secret" type="password" value="••••••••••••" autocomplete="off"><span class="hint">Set. Paste a new one to replace it.</span></div>
+                                <div class="field"><label for="scopes">Scopes</label><input class="input" id="scopes" value="openid, profile, email, groups"></div>
+                            </div>
+                            <details class="more"><summary>Metadata address and sign-up</summary>
+                                <div style="display:grid;gap:14px">
+                                    <div class="field"><label for="metadata">Metadata address</label><input class="input" id="metadata" placeholder="Found from the realm address when left empty"></div>
+                                    <div class="toggle-row"><input type="checkbox" class="switch" id="signup" checked><label for="signup"><b>Create an account on first sign-in</b><span>Off means an admin adds each person before they can sign in.</span></label></div>
+                                    <div class="toggle-row"><input type="checkbox" class="switch" id="signup-mapped" checked><label for="signup-mapped"><b>Only for people in a mapped group</b><span>Someone outside dns-admins and family is turned away.</span></label></div>
+                                </div>
+                            </details>
+                            <div class="field">
+                                <label>Group access</label>
+                                <div class="rows">
+                                    <div class="r kvmap"><input class="input" value="dns-admins" aria-label="Keycloak group"><span class="arrow">to</span><select class="input" aria-label="Access"><option selected>Full control</option><option>Blocking only</option><option>View only</option></select><button class="btn small quiet" type="button">Remove</button></div>
+                                    <div class="r kvmap"><input class="input" value="family" aria-label="Keycloak group"><span class="arrow">to</span><select class="input" aria-label="Access"><option>Full control</option><option selected>Blocking only</option><option>View only</option></select><button class="btn small quiet" type="button">Remove</button></div>
+                                </div>
+                                <div><button class="btn small" type="button">Add group</button></div>
+                            </div>
+                            <div class="field"><label for="sess">Sign people out after</label><select class="input" id="sess"><option>1 hour idle</option><option selected>8 hours idle</option><option>7 days idle</option></select></div>
+                        </div>
+                        <div class="save-bar"><span class="msg">Unsaved changes</span><button class="btn small" type="reset">Discard</button><button class="btn small primary" type="submit">Save sign-in</button></div>
+                    </form>
+
+                    <h2 class="group-title" data-group>Keeping records</h2>
+
+                    <form class="panel section" id="logging" data-title="Logging">
+                        <header><h2>Logging</h2><p>Query history powers the Queries page and the charts. It's stored in SQLite next to the config. <a href="system.html#log">Server log</a></p></header>
+                        <div class="body">
+                            <div class="kv-grid">
+                                <div class="field"><label for="keep">Keep query history for</label><select class="input" id="keep"><option>7 days</option><option selected>30 days</option><option>90 days</option></select><span class="hint">30 days is about 1.2 GB at today's volume.</span></div>
+                                <div class="field"><label for="keep-stats">Keep charts for</label><select class="input" id="keep-stats"><option>90 days</option><option selected>1 year</option><option>Forever</option></select></div>
+                                <div class="field"><label for="keep-log">Keep the server log for</label><select class="input" id="keep-log"><option>7 days</option><option selected>30 days</option></select></div>
+                                <div class="field"><label for="ship">Send server logs to</label><input class="input" id="ship" value="Loki at loki.core.home"></div>
+                            </div>
+                            <div class="toggle-row"><input type="checkbox" class="switch" id="log-on" checked><label for="log-on"><b>Record query history</b><span>Off stops new entries. The Queries page and charts stop updating.</span></label></div>
+                            <div class="toggle-row"><input type="checkbox" class="switch" id="log-to-file"><label for="log-to-file"><b>Also write each query to the server log</b><span>Useful for shipping queries to Loki. Grows the log quickly.</span></label></div>
+                            <div class="toggle-row"><input type="checkbox" class="switch" id="anon"><label for="anon"><b>Hide device addresses in history</b><span>Stores a hash instead of the IP. Device pages stop working for past queries.</span></label></div>
+                            <div class="kv-grid">
+                                <div class="field"><label for="log-time">Log times in</label><select class="input" id="log-time"><option>Local time (America/New_York)</option><option>UTC</option></select></div>
+                                <div class="field"><label for="log-folder">Log folder</label><input class="input" id="log-folder" value="/etc/dns/logs"></div>
+                            </div>
+                            <div><button class="btn small bad" type="button" id="del-stats">Delete all charts and history</button></div>
+                        </div>
+                        <div class="save-bar"><span class="msg">Unsaved changes</span><button class="btn small" type="reset">Discard</button><button class="btn small primary" type="submit">Save logging</button></div>
+                    </form>
+
+                    <form class="panel section" id="backup" data-title="Backup and restore">
+                        <header><h2>Backup and restore</h2><p>One file with what you pick below. Last nightly backup to web-backup finished at 3:12 am, 2.4 MB.</p></header>
+                        <div class="body">
+                            <div class="checks">
+                                <label><input type="checkbox" checked> Settings</label>
+                                <label><input type="checkbox" checked> Zones</label>
+                                <label><input type="checkbox" checked> Block lists, groups, and your rules</label>
+                                <label><input type="checkbox" checked> DHCP scopes and leases</label>
+                                <label><input type="checkbox" checked> Apps and their settings</label>
+                                <label><input type="checkbox" checked> Sign-in and API tokens</label>
+                                <label><input type="checkbox"> Charts</label>
+                                <label><input type="checkbox"> Query history</label>
+                            </div>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" type="button" id="dl">Download backup</button><button class="btn" type="button">Restore from a file</button></div>
+                            <span class="hint">Restoring shows what the file holds and lets you pick which parts to apply.</span>
+                        </div>
+                    </form>
+
+                    <details class="more panel panel-pad" id="advanced" style="margin-top:22px">
+                        <summary>Low-level tuning</summary>
+                        <p class="muted" style="font-size:13px">Socket buffers, TCP and QUIC timeouts, the listen backlog, EDNS payload size and client subnet, and Unix socket paths. The defaults suit a home network; change these only to fix a measured problem. All of them stay settable through the API.</p>
+                    </details>
+                </div>
+            </div>
+        </main>
+    </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const P = Porter;
+    const forms = [...document.querySelectorAll("form.section")];
+
+    // Table of contents, grouped the same way as the page.
+    let toc = "";
+    document.querySelectorAll("#sections > [data-group], #sections > form.section").forEach(el => {
+        toc += el.matches("[data-group]") ? `<span class="toc-label">${P.esc(el.textContent)}</span>` : `<a href="#${el.id}" data-for="${el.id}">${P.esc(el.dataset.title)}<span class="dirty" title="Unsaved changes"></span></a>`;
+    });
+    document.getElementById("toc").innerHTML = toc;
+
+    // ----- Forwarders: rows with presets -----
+    const presets = {
+        cf: { proto: "HTTPS", addr: "https://cloudflare-dns.com/dns-query (1.1.1.1)" },
+        q9: { proto: "HTTPS", addr: "https://dns.quad9.net/dns-query (9.9.9.9)" },
+        g: { proto: "HTTPS", addr: "https://dns.google/dns-query (8.8.8.8)" },
+        ag: { proto: "HTTPS", addr: "https://dns.adguard-dns.com/dns-query (94.140.14.14)" },
+        router: { proto: "UDP", addr: "192.168.1.1" },
+    };
+    const fwds = [
+        { ...presets.cf, ok: "4 ms" },
+        { ...presets.q9, ok: "Timed out 3:10 pm" },
+        { ...presets.router, ok: "Fallback" },
+    ];
+    function renderFwd() {
+        document.getElementById("fwd-list").innerHTML = fwds.map((f, i) => `
+            <div class="fwd-row">
+                <span class="handle" aria-hidden="true">${i + 1}</span>
+                <select class="input" aria-label="Protocol for forwarder ${i + 1}">${["UDP", "TCP", "TLS", "HTTPS", "QUIC"].map(p => `<option ${p === f.proto ? "selected" : ""}>${p}</option>`).join("")}</select>
+                <input class="input" value="${P.esc(f.addr)}" aria-label="Address for forwarder ${i + 1}">
+                <span><span class="chip ${f.ok.endsWith("ms") ? "good" : f.ok.startsWith("Timed") ? "blocked" : ""}">${f.ok}</span><button class="btn small quiet" type="button" data-rm="${i}" aria-label="Remove forwarder ${i + 1}">Remove</button></span>
+            </div>`).join("");
+        document.querySelectorAll("[data-rm]").forEach(b => b.addEventListener("click", () => { fwds.splice(Number(b.dataset.rm), 1); renderFwd(); markDirty(document.getElementById("forwarders")); }));
+    }
+    renderFwd();
+    P.menu(document.getElementById("add-fwd"), document.getElementById("fwd-menu"));
+    document.querySelectorAll("[data-preset]").forEach(b => b.addEventListener("click", () => {
+        fwds.push(b.dataset.preset ? { ...presets[b.dataset.preset], ok: "Untested" } : { proto: "HTTPS", addr: "", ok: "Untested" });
+        renderFwd();
+        document.querySelector("#fwd-list .fwd-row:last-child input").focus();
+        markDirty(document.getElementById("forwarders"));
+    }));
+
+    document.getElementById("proxy").addEventListener("change", e => { document.getElementById("proxy-fields").hidden = !e.target.value; });
+
+    // ----- TSIG keys -----
+    const keys = [["secondary-ns", "HMAC-SHA256"], ["acme-update", "HMAC-SHA256"]];
+    function renderTsig() {
+        document.getElementById("tsig-rows").innerHTML = keys.map((k, i) => `
+            <div class="r tsig"><input class="input" value="${P.esc(k[0])}" aria-label="Key name"><select class="input" aria-label="Algorithm">${["HMAC-SHA256", "HMAC-SHA512", "HMAC-SHA1"].map(a => `<option ${a === k[1] ? "selected" : ""}>${a}</option>`).join("")}</select><input class="input" type="password" value="c2VjcmV0c2VjcmV0" aria-label="Secret"><button class="btn small quiet" type="button" data-rmk="${i}">Remove</button></div>`).join("");
+        document.querySelectorAll("[data-rmk]").forEach(b => b.addEventListener("click", () => { keys.splice(Number(b.dataset.rmk), 1); renderTsig(); markDirty(document.getElementById("tsig")); }));
+    }
+    renderTsig();
+    document.getElementById("add-tsig").addEventListener("click", () => { keys.push(["", "HMAC-SHA256"]); renderTsig(); markDirty(document.getElementById("tsig")); });
+
+    // ----- Per-section dirty tracking -----
+    function markDirty(form, on = true) {
+        form.classList.toggle("dirty", on);
+        document.querySelector(`#toc a[data-for="${form.id}"]`)?.classList.toggle("is-dirty", on);
+    }
+    let touched = false;
+    forms.forEach(f => {
+        f.addEventListener("input", () => { touched = true; markDirty(f); });
+        f.addEventListener("change", () => { touched = true; markDirty(f); });
+        f.addEventListener("reset", () => { setTimeout(() => { if (f.id === "forwarders") renderFwd(); if (f.id === "tsig") renderTsig(); markDirty(f, false); }); P.toast(`Discarded changes to ${f.dataset.title}`); });
+        f.addEventListener("submit", e => { e.preventDefault(); markDirty(f, false); P.toast(`${f.dataset.title} saved`); });
+    });
+    window.addEventListener("beforeunload", e => { if (touched && document.querySelector("form.section.dirty")) e.preventDefault(); });
+
+    document.getElementById("dl").addEventListener("click", () => P.toast("Downloaded porter-backup-2026-11-18.zip"));
+    document.getElementById("del-stats").addEventListener("click", e => {
+        const b = e.currentTarget;
+        if (b.dataset.armed) { delete b.dataset.armed; b.textContent = "Delete all charts and history"; P.toast("Charts and query history deleted"); return; }
+        b.dataset.armed = "1"; b.textContent = "Click again to delete 30 days of history";
+        setTimeout(() => { delete b.dataset.armed; b.textContent = "Delete all charts and history"; }, 3000);
+    });
+
+    // Highlight the section in view.
+    const links = Object.fromEntries([...document.querySelectorAll("#toc a")].map(a => [a.dataset.for, a]));
+    const io = new IntersectionObserver(entries => {
+        entries.forEach(en => { if (en.isIntersecting) { Object.values(links).forEach(a => a.classList.remove("active")); links[en.target.id]?.classList.add("active"); } });
+    }, { rootMargin: "-90px 0px -65% 0px" });
+    forms.forEach(f => io.observe(f));
+
+    // Show the save bar the way it appears mid-edit.
+    document.getElementById("max-entries").value = "250000";
+    markDirty(document.getElementById("cache"));
+});
+</script>
+</body>
+</html>

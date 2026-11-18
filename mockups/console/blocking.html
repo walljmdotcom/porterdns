@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Blocking | Porter</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js"></script>
+    <style>
+        .tester { padding: 18px 20px; margin-bottom: 28px; }
+
+        .tester form { display: flex; gap: 10px; }
+
+        .tester .input { flex: 1; font-size: 16px; padding: 10px 14px; }
+
+        .verdicts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+
+        .verdict {
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            padding: 12px 14px;
+            animation: open .18s ease-out both;
+        }
+
+        .verdict:nth-child(2) { animation-delay: .04s; }
+
+        .verdict:nth-child(3) { animation-delay: .08s; }
+
+        @keyframes open { from { opacity: 0; transform: translateY(4px); } }
+
+        .verdict.blocked { border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); background: var(--bad-wash); }
+
+        .verdict.allowed { background: var(--good-wash); border-color: transparent; }
+
+        .verdict .who { font-weight: 650; display: flex; align-items: center; gap: 8px; }
+
+        .verdict .who .chip { margin-left: auto; }
+
+        .verdict p { margin: 6px 0 10px; color: var(--ink-2); font-size: 13px; }
+
+        .verdict .devices { font-size: 12.5px; color: var(--muted); }
+
+        .rule { font-family: var(--mono); font-size: 12.5px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
+
+        .block-section { margin-bottom: 34px; scroll-margin-top: 80px; }
+
+        .block-section > .section-title { font-size: 19px; margin-bottom: 4px; }
+
+        .block-section > .lede { color: var(--ink-2); margin: 0 0 14px; max-width: 72ch; }
+
+        .lists td .url { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch; display: block; }
+
+        .lists tr.off td:not(:first-child) { opacity: .5; }
+
+        .lists .name { font-weight: 600; }
+
+        .add-row td { background: var(--surface-2); }
+
+        .add-form { display: grid; grid-template-columns: 2fr 1fr auto; gap: 10px; align-items: end; }
+
+        .matrix th.g { text-align: center; }
+
+        .matrix td.c { text-align: center; }
+
+        .matrix input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--primary); cursor: pointer; }
+
+        .matrix .gdev { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+
+        .rules { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+
+        .rules .panel { overflow: hidden; }
+
+        .rules header { padding: 16px 18px 12px; }
+
+        .rules header h3 { margin: 0 0 10px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+
+        .rules form { display: flex; gap: 8px; }
+
+        .rules form .input { flex: 1; }
+
+        .rule-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); max-height: 330px; overflow: auto; }
+
+        .rule-list li { display: flex; align-items: center; gap: 10px; padding: 9px 18px; border-bottom: 1px solid var(--line); }
+
+        .rule-list li:last-child { border-bottom: 0; }
+
+        .rule-list li .scope { font-size: 12px; color: var(--muted); }
+
+        .rule-list li .hits { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+
+        .rule-list li button { opacity: 0; }
+
+        .rule-list li:hover button, .rule-list li:focus-within button { opacity: 1; }
+
+        .rule-list li.added { animation: open .25s ease-out; background: var(--brass-wash); }
+
+        .subnav { display: inline-flex; gap: 4px; margin: -6px 0 22px; }
+
+        @media (max-width: 1100px) {
+            .verdicts, .rules { grid-template-columns: 1fr; }
+            .add-form { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body data-page="blocking">
+<div class="shell">
+    <aside class="rail" id="rail"></aside>
+    <div class="main">
+        <header class="topbar" id="topbar"></header>
+        <main class="page">
+            <div class="page-head">
+                <div>
+                    <h1>Blocking</h1>
+                    <p>Block lists, the devices they apply to, and your own allowed and blocked domains. Changes take effect on the next query.</p>
+                </div>
+                <div class="actions">
+                    <button class="btn" type="button" id="update-all">Update lists now</button>
+                </div>
+            </div>
+
+            <nav class="seg subnav" aria-label="Sections">
+                <a href="#lists">Lists</a>
+                <a href="#groups">Groups</a>
+                <a href="#rules">Your rules</a>
+                <a href="#answers">Answers</a>
+            </nav>
+
+            <section class="panel tester" aria-labelledby="tester-title">
+                <h2 class="section-title" id="tester-title">Check a domain</h2>
+                <form id="test-form">
+                    <label class="sr-only" for="test">Domain</label>
+                    <input class="input" id="test" placeholder="Paste a domain, like log-config.samsungacr.com" autocomplete="off" spellcheck="false">
+                    <button class="btn primary" type="submit">Check</button>
+                </form>
+                <div class="verdicts" id="verdicts"></div>
+            </section>
+
+            <section class="block-section" id="lists">
+                <h2 class="section-title">Lists <span class="meta" id="list-summary"></span><button class="btn small" type="button" id="add-list" style="margin-left:auto">Add a list</button></h2>
+                <p class="lede">Each list downloads every 24 hours. Turn one off to stop using it without losing its settings.</p>
+                <div class="panel" style="overflow:hidden">
+                    <table class="table lists">
+                        <thead><tr><th style="width:52px"><span class="sr-only">On</span></th><th>List</th><th>Format</th><th class="num">Domains</th><th class="num">Blocked today</th><th>Updated</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                        <tbody id="list-rows"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section class="block-section" id="groups">
+                <h2 class="section-title">Groups</h2>
+                <p class="lede">A group decides which lists apply to a device. Devices land in Everyone until you move them.</p>
+                <div class="panel" style="overflow:hidden">
+                    <table class="table matrix" id="matrix"></table>
+                </div>
+            </section>
+
+            <section class="block-section" id="rules">
+                <h2 class="section-title">Your rules</h2>
+                <p class="lede">Your rules win over every list. An allowed domain is never blocked, for the devices it applies to.</p>
+                <div class="rules">
+                    <div class="panel">
+                        <header>
+                            <h3><span class="swatch" style="background:var(--good)"></span>Allowed domains</h3>
+                            <form data-kind="allow"><label class="sr-only" for="allow-in">Domain to allow</label><input class="input" id="allow-in" placeholder="Add a domain to allow"><button class="btn" type="submit">Allow</button></form>
+                        </header>
+                        <ul class="rule-list" id="allow-list"></ul>
+                    </div>
+                    <div class="panel">
+                        <header>
+                            <h3><span class="swatch" style="background:var(--s-blocked)"></span>Blocked domains</h3>
+                            <form data-kind="block"><label class="sr-only" for="block-in">Domain to block</label><input class="input" id="block-in" placeholder="Add a domain to block"><button class="btn" type="submit">Block</button></form>
+                        </header>
+                        <ul class="rule-list" id="block-list"></ul>
+                    </div>
+                </div>
+                <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+                    <button class="btn small" type="button" id="import">Import domains</button>
+                    <button class="btn small quiet" type="button" id="export">Export your rules</button>
+                </div>
+                <details class="more" style="margin-top:18px">
+                    <summary>Pattern rules (3)</summary>
+                    <div class="panel" style="overflow:hidden">
+                        <table class="table"><thead><tr><th>Pattern</th><th>Does</th><th>For</th><th class="num">Hits today</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                        <tbody>
+                            <tr><td><span class="rule">^ad[sx]?[0-9]*\.</span></td><td><span class="chip blocked">Blocks</span></td><td>Everyone</td><td class="num">318</td><td><div class="row-actions"><button class="btn small quiet" type="button">Edit</button></div></td></tr>
+                            <tr><td><span class="rule">(^|\.)telemetry\.</span></td><td><span class="chip blocked">Blocks</span></td><td>Smart home</td><td class="num">96</td><td><div class="row-actions"><button class="btn small quiet" type="button">Edit</button></div></td></tr>
+                            <tr><td><span class="rule">^cdn\.ads-allowed\.example$</span></td><td><span class="chip good">Allows</span></td><td>Everyone</td><td class="num">0</td><td><div class="row-actions"><button class="btn small quiet" type="button">Edit</button></div></td></tr>
+                        </tbody></table>
+                    </div>
+                    <button class="btn small" type="button" style="margin-top:10px">Add a pattern</button>
+                </details>
+            </section>
+
+            <section class="block-section" id="answers">
+                <h2 class="section-title">How blocked queries are answered</h2>
+                <p class="lede">What a device gets back when Porter turns a query away.</p>
+                <form class="panel panel-pad" style="display:grid;gap:16px" id="answer-form">
+                    <div class="field">
+                        <label>Answer with</label>
+                        <div class="seg" role="radiogroup" aria-label="Blocked answer">
+                            <button type="button" aria-pressed="true" data-ans="zero">0.0.0.0 and ::</button>
+                            <button type="button" aria-pressed="false" data-ans="nx">Name doesn't exist</button>
+                            <button type="button" aria-pressed="false" data-ans="custom">Custom address</button>
+                        </div>
+                        <span class="hint" id="ans-hint">Apps fail fast and don't retry. The best default.</span>
+                    </div>
+                    <div class="kv-grid">
+                        <div class="field"><label for="ans-ttl">Answer TTL</label><input class="input" id="ans-ttl" value="10 seconds"><span class="hint">Short, so a domain you allow works again quickly.</span></div>
+                        <div class="field"><label for="upd">Update lists every</label><select class="input" id="upd"><option>6 hours</option><option>12 hours</option><option selected>24 hours</option><option>7 days</option></select></div>
+                    </div>
+                    <div class="toggle-row" style="display:flex;gap:12px;align-items:flex-start"><input type="checkbox" class="switch" id="txt-report" checked><label for="txt-report"><b>Explain blocks in TXT answers</b><br><span class="muted" style="font-size:13px">A TXT query for a blocked name returns which list and rule matched, so <span class="rule">dig TXT name</span> shows why from any device.</span></label></div>
+                    <div class="field"><label for="bypass">Never block for these addresses</label><input class="input" id="bypass" value="192.168.1.2"><span class="hint">Comma separated addresses or networks. Better handled by a group with no lists, kept for servers that query on others' behalf.</span></div>
+                    <div><button class="btn primary" type="submit">Save</button></div>
+                </form>
+            </section>
+
+<aside class="sheet" id="import-sheet" role="dialog" aria-modal="true" aria-labelledby="import-title">
+    <header><h2 id="import-title">Import domains</h2><button class="btn small quiet" type="button" data-close>Close</button></header>
+    <div class="sheet-body">
+        <div class="field"><label for="imp-kind">Add them as</label><select class="input" id="imp-kind"><option>Blocked domains</option><option>Allowed domains</option></select></div>
+        <div class="field"><label for="imp-scope">For</label><select class="input" id="imp-scope"><option>Everyone</option><option>Smart home</option><option>Guests</option></select></div>
+        <div class="field"><label for="imp-text">Domains</label><textarea class="input" id="imp-text" rows="12" spellcheck="false" style="font-family:var(--mono);font-size:12.5px" placeholder="One per line. Hosts-file lines and # comments are fine; they're cleaned up."></textarea><span class="hint" id="imp-count">Paste the contents of blocklist.txt or allowlist.txt.</span></div>
+    </div>
+    <footer><button class="btn quiet" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="do-import">Import</button></footer>
+</aside>
+        </main>
+    </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const P = Porter;
+    const devicesIn = gid => P.clients.filter(c => c.group === gid);
+
+    // ----- Check a domain: one verdict per group, with the reason. -----
+    function check(domain) {
+        domain = domain.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+        if (!domain) return;
+        history.replaceState(null, "", "?test=" + encodeURIComponent(domain) + location.hash);
+        const hit = P.blockedDomains.find(b => domain === b.d || domain.endsWith("." + b.rule.replace(/^\|\||\^$|^0\.0\.0\.0 /g, "")) || domain === b.rule.replace(/^\|\||\^$|^0\.0\.0\.0 /g, ""));
+        document.getElementById("verdicts").innerHTML = P.groups.map(g => {
+            const devs = devicesIn(g.id);
+            const blocked = hit && g.lists.includes(hit.list);
+            const list = hit && P.listById(hit.list);
+            const body = blocked
+                ? `<p><span class="rule">${P.esc(hit.rule)}</span> in ${P.esc(list.name)} matches.</p><button class="btn small" type="button" data-allow="${P.esc(g.name)}">Allow for ${P.esc(g.name)}</button>`
+                : hit
+                    ? `<p>${P.esc(list.name)} would match, but this group doesn't use it.</p>`
+                    : `<p>No list or rule matches ${P.esc(domain)}.</p><button class="btn small" type="button" data-block="${P.esc(g.name)}">Block for ${P.esc(g.name)}</button>`;
+            return `<div class="verdict ${blocked ? "blocked" : "allowed"}">
+                <div class="who">${P.esc(g.name)}<span class="chip ${blocked ? "blocked" : "good"}">${blocked ? "Blocked" : "Allowed"}</span></div>
+                ${body}
+                <div class="devices">${devs.length} ${devs.length === 1 ? "device" : "devices"}: ${devs.slice(0, 3).map(d => P.esc(d.name)).join(", ")}${devs.length > 3 ? ", and more" : ""}</div>
+            </div>`;
+        }).join("");
+        document.querySelectorAll("[data-allow]").forEach(b => b.addEventListener("click", () => P.toast(`Allowed ${domain} for ${b.dataset.allow}`, "Undo", () => {})));
+        document.querySelectorAll("[data-block]").forEach(b => b.addEventListener("click", () => P.toast(`Blocked ${domain} for ${b.dataset.block}`, "Undo", () => {})));
+    }
+    const testIn = document.getElementById("test");
+    document.getElementById("test-form").addEventListener("submit", e => { e.preventDefault(); check(testIn.value); });
+    const pre = new URLSearchParams(location.search).get("test");
+    testIn.value = pre || "log-config.samsungacr.com";
+    check(testIn.value);
+
+    // ----- Lists -----
+    function renderLists() {
+        const on = P.lists.filter(l => l.enabled);
+        document.getElementById("list-summary").textContent = `${on.length} on, ${P.fmt(on.reduce((s, l) => s + l.entries, 0))} domains`;
+        document.getElementById("list-rows").innerHTML = P.lists.map(l => `
+            <tr class="${l.enabled ? "" : "off"}">
+                <td><input type="checkbox" class="switch" data-toggle="${l.id}" ${l.enabled ? "checked" : ""} aria-label="Use ${P.esc(l.name)}"></td>
+                <td><span class="name">${P.esc(l.name)}</span>${l.url ? `<span class="url" title="${P.esc(l.url)}">${P.esc(l.url.replace(/^https:\/\//, ""))}</span>` : `<span class="url">Managed here, under Your rules</span>`}</td>
+                <td><span class="chip">${l.format}</span></td>
+                <td class="num">${P.fmt(l.entries)}</td>
+                <td class="num">${l.enabled ? P.fmt(l.hits) : `<span class="muted">Off</span>`}</td>
+                <td class="muted">${l.updated}</td>
+                <td><div class="row-actions">${l.url ? `<button class="btn small quiet" type="button" data-update="${l.id}">Update</button><button class="btn small quiet bad" type="button" data-remove="${l.id}">Remove</button>` : `<a class="btn small quiet" href="#rules">Edit</a>`}</div></td>
+            </tr>`).join("");
+        document.querySelectorAll("[data-toggle]").forEach(cb => cb.addEventListener("change", () => {
+            const l = P.listById(cb.dataset.toggle);
+            l.enabled = cb.checked;
+            renderLists(); renderMatrix();
+            P.toast(`${l.name} turned ${l.enabled ? "on" : "off"}`, "Undo", () => { l.enabled = !l.enabled; renderLists(); renderMatrix(); });
+        }));
+        document.querySelectorAll("[data-update]").forEach(b => b.addEventListener("click", () => {
+            b.textContent = "Updating…";
+            setTimeout(() => { P.listById(b.dataset.update).updated = "Just now"; renderLists(); P.toast(`${P.listById(b.dataset.update).name} updated`); }, 900);
+        }));
+        document.querySelectorAll("[data-remove]").forEach(b => b.addEventListener("click", () => {
+            const i = P.lists.findIndex(l => l.id === b.dataset.remove);
+            const [gone] = P.lists.splice(i, 1);
+            renderLists(); renderMatrix();
+            P.toast(`Removed ${gone.name}`, "Undo", () => { P.lists.splice(i, 0, gone); renderLists(); renderMatrix(); });
+        }));
+    }
+
+    document.getElementById("add-list").addEventListener("click", () => {
+        if (document.querySelector(".add-row")) { document.querySelector(".add-row input").focus(); return; }
+        document.getElementById("list-rows").insertAdjacentHTML("afterbegin", `
+            <tr class="add-row"><td></td><td colspan="6">
+                <form class="add-form" id="add-form">
+                    <div class="field"><label for="preset">Popular lists</label><select class="input" id="preset">
+                        <option value="">Choose one, or paste an address below</option>
+                        <optgroup label="HaGeZi"><option>HaGeZi Light</option><option>HaGeZi Normal</option><option>HaGeZi Pro++</option><option>HaGeZi Ultimate</option><option>HaGeZi Threat Intelligence</option></optgroup>
+                        <optgroup label="OISD"><option>OISD small</option><option>OISD big</option></optgroup>
+                        <optgroup label="Others"><option>AdGuard DNS filter</option><option>1Hosts Lite</option><option>Steven Black, with fakenews and gambling</option><option>Smart TV trackers</option></optgroup>
+                    </select></div>
+                    <div class="field" style="grid-column:1 / -1"><label for="new-url">List address</label><input class="input" id="new-url" placeholder="https://…/hosts.txt" required></div>
+                    <div class="field"><label for="new-name">Name</label><input class="input" id="new-name" placeholder="Read from the list if left empty"></div>
+                    <div style="display:flex;gap:8px"><button class="btn primary" type="submit">Add list</button><button class="btn quiet" type="button" id="cancel-add">Cancel</button></div>
+                </form>
+                <div class="field" style="margin-top:8px"><span class="hint">Hosts, plain domain, and Adblock formats are detected on download. New lists apply to Everyone until you change Groups.</span></div>
+            </td></tr>`);
+        document.getElementById("preset").focus();
+        const presetUrls = { "OISD small": "https://small.oisd.nl", "AdGuard DNS filter": "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt", "1Hosts Lite": "https://o0.pages.dev/Lite/domains.txt" };
+        document.getElementById("preset").addEventListener("change", e => {
+            const v = e.target.value;
+            document.getElementById("new-url").value = v ? (presetUrls[v] || `https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/${v.split(" ").pop().toLowerCase().replace("++", ".plus")}.txt`) : "";
+            document.getElementById("new-name").value = v;
+        });
+        document.getElementById("cancel-add").addEventListener("click", renderLists);
+        document.getElementById("add-form").addEventListener("submit", e => {
+            e.preventDefault();
+            const url = document.getElementById("new-url").value;
+            const name = document.getElementById("new-name").value || "1Hosts Lite";
+            P.lists.splice(P.lists.length - 1, 0, { id: "new" + Date.now(), name, url, format: "Domains", entries: 89120, updated: "Just now", hits: 0, enabled: true });
+            P.groups[0].lists.push(P.lists[P.lists.length - 2].id);
+            renderLists(); renderMatrix();
+            P.toast(`Added ${name}, 89,120 domains`);
+        });
+    });
+
+    document.getElementById("update-all").addEventListener("click", e => {
+        e.currentTarget.textContent = "Updating…";
+        setTimeout(() => { e.target.textContent = "Update lists now"; P.lists.forEach(l => { if (l.url && l.enabled) l.updated = "Just now"; }); renderLists(); P.toast("All lists updated, 412 new domains"); }, 1100);
+    });
+
+    // ----- Groups matrix -----
+    function renderMatrix() {
+        const m = document.getElementById("matrix");
+        m.innerHTML = `
+            <thead><tr><th>List</th>${P.groups.map(g => `<th class="g">${P.esc(g.name)}<span class="gdev">${devicesIn(g.id).length} ${devicesIn(g.id).length === 1 ? "device" : "devices"}</span></th>`).join("")}</tr></thead>
+            <tbody>${P.lists.map(l => `<tr class="${l.enabled ? "" : "off"}"><td><span class="name">${P.esc(l.name)}</span>${l.enabled ? "" : ` <span class="chip">Off</span>`}</td>${P.groups.map(g => `<td class="c"><input type="checkbox" data-g="${g.id}" data-l="${l.id}" ${g.lists.includes(l.id) ? "checked" : ""} aria-label="${P.esc(l.name)} for ${P.esc(g.name)}"></td>`).join("")}</tr>`).join("")}
+            <tr><td class="muted">Devices</td>${P.groups.map(g => `<td class="c muted" style="font-size:12.5px">${devicesIn(g.id).map(d => `<a class="client-name" style="font-weight:500" href="client.html?id=${d.id}">${P.esc(d.name)}</a>`).join("<br>")}</td>`).join("")}</tr>
+            </tbody>`;
+        m.querySelectorAll("input[data-g]").forEach(cb => cb.addEventListener("change", () => {
+            const g = P.groupById(cb.dataset.g);
+            if (cb.checked) g.lists.push(cb.dataset.l); else g.lists = g.lists.filter(x => x !== cb.dataset.l);
+            P.toast(`${P.listById(cb.dataset.l).name} ${cb.checked ? "now applies to" : "no longer applies to"} ${g.name}`);
+            check(testIn.value);
+        }));
+    }
+
+    // ----- Your rules -----
+    const allowed = [
+        { d: "clients4.google.com", scope: "Everyone", hits: 214 },
+        { d: "s.youtube.com", scope: "Living room TV", hits: 96 },
+        { d: "api.segment.io", scope: "Jason's MacBook Pro", hits: 40 },
+        { d: "*.nflxso.net", scope: "Everyone", hits: 31 },
+        { d: "click.discord.com", scope: "Everyone", hits: 3 },
+    ];
+    const blocked = [
+        { d: "metrics.icloud.com", scope: "Everyone", hits: 112 },
+        { d: "*.samsungcloudsolution.com", scope: "Smart home", hits: 61 },
+        { d: "tiktokv.com", scope: "Guests", hits: 0 },
+    ];
+    function renderRules(newOne) {
+        const li = (r, kind) => `<li class="${newOne === r ? "added" : ""}"><div><div class="domain">${P.esc(r.d)}</div><div class="scope">For ${P.esc(r.scope)}</div></div><span class="hits">${r.hits ? P.fmt(r.hits) + " today" : "No hits yet"}</span><button class="btn small quiet" type="button" data-del="${kind}:${P.esc(r.d)}">Remove</button></li>`;
+        document.getElementById("allow-list").innerHTML = allowed.map(r => li(r, "allow")).join("");
+        document.getElementById("block-list").innerHTML = blocked.map(r => li(r, "block")).join("");
+        document.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", () => {
+            const [kind, d] = b.dataset.del.split(":");
+            const arr = kind === "allow" ? allowed : blocked;
+            const i = arr.findIndex(r => r.d === d);
+            const [gone] = arr.splice(i, 1);
+            renderRules();
+            P.toast(`Removed ${d}`, "Undo", () => { arr.splice(i, 0, gone); renderRules(); });
+        }));
+    }
+    document.querySelectorAll(".rules form").forEach(f => f.addEventListener("submit", e => {
+        e.preventDefault();
+        const input = f.querySelector("input");
+        const d = input.value.trim().toLowerCase();
+        if (!d) return;
+        const r = { d, scope: "Everyone", hits: 0 };
+        (f.dataset.kind === "allow" ? allowed : blocked).unshift(r);
+        input.value = "";
+        renderRules(r);
+        P.toast(`${f.dataset.kind === "allow" ? "Allowed" : "Blocked"} ${d} for everyone`);
+    }));
+
+    // ----- Import, export, and answer style -----
+    const impText = document.getElementById("imp-text");
+    const parse = t => [...new Set(t.split(/\r?\n/).map(l => l.replace(/#.*/, "").trim().split(/\s+/).pop()).filter(d => /^[a-z0-9*][a-z0-9.*-]*\.[a-z]{2,}$/i.test(d || "")).map(d => d.toLowerCase()))];
+    impText.addEventListener("input", () => {
+        const n = parse(impText.value).length;
+        document.getElementById("imp-count").textContent = n ? `${n} domains found` : "Paste the contents of blocklist.txt or allowlist.txt.";
+    });
+    document.getElementById("import").addEventListener("click", () => P.openSheet("import-sheet"));
+    document.getElementById("do-import").addEventListener("click", () => {
+        const ds = parse(impText.value);
+        const kind = document.getElementById("imp-kind").value;
+        const scope = document.getElementById("imp-scope").value;
+        ds.forEach(d => (kind.startsWith("Allowed") ? allowed : blocked).push({ d, scope, hits: 0 }));
+        renderRules();
+        P.closeSheets();
+        P.toast(`Imported ${ds.length} ${kind.toLowerCase()} for ${scope}`);
+        impText.value = "";
+    });
+    document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", P.closeSheets));
+    document.getElementById("export").addEventListener("click", () => P.toast("Downloaded porter-rules.txt: 5 allowed, 3 blocked, 3 patterns"));
+
+    const hints = { zero: "Apps fail fast and don't retry. The best default.", nx: "Some apps retry or fall back to another resolver when a name doesn't exist.", custom: "Points blocked names at an address you choose, like a page that explains the block." };
+    document.querySelectorAll("[data-ans]").forEach(b => b.addEventListener("click", () => {
+        document.querySelectorAll("[data-ans]").forEach(x => x.setAttribute("aria-pressed", x === b));
+        document.getElementById("ans-hint").textContent = hints[b.dataset.ans];
+    }));
+    document.getElementById("answer-form").addEventListener("submit", e => { e.preventDefault(); P.toast("Blocked-answer settings saved"); });
+
+    renderLists();
+    renderMatrix();
+    renderRules();
+});
+</script>
+</body>
+</html>

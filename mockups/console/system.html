@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>System | Porter</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js"></script>
+    <style>
+        .apps { display: grid; gap: 12px; }
+
+        .app { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; padding: 16px 20px; align-items: center; }
+
+        .app h3 { margin: 0; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+
+        .app p { margin: 2px 0 0; color: var(--ink-2); font-size: 13px; max-width: 70ch; }
+
+        .app .acts { display: flex; gap: 6px; }
+
+        .json { font-family: var(--mono); font-size: 12.5px; min-height: 380px; white-space: pre; tab-size: 2; }
+
+        .json-state { font-size: 12.5px; }
+
+        .json-state.ok { color: var(--good); }
+
+        .json-state.err { color: var(--bad); }
+
+        .logs { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 0; overflow: hidden; }
+
+        .log-days { border-right: 1px solid var(--line); padding: 8px; }
+
+        .log-days a { display: flex; justify-content: space-between; padding: 7px 10px; border-radius: 7px; text-decoration: none; font-size: 13.5px; }
+
+        .log-days a[aria-current="true"] { background: var(--brass-wash); font-weight: 600; }
+
+        .log-days a span { color: var(--muted); font-size: 12px; }
+
+        .log-tools { display: flex; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); align-items: center; flex-wrap: wrap; }
+
+        .log-body { font-family: var(--mono); font-size: 12px; line-height: 1.6; padding: 10px 14px; max-height: 440px; overflow: auto; margin: 0; white-space: pre-wrap; }
+
+        .log-body .e { color: var(--bad); }
+
+        .log-body .w { color: var(--brass-ink); }
+
+        .log-body .t { color: var(--muted); }
+
+        .token-once { font-family: var(--mono); background: var(--surface-2); border: 1px dashed var(--line-strong); border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere; }
+
+        .about dl { display: grid; grid-template-columns: 200px 1fr; gap: 8px 16px; margin: 0; padding: 18px 20px; }
+
+        .about dt { color: var(--muted); }
+
+        .about dd { margin: 0; }
+
+        @media (max-width: 900px) { .logs { grid-template-columns: 1fr; } .log-days { border-right: 0; border-bottom: 1px solid var(--line); display: flex; overflow-x: auto; } }
+    </style>
+</head>
+<body data-page="system">
+<div class="shell">
+    <aside class="rail" id="rail"></aside>
+    <div class="main">
+        <header class="topbar" id="topbar"></header>
+        <main class="page">
+            <div class="page-head">
+                <div>
+                    <h1>System</h1>
+                    <p>Apps, who has access, the server's own log, and what's running.</p>
+                </div>
+            </div>
+
+            <nav class="tabs" role="tablist" id="tabs">
+                <button role="tab" data-tab="apps">Apps</button>
+                <button role="tab" data-tab="access">Access</button>
+                <button role="tab" data-tab="log">Server log</button>
+                <button role="tab" data-tab="about">About</button>
+            </nav>
+
+            <section data-view="apps">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:12px;flex-wrap:wrap">
+                    <p class="muted" style="margin:0">Apps add behavior to the DNS engine. These three are built with Porter; others install from a zip.</p>
+                    <button class="btn" type="button" id="install">Install from a zip</button>
+                </div>
+                <div class="apps" id="apps"></div>
+            </section>
+
+            <section data-view="access" hidden>
+                <h2 class="section-title" id="tokens">API tokens<span class="meta">For scripts and Grafana. A token acts as the person who made it.</span><button class="btn small" type="button" id="new-token" style="margin-left:auto">Create token</button></h2>
+                <div class="panel" style="overflow:hidden;margin-bottom:28px">
+                    <table class="table"><thead><tr><th>Name</th><th>Made by</th><th>Created</th><th>Last used</th><th class="hide-narrow">From</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                    <tbody id="token-rows"></tbody></table>
+                </div>
+
+                <h2 class="section-title" id="sessions">Signed-in sessions</h2>
+                <div class="panel" style="overflow:hidden;margin-bottom:28px">
+                    <table class="table"><thead><tr><th>Who</th><th>How</th><th>Last seen</th><th class="hide-narrow">From</th><th class="hide-narrow">Browser</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                    <tbody id="session-rows"></tbody></table>
+                </div>
+
+                <h2 class="section-title">Local admin</h2>
+                <div class="panel panel-pad" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+                    <div><b>admin</b><div class="muted" style="font-size:13px">Password and a one-time code. For when Keycloak is down.</div></div>
+                    <span class="chip good">2FA on</span>
+                    <div style="margin-left:auto;display:flex;gap:8px"><button class="btn small" type="button">Change password</button><button class="btn small" type="button">Reset 2FA</button></div>
+                </div>
+            </section>
+
+            <section data-view="log" hidden>
+                <div class="panel logs">
+                    <nav class="log-days" id="days" aria-label="Log files"></nav>
+                    <div>
+                        <div class="log-tools">
+                            <label class="sr-only" for="log-filter">Filter the log</label>
+                            <input class="input" id="log-filter" type="search" placeholder="Filter lines" style="width:240px">
+                            <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" class="switch" id="errors-only"> Errors and warnings only</label>
+                            <span style="margin-left:auto;display:flex;gap:6px"><button class="btn small quiet" type="button">Download</button><button class="btn small quiet bad" type="button">Delete</button></span>
+                        </div>
+                        <pre class="log-body" id="log-body"></pre>
+                    </div>
+                </div>
+                <p class="muted" style="font-size:13px">Also shipped to Loki at loki.core.home. Files older than 30 days are deleted.</p>
+            </section>
+
+            <section data-view="about" hidden>
+                <div class="panel about">
+                    <dl>
+                        <dt>Version</dt><dd>PorterDNS 0.1 (commit 84de252b)</dd>
+                        <dt>Based on</dt><dd>Technitium DNS Server 15.6.2, security fixes checked through 15.6.2</dd>
+                        <dt>Runtime</dt><dd>.NET 10.0.1 on Linux x64, in Docker</dd>
+                        <dt>Running since</dt><dd>November 12, 6 days ago</dd>
+                        <dt>Config folder</dt><dd>/etc/dns</dd>
+                        <dt>License</dt><dd>GPL-3.0, from Technitium</dd>
+                    </dl>
+                </div>
+            </section>
+        </main>
+    </div>
+</div>
+
+<aside class="sheet" id="app-sheet" role="dialog" aria-modal="true" aria-labelledby="app-title">
+    <header><h2 id="app-title">App settings</h2><button class="btn small quiet" type="button" data-close>Close</button></header>
+    <div class="sheet-body">
+        <p class="muted" id="app-desc" style="margin:0"></p>
+        <div class="field">
+            <label for="app-json">Settings</label>
+            <textarea class="input json" id="app-json" spellcheck="false"></textarea>
+            <span class="json-state ok" id="json-state">Valid JSON</span>
+        </div>
+    </div>
+    <footer><button class="btn quiet" type="button" id="format">Format</button><button class="btn quiet" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="save-app">Save settings</button></footer>
+</aside>
+
+<aside class="sheet" id="token-sheet" role="dialog" aria-modal="true" aria-labelledby="token-title">
+    <header><h2 id="token-title">Create an API token</h2><button class="btn small quiet" type="button" data-close>Close</button></header>
+    <div class="sheet-body" id="token-body">
+        <div class="field"><label for="token-name">Name</label><input class="input" id="token-name" placeholder="What will use it, like grafana-scrape"></div>
+        <div class="field"><label for="token-access">Access</label><select class="input" id="token-access"><option>View only</option><option>Blocking only</option><option>Full control</option></select><span class="hint">Never more than your own access.</span></div>
+    </div>
+    <footer><button class="btn quiet" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="make-token">Create token</button></footer>
+</aside>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const P = Porter;
+
+    // ----- Tabs, kept in the URL hash -----
+    const aliases = { tokens: "access", sessions: "access" };
+    function show(tab) {
+        document.querySelectorAll("#tabs [data-tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === tab));
+        document.querySelectorAll("[data-view]").forEach(v => v.hidden = v.dataset.view !== tab);
+    }
+    const initial = location.hash.slice(1);
+    show(aliases[initial] || (["apps", "access", "log", "about"].includes(initial) ? initial : "apps"));
+    if (aliases[initial]) setTimeout(() => document.getElementById(initial).scrollIntoView(), 0);
+    document.querySelectorAll("#tabs [data-tab]").forEach(b => b.addEventListener("click", () => { history.replaceState(null, "", "#" + b.dataset.tab); show(b.dataset.tab); }));
+
+    // ----- Apps -----
+    const apps = [
+        { name: "Advanced Forwarding", ver: "4.1", desc: "Sends chosen domains to other DNS servers, such as walljm.com to Cloudflare and corp names to a VPN resolver.", on: true,
+          config: { enableForwarding: true, forwarders: [{ name: "cloudflare", dnssecValidation: true, forwarderProtocol: "Https", forwarderAddresses: ["https://cloudflare-dns.com/dns-query (1.1.1.1)"] }], networkGroupMap: { "0.0.0.0/0": "default" }, groups: [{ name: "default", enableForwarding: true, forwardings: [{ forwarders: ["cloudflare"], domains: ["walljm.com"] }] }] } },
+        { name: "Auto PTR", ver: "2.2", desc: "Answers reverse lookups for LAN addresses that have no PTR record, using a pattern like ip-192-168-1-23.home.", on: true,
+          config: { enableAutoPtr: true, prefix: "ip-", suffix: ".home" } },
+        { name: "DNS Rebinding Protection", ver: "3.0", desc: "Drops public answers that point at private addresses, so a website can't reach devices on your network.", on: true,
+          config: { enabled: true, bypassNetworks: [], privateNetworks: ["10.0.0.0/8", "127.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10"], privateDomains: ["home", "core.home"] } },
+    ];
+    let editing = null;
+    function renderApps() {
+        document.getElementById("apps").innerHTML = apps.map((a, i) => `
+            <div class="panel app">
+                <div><h3>${P.esc(a.name)} <span class="chip">${a.ver}</span></h3><p>${P.esc(a.desc)}</p></div>
+                <div class="acts">
+                    <button class="btn small" type="button" data-cfg="${i}">Settings</button>
+                    <div class="menu-wrap"><button class="btn small quiet" type="button" data-more="${i}" aria-haspopup="true" aria-expanded="false">More</button>
+                        <div class="popover" role="menu"><button class="item" role="menuitem">Update from a zip</button><button class="item danger" role="menuitem" data-uninstall="${i}">Uninstall</button></div></div>
+                </div>
+            </div>`).join("");
+        document.querySelectorAll("[data-more]").forEach(b => P.menu(b, b.nextElementSibling));
+        document.querySelectorAll("[data-cfg]").forEach(b => b.addEventListener("click", () => {
+            editing = apps[Number(b.dataset.cfg)];
+            document.getElementById("app-title").textContent = editing.name;
+            document.getElementById("app-desc").textContent = editing.desc;
+            document.getElementById("app-json").value = JSON.stringify(editing.config, null, 2);
+            validate();
+            P.openSheet("app-sheet");
+        }));
+        document.querySelectorAll("[data-uninstall]").forEach(b => b.addEventListener("click", () => {
+            const i = Number(b.dataset.uninstall);
+            const [gone] = apps.splice(i, 1);
+            renderApps();
+            P.toast(`Uninstalled ${gone.name}`, "Undo", () => { apps.splice(i, 0, gone); renderApps(); });
+        }));
+    }
+    const json = document.getElementById("app-json");
+    function validate() {
+        const st = document.getElementById("json-state");
+        try { JSON.parse(json.value); st.textContent = "Valid JSON"; st.className = "json-state ok"; return true; }
+        catch (e) { st.textContent = e.message; st.className = "json-state err"; return false; }
+    }
+    json.addEventListener("input", validate);
+    document.getElementById("format").addEventListener("click", () => { if (validate()) json.value = JSON.stringify(JSON.parse(json.value), null, 2); });
+    document.getElementById("save-app").addEventListener("click", () => { if (!validate()) return; editing.config = JSON.parse(json.value); P.closeSheets(); P.toast(`${editing.name} settings saved`); });
+    document.getElementById("install").addEventListener("click", () => P.toast("Opens a file picker for the app's zip"));
+    renderApps();
+
+    // ----- Access -----
+    const tokens = [
+        { name: "grafana-scrape", by: "walljm", created: "Oct 2", used: "12s ago", from: "192.168.1.2" },
+        { name: "blocklist-sync script", by: "walljm", created: "Nov 14", used: "3h ago", from: "192.168.1.20" },
+    ];
+    function renderTokens() {
+        document.getElementById("token-rows").innerHTML = tokens.map((t, i) => `<tr><td><b>${P.esc(t.name)}</b></td><td>${t.by}</td><td class="muted">${t.created}</td><td>${t.used}</td><td class="muted hide-narrow">${t.from}</td><td><div class="row-actions"><button class="btn small quiet bad" type="button" data-revoke="${i}">Revoke</button></div></td></tr>`).join("");
+        document.querySelectorAll("[data-revoke]").forEach(b => b.addEventListener("click", () => { const [gone] = tokens.splice(Number(b.dataset.revoke), 1); renderTokens(); P.toast(`Revoked ${gone.name}. Anything using it stops working now.`); }));
+    }
+    renderTokens();
+    document.getElementById("new-token").addEventListener("click", () => P.openSheet("token-sheet"));
+    document.getElementById("make-token").addEventListener("click", e => {
+        const name = document.getElementById("token-name").value || "new token";
+        tokens.unshift({ name, by: "walljm", created: "Just now", used: "Never", from: "" });
+        renderTokens();
+        document.getElementById("token-body").innerHTML = `<p style="margin:0"><b>${P.esc(name)}</b> is ready. Copy it now: it won't be shown again.</p><div class="token-once">pt_7f3c9a1e4b2d8f60c5a7e9b13d4f2a8c6e0b9d71</div>`;
+        e.currentTarget.textContent = "Copy and close";
+        e.currentTarget.onclick = () => { P.closeSheets(); P.toast("Token copied"); };
+    });
+    document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", P.closeSheets));
+
+    const sessions = [
+        { who: "walljm", how: "Keycloak, this browser", seen: "Now", from: "192.168.1.23", ua: "Safari on macOS", me: true },
+        { who: "walljm", how: "Keycloak", seen: "2 days ago", from: "192.168.1.34", ua: "Chrome on Android" },
+        { who: "grafana-scrape", how: "API token", seen: "12s ago", from: "192.168.1.2", ua: "Prometheus/2.55" },
+    ];
+    document.getElementById("session-rows").innerHTML = sessions.map((s, i) => `<tr><td><b>${s.who}</b>${s.me ? ` <span class="chip good">You</span>` : ""}</td><td>${s.how}</td><td>${s.seen}</td><td class="muted hide-narrow">${s.from}</td><td class="muted hide-narrow">${s.ua}</td><td><div class="row-actions">${s.me ? "" : `<button class="btn small quiet bad" type="button">Sign out</button>`}</div></td></tr>`).join("");
+
+    // ----- Server log -----
+    const days = ["Today", "Nov 17", "Nov 16", "Nov 15", "Nov 14", "Nov 13", "Nov 12"];
+    const lines = [
+        ["t", "[2026-11-18 14:02:11 Local] DNS Server is running on 192.168.1.2:53 (UDP), (TCP), :443 (HTTPS), :853 (TLS)"],
+        ["", "[2026-11-18 14:02:12 Local] Block list update started: 4 lists"],
+        ["", "[2026-11-18 14:02:19 Local] HaGeZi Pro updated: 312,408 domains"],
+        ["w", "[2026-11-18 14:02:20 Local] OISD big skipped: list is turned off"],
+        ["", "[2026-11-18 14:31:40 Local] [192.168.1.23] walljm signed in with Keycloak"],
+        ["e", "[2026-11-18 15:10:03 Local] Forwarder https://dns.quad9.net/dns-query failed: The SSL connection could not be established (timeout after 2000 ms). Retrying with the next forwarder."],
+        ["", "[2026-11-18 15:10:03 Local] Forwarder https://cloudflare-dns.com/dns-query answered in 4 ms"],
+        ["w", "[2026-11-18 16:44:51 Local] [192.168.1.61] Query rate limit reached: 600 queries per minute from Living room TV, truncating UDP answers"],
+        ["", "[2026-11-18 17:00:00 Local] Stats saved for 16:00"],
+    ];
+    function renderLog() {
+        const q = document.getElementById("log-filter").value.toLowerCase();
+        const errs = document.getElementById("errors-only").checked;
+        document.getElementById("log-body").innerHTML = lines
+            .filter(([lvl, l]) => (!errs || lvl === "e" || lvl === "w") && (!q || l.toLowerCase().includes(q)))
+            .map(([lvl, l]) => `<span class="${lvl}">${P.esc(l)}</span>`).join("\n") || "No lines match.";
+    }
+    document.getElementById("days").innerHTML = days.map((d, i) => `<a href="#log" aria-current="${i === 0}">${d}<span>${i === 0 ? "48 KB" : (90 + i * 13) + " KB"}</span></a>`).join("");
+    document.querySelectorAll("#days a").forEach(a => a.addEventListener("click", e => { e.preventDefault(); document.querySelectorAll("#days a").forEach(x => x.setAttribute("aria-current", x === a)); renderLog(); }));
+    document.getElementById("log-filter").addEventListener("input", renderLog);
+    document.getElementById("errors-only").addEventListener("change", renderLog);
+    renderLog();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>DHCP | Porter</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js"></script>
+    <style>
+        .scope-card { display: grid; grid-template-columns: auto 1fr auto; gap: 16px; align-items: center; padding: 18px 20px; }
+
+        .scope-card h3 { margin: 0; font-size: 16px; }
+
+        .scope-card .facts { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--ink-2); font-size: 13px; margin-top: 4px; }
+
+        .scope-card .facts b { color: var(--ink); font-weight: 600; }
+
+        .pool { margin: 14px 20px 18px; }
+
+        .pool .bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; gap: 2px; background: var(--surface-2); }
+
+        .pool .bar span { height: 100%; }
+
+        .pool .legend { display: flex; gap: 16px; margin-top: 8px; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; }
+
+        .pool .legend span { display: inline-flex; gap: 6px; align-items: center; }
+
+        .leases .mac { font-size: 12.5px; color: var(--muted); }
+
+        .rows { display: grid; gap: 8px; }
+
+        .rows .r { display: grid; gap: 8px; align-items: center; }
+
+        .rows .r.excl { grid-template-columns: 1fr 1fr auto; }
+
+        .rows .r.res { grid-template-columns: 1.1fr 1fr 1fr auto; }
+
+        .rows .r.route { grid-template-columns: 1fr 1fr 1fr auto; }
+
+        .rows .r.opt { grid-template-columns: 90px 1fr auto; }
+
+        .rows .head { font-size: 12px; color: var(--muted); font-weight: 600; }
+
+        .sheet h3 { margin: 0 0 -6px; font-size: 14px; font-weight: 650; }
+
+        .lease-time { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    </style>
+</head>
+<body data-page="dhcp">
+<div class="shell">
+    <aside class="rail" id="rail"></aside>
+    <div class="main">
+        <header class="topbar" id="topbar"></header>
+        <main class="page">
+            <div class="page-head">
+                <div>
+                    <h1>DHCP</h1>
+                    <p>Hands out addresses on your network and registers each device's name in the home zone.</p>
+                </div>
+                <div class="actions"><button class="btn" type="button" id="add-scope">Add scope</button></div>
+            </div>
+
+            <div class="notice" id="router-notice">
+                <div><b>Home LAN is off.</b> Your router still hands out addresses. Turn off DHCP on the router first, then turn this scope on, or two servers will give out conflicting addresses.</div>
+                <button class="btn small" type="button" id="dismiss">Got it</button>
+            </div>
+
+            <nav class="tabs" role="tablist">
+                <button role="tab" aria-selected="true" data-tab="leases" id="tab-leases">Leases</button>
+                <button role="tab" aria-selected="false" data-tab="scopes" id="tab-scopes">Scopes</button>
+            </nav>
+
+            <section id="view-leases">
+                <div style="display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap">
+                    <label class="sr-only" for="lfilter">Filter leases</label>
+                    <input class="input" id="lfilter" type="search" placeholder="Filter by name, address, or MAC" style="width:320px">
+                    <div class="filter-chips" id="ltype" role="group" aria-label="Lease type"></div>
+                </div>
+                <div class="panel" style="overflow:hidden">
+                    <table class="table leases">
+                        <thead><tr>
+                            <th><button class="th-sort" data-sort="name" type="button">Device</button></th>
+                            <th><button class="th-sort" data-sort="ip" type="button" aria-sort="ascending">Address</button></th>
+                            <th class="hide-narrow">MAC</th>
+                            <th>Type</th>
+                            <th class="hide-narrow"><button class="th-sort" data-sort="exp" type="button">Expires</button></th>
+                            <th><span class="sr-only">Actions</span></th>
+                        </tr></thead>
+                        <tbody id="lease-rows"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="view-scopes" hidden>
+                <div class="panel" id="scope-list"></div>
+            </section>
+        </main>
+    </div>
+</div>
+
+<aside class="sheet" id="scope-sheet" role="dialog" aria-modal="true" aria-labelledby="scope-title">
+    <header><h2 id="scope-title">Home LAN</h2><button class="btn small quiet" type="button" data-close>Close</button></header>
+    <form class="sheet-body" id="scope-form">
+        <div class="toggle-row" style="display:flex;gap:12px;align-items:flex-start"><input type="checkbox" class="switch" id="scope-on"><label for="scope-on"><b>Hand out addresses from this scope</b><br><span class="muted" style="font-size:13px">Listens on the interface with an address in 192.168.1.0/24.</span></label></div>
+
+        <h3>Addresses</h3>
+        <div class="kv-grid">
+            <div class="field"><label for="s-start">First address</label><input class="input" id="s-start" value="192.168.1.10"></div>
+            <div class="field"><label for="s-end">Last address</label><input class="input" id="s-end" value="192.168.1.199"></div>
+            <div class="field"><label for="s-mask">Subnet mask</label><input class="input" id="s-mask" value="255.255.255.0"></div>
+            <div class="field"><label for="s-router">Router</label><input class="input" id="s-router" value="192.168.1.1"></div>
+        </div>
+        <div class="field">
+            <label>Excluded ranges</label>
+            <div class="rows" id="excl"></div>
+            <div><button class="btn small" type="button" data-add="excl">Add range</button></div>
+        </div>
+
+        <h3>Leases</h3>
+        <div class="field">
+            <label>Lease length</label>
+            <div class="lease-time">
+                <input class="input" value="1" aria-label="Days"><input class="input" value="0" aria-label="Hours"><input class="input" value="0" aria-label="Minutes">
+            </div>
+            <span class="hint">Days, hours, minutes.</span>
+        </div>
+        <div class="kv-grid">
+            <div class="field"><label for="s-delay">Offer delay</label><input class="input" id="s-delay" value="0 ms"><span class="hint">Lets another DHCP server answer first.</span></div>
+            <div class="field"><label for="s-ping">Ping before offering</label><select class="input" id="s-ping"><option>Off</option><option selected>On, 1 retry, 1000 ms</option></select></div>
+        </div>
+
+        <h3>What devices are told</h3>
+        <div class="kv-grid">
+            <div class="field"><label for="s-dns">DNS servers</label><input class="input" id="s-dns" value="This server (192.168.1.2)"></div>
+            <div class="field"><label for="s-domain">Domain name</label><input class="input" id="s-domain" value="home"></div>
+            <div class="field"><label for="s-search">Search domains</label><input class="input" id="s-search" value="home, core.home"></div>
+            <div class="field"><label for="s-ntp">Time servers</label><input class="input" id="s-ntp" value="192.168.1.2"></div>
+        </div>
+        <div style="display:flex;gap:12px;align-items:flex-start"><input type="checkbox" class="switch" id="s-ddns" checked><label for="s-ddns"><b>Add each device to the home zone</b><br><span class="muted" style="font-size:13px">Creates A and PTR records from the device's hostname, with a 15-minute TTL.</span></label></div>
+
+        <h3 id="reservations">Reserved addresses</h3>
+        <div style="display:flex;gap:12px;align-items:flex-start"><input type="checkbox" class="switch" id="s-only-res"><label for="s-only-res"><b>Only give addresses to reserved devices</b><br><span class="muted" style="font-size:13px">Unknown devices get nothing. Locks the network to the list below.</span></label></div>
+        <div class="field">
+            <div class="rows" id="res"></div>
+            <div><button class="btn small" type="button" data-add="res">Add reservation</button></div>
+        </div>
+
+        <details class="more">
+            <summary>More options: routes, boot, vendor and custom options, WINS, CAPWAP</summary>
+            <div style="display:grid;gap:16px">
+                <div class="field"><label>Static routes</label><div class="rows" id="routes"></div><div><button class="btn small" type="button" data-add="routes">Add route</button></div></div>
+                <div class="kv-grid">
+                    <div class="field"><label for="s-boot">Boot server</label><input class="input" id="s-boot" placeholder="Address or host name"></div>
+                    <div class="field"><label for="s-bootfile">Boot file</label><input class="input" id="s-bootfile" placeholder="pxelinux.0"></div>
+                    <div class="field"><label for="s-tftp">TFTP servers</label><input class="input" id="s-tftp"></div>
+                    <div class="field"><label for="s-wins">WINS servers</label><input class="input" id="s-wins"></div>
+                    <div class="field"><label for="s-capwap">CAPWAP controllers</label><input class="input" id="s-capwap"></div>
+                    <div class="field"><label for="s-ntpnames">Time server names</label><input class="input" id="s-ntpnames"></div>
+                </div>
+                <div class="field"><label>Vendor information</label><div class="rows" id="vendor"></div><div><button class="btn small" type="button" data-add="vendor">Add vendor option</button></div></div>
+                <div class="field"><label>Custom options</label><div class="rows" id="generic"></div><div><button class="btn small" type="button" data-add="generic">Add option</button></div><span class="hint">Option code and value in hex, for anything without a field above.</span></div>
+            </div>
+        </details>
+    </form>
+    <footer><button class="btn quiet" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="save-scope">Save scope</button></footer>
+</aside>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const P = Porter;
+    const exp = h => Date.now() + h * 3600e3;
+    const leases = [
+        { name: "web.home", ip: "192.168.1.10", mac: "52:54:00:6B:1E:93", type: "Reserved", exp: null, client: "web" },
+        { name: "walljm-desktop", ip: "192.168.1.20", mac: "D8:5E:D3:4A:11:02", type: "Reserved", exp: null, client: "desktop" },
+        { name: "Jasons-MBP", ip: "192.168.1.23", mac: "3C:22:FB:91:0A:6E", type: "Dynamic", exp: exp(17), client: "macbook" },
+        { name: "Pixel-9", ip: "192.168.1.34", mac: "F0:5C:77:21:9B:4E", type: "Dynamic", exp: exp(9), client: "pixel" },
+        { name: "Kitchen-iPad", ip: "192.168.1.41", mac: "A4:83:E7:3F:52:19", type: "Dynamic", exp: exp(22), client: "ipad" },
+        { name: "Samsung-TV", ip: "192.168.1.61", mac: "8C:79:F5:0C:3D:A8", type: "Reserved", exp: null, client: "tv" },
+        { name: "RingDoorbell", ip: "192.168.1.72", mac: "54:E0:19:7A:C4:31", type: "Dynamic", exp: exp(3), client: "ring" },
+        { name: "Nest-Thermostat", ip: "192.168.1.74", mac: "18:B4:30:2E:8D:5F", type: "Dynamic", exp: exp(12), client: "nest" },
+        { name: "HP-OfficeJet", ip: "192.168.1.80", mac: "00:1E:0B:5D:7C:20", type: "Reserved", exp: null, client: "printer" },
+        { name: "", ip: "192.168.1.153", mac: "B2:41:9E:07:6C:D4", type: "Dynamic", exp: exp(1), client: "guestphone" },
+    ];
+    const params = new URLSearchParams(location.search);
+    const startHash = location.hash;
+    let tab = params.get("tab") || (startHash === "#scope" || startHash === "#reservations" ? "scopes" : "leases");
+    let typeFilter = params.get("type") || "";
+    let sort = { key: "ip", dir: 1 };
+    const ipNum = ip => ip.split(".").reduce((n, o) => n * 256 + Number(o), 0);
+
+    function sync() {
+        const p = new URLSearchParams();
+        if (tab !== "leases") p.set("tab", tab);
+        if (typeFilter) p.set("type", typeFilter);
+        history.replaceState(null, "", p.toString() ? "?" + p : location.pathname);
+    }
+
+    function setTab(t) {
+        tab = t;
+        document.querySelectorAll(".tabs [data-tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === t));
+        document.getElementById("view-leases").hidden = t !== "leases";
+        document.getElementById("view-scopes").hidden = t !== "scopes";
+        sync();
+    }
+    document.querySelectorAll(".tabs [data-tab]").forEach(b => b.addEventListener("click", () => setTab(b.dataset.tab)));
+
+    function renderLeases() {
+        document.getElementById("ltype").innerHTML = [["", "All"], ["Dynamic", "Dynamic"], ["Reserved", "Reserved"]]
+            .map(([v, l]) => `<button type="button" data-t="${v}" aria-pressed="${typeFilter === v}">${l} <span class="count">${v ? leases.filter(x => x.type === v).length : leases.length}</span></button>`).join("");
+        document.querySelectorAll("#ltype button").forEach(b => b.addEventListener("click", () => { typeFilter = b.dataset.t; sync(); renderLeases(); }));
+
+        const needle = document.getElementById("lfilter").value.toLowerCase();
+        const rows = leases
+            .filter(l => !typeFilter || l.type === typeFilter)
+            .filter(l => !needle || (l.name + l.ip + l.mac + (P.clientById(l.client)?.name || "")).toLowerCase().includes(needle))
+            .sort((a, b) => sort.dir * (sort.key === "ip" ? ipNum(a.ip) - ipNum(b.ip) : sort.key === "exp" ? (a.exp || Infinity) - (b.exp || Infinity) : (P.clientById(a.client)?.name || "").localeCompare(P.clientById(b.client)?.name || "")));
+
+        document.getElementById("lease-rows").innerHTML = rows.map(l => {
+            const c = P.clientById(l.client);
+            const left = l.exp ? Math.round((l.exp - Date.now()) / 3600e3) : null;
+            return `
+            <tr>
+                <td><a class="client-name" href="client.html?id=${l.client}">${P.esc(c ? c.name : l.mac)}</a><div class="client-ip">${l.name ? "Hostname " + P.esc(l.name) : "No hostname sent"}</div></td>
+                <td>${l.ip}</td>
+                <td class="mac hide-narrow">${l.mac}</td>
+                <td><span class="chip ${l.type === "Reserved" ? "brass" : ""}">${l.type}</span></td>
+                <td class="muted hide-narrow">${l.exp ? `in ${left} h` : "Never"}</td>
+                <td><div class="row-actions">${l.type === "Dynamic"
+                    ? `<button class="btn small quiet" type="button" data-reserve="${l.ip}">Reserve</button>`
+                    : `<button class="btn small quiet" type="button" data-dynamic="${l.ip}">Make dynamic</button>`}
+                    <button class="btn small quiet bad" type="button" data-release="${l.ip}">Release</button></div></td>
+            </tr>`;
+        }).join("");
+
+        document.querySelectorAll("[data-reserve]").forEach(b => b.addEventListener("click", () => { const l = leases.find(x => x.ip === b.dataset.reserve); l.type = "Reserved"; l.exp = null; renderLeases(); P.toast(`${l.ip} reserved for ${l.mac}`, "Undo", () => { l.type = "Dynamic"; l.exp = exp(12); renderLeases(); }); }));
+        document.querySelectorAll("[data-dynamic]").forEach(b => b.addEventListener("click", () => { const l = leases.find(x => x.ip === b.dataset.dynamic); l.type = "Dynamic"; l.exp = exp(24); renderLeases(); P.toast(`${l.ip} is dynamic again`); }));
+        document.querySelectorAll("[data-release]").forEach(b => b.addEventListener("click", () => { const i = leases.findIndex(x => x.ip === b.dataset.release); const [gone] = leases.splice(i, 1); renderLeases(); P.toast(`Released ${gone.ip}`, "Undo", () => { leases.splice(i, 0, gone); renderLeases(); }); }));
+        document.querySelectorAll(".th-sort").forEach(b => b.setAttribute("aria-sort", b.dataset.sort === sort.key ? (sort.dir > 0 ? "ascending" : "descending") : "none"));
+    }
+    document.querySelectorAll(".th-sort").forEach(b => b.addEventListener("click", () => {
+        sort = { key: b.dataset.sort, dir: sort.key === b.dataset.sort ? -sort.dir : 1 };
+        renderLeases();
+    }));
+    document.getElementById("lfilter").addEventListener("input", renderLeases);
+
+    // ----- Scopes -----
+    function renderScopes() {
+        const reserved = leases.filter(l => l.type === "Reserved").length;
+        const dynamic = leases.filter(l => l.type === "Dynamic").length;
+        const size = 190 - 11;
+        document.getElementById("scope-list").innerHTML = `
+            <div class="scope-card">
+                <input type="checkbox" class="switch" id="list-on" aria-label="Home LAN scope on">
+                <div>
+                    <h3>Home LAN</h3>
+                    <div class="facts"><span><b>192.168.1.10</b> to <b>192.168.1.199</b></span><span>Router 192.168.1.1</span><span>Leases last 1 day</span><span>Names go in the home zone</span></div>
+                </div>
+                <div style="display:flex;gap:6px">
+                    <button class="btn" type="button" id="edit-scope">Edit scope</button>
+                    <div class="menu-wrap"><button class="btn quiet" type="button" id="scope-more" aria-haspopup="true" aria-expanded="false">More</button>
+                        <div class="popover" role="menu" id="scope-menu"><button class="item" role="menuitem" id="dup-scope">Duplicate</button><hr><button class="item danger" role="menuitem" id="del-scope">Delete scope</button></div></div>
+                </div>
+            </div>
+            <div class="pool">
+                <div class="bar"><span style="width:${dynamic / size * 100}%;background:var(--s-resolved)"></span><span style="width:${reserved / size * 100}%;background:var(--s-cached)"></span></div>
+                <div class="legend"><span><span class="swatch" style="background:var(--s-resolved)"></span>${dynamic} dynamic</span><span><span class="swatch" style="background:var(--s-cached)"></span>${reserved} reserved</span><span>${size - dynamic - reserved} free of ${size}, after 11 excluded</span></div>
+            </div>`;
+        document.getElementById("edit-scope").addEventListener("click", () => P.openSheet("scope-sheet"));
+        P.menu(document.getElementById("scope-more"), document.getElementById("scope-menu"));
+        document.getElementById("dup-scope").addEventListener("click", () => P.toast("Opens a copy of Home LAN to edit before saving"));
+        document.getElementById("del-scope").addEventListener("click", () => {
+            const html = document.getElementById("scope-list").innerHTML;
+            document.getElementById("scope-list").innerHTML = `<div class="panel-pad muted">No scopes. Add one to start handing out addresses.</div>`;
+            P.toast("Deleted Home LAN, 10 leases released", "Undo", () => { document.getElementById("scope-list").innerHTML = html; renderScopes(); });
+        });
+        document.getElementById("list-on").addEventListener("change", e => P.toast(e.target.checked ? "Home LAN is handing out addresses" : "Home LAN stopped"));
+    }
+
+    // Editable row lists inside the scope sheet.
+    const rowSets = {
+        excl: { cls: "excl", head: ["From", "To"], rows: [["192.168.1.150", "192.168.1.160"]] },
+        res: { cls: "res", head: ["MAC", "Address", "Hostname"], rows: leases.filter(l => l.type === "Reserved").map(l => [l.mac, l.ip, l.name]) },
+        routes: { cls: "route", head: ["Destination", "Mask", "Router"], rows: [] },
+        vendor: { cls: "opt", head: ["Class", "Value (hex)"], rows: [] },
+        generic: { cls: "opt", head: ["Code", "Value (hex)"], rows: [] },
+    };
+    function renderRows(key) {
+        const s = rowSets[key];
+        const host = document.getElementById(key);
+        host.innerHTML = (s.rows.length ? `<div class="r ${s.cls} head">${s.head.map(h => `<span>${h}</span>`).join("")}<span></span></div>` : "") +
+            s.rows.map((r, i) => `<div class="r ${s.cls}">${s.head.map((h, j) => `<input class="input" value="${P.esc(r[j] || "")}" aria-label="${h}">`).join("")}<button class="btn small quiet" type="button" data-rm="${key}:${i}">Remove</button></div>`).join("");
+        host.querySelectorAll("[data-rm]").forEach(b => b.addEventListener("click", () => { s.rows.splice(Number(b.dataset.rm.split(":")[1]), 1); renderRows(key); }));
+    }
+    Object.keys(rowSets).forEach(renderRows);
+    document.querySelectorAll("[data-add]").forEach(b => b.addEventListener("click", () => {
+        const s = rowSets[b.dataset.add];
+        s.rows.push(s.head.map(() => ""));
+        renderRows(b.dataset.add);
+        document.querySelector(`#${b.dataset.add} .r:last-child input`).focus();
+    }));
+    document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", P.closeSheets));
+    document.getElementById("save-scope").addEventListener("click", () => { P.closeSheets(); P.toast("Home LAN saved"); });
+    document.getElementById("add-scope").addEventListener("click", () => { document.getElementById("scope-title").textContent = "New scope"; P.openSheet("scope-sheet"); });
+    document.getElementById("dismiss").addEventListener("click", () => document.getElementById("router-notice").remove());
+
+    renderLeases();
+    renderScopes();
+    setTab(tab);
+    if (startHash === "#scope" || startHash === "#reservations") P.openSheet("scope-sheet");
+});
+</script>
+</body>
+</html>

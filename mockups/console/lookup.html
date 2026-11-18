@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Look up | Porter</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js"></script>
+    <style>
+        .ask { padding: 18px 20px; display: grid; gap: 12px; }
+
+        .ask-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px 260px 120px auto; gap: 10px; align-items: end; }
+
+        .ask-row .field label { font-size: 12.5px; color: var(--ink-2); }
+
+        .ask #name { font-size: 16px; }
+
+        .answer { margin-top: 18px; overflow: hidden; }
+
+        .answer-head { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+
+        .answer-head .rcode { font-size: 18px; font-weight: 650; }
+
+        .answer-head .meta { color: var(--ink-2); font-size: 13px; }
+
+        .answer-head .actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+
+        .answer td.data { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+
+        .section-label { padding: 12px 20px 0; font-size: 12.5px; font-weight: 650; color: var(--muted); }
+
+        .cache { margin-top: 28px; }
+
+        .crumbs { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+
+        .crumbs a { text-decoration: none; font-weight: 600; color: var(--ink-2); }
+
+        .crumbs a:hover { color: var(--ink); text-decoration: underline; }
+
+        .crumbs .sep { color: var(--muted); }
+
+        .cache-grid { display: grid; grid-template-columns: 260px minmax(0, 1fr); }
+
+        .subs { border-right: 1px solid var(--line); padding: 8px; max-height: 360px; overflow: auto; }
+
+        .subs a { display: flex; justify-content: space-between; padding: 7px 10px; border-radius: 7px; text-decoration: none; }
+
+        .subs a:hover { background: var(--surface-2); }
+
+        .subs a span { color: var(--muted); font-size: 12.5px; }
+
+        @media (max-width: 1000px) {
+            .ask-row { grid-template-columns: 1fr 1fr; }
+            .ask-row .field:first-child { grid-column: 1 / -1; }
+            .cache-grid { grid-template-columns: 1fr; }
+            .subs { border-right: 0; border-bottom: 1px solid var(--line); }
+        }
+    </style>
+</head>
+<body data-page="lookup">
+<div class="shell">
+    <aside class="rail" id="rail"></aside>
+    <div class="main">
+        <header class="topbar" id="topbar"></header>
+        <main class="page">
+            <div class="page-head">
+                <div>
+                    <h1>Look up</h1>
+                    <p>Ask this server or any other for a record, the way a device would, and see what's cached for a name.</p>
+                </div>
+            </div>
+
+            <form class="panel ask" id="ask">
+                <div class="ask-row">
+                    <div class="field"><label for="name">Name</label><input class="input" id="name" spellcheck="false" autocomplete="off" placeholder="example.com"></div>
+                    <div class="field"><label for="type">Type</label><select class="input" id="type"></select></div>
+                    <div class="field"><label for="server">Ask</label><select class="input" id="server">
+                        <option value="this">This server, as a LAN device</option>
+                        <option value="recursive">This server, bypassing blocking</option>
+                        <option value="cf">Cloudflare (1.1.1.1)</option>
+                        <option value="q9">Quad9 (9.9.9.9)</option>
+                        <option value="router">Router (192.168.1.1)</option>
+                        <option value="custom">Another server…</option>
+                    </select></div>
+                    <div class="field"><label for="proto">Over</label><select class="input" id="proto"><option>UDP</option><option>TCP</option><option>TLS</option><option>HTTPS</option><option>QUIC</option></select></div>
+                    <button class="btn primary" type="submit">Look up</button>
+                </div>
+                <details class="more">
+                    <summary>Options</summary>
+                    <div class="kv-grid">
+                        <div class="field"><label for="custom-server">Other server</label><input class="input" id="custom-server" placeholder="Address, host name, or DoH URL"></div>
+                        <div class="field"><label for="ecs">Client subnet (EDNS)</label><input class="input" id="ecs" placeholder="192.168.1.0/24"></div>
+                        <label style="display:flex;gap:10px;align-items:center"><input type="checkbox" class="switch" id="dnssec" checked> Validate DNSSEC</label>
+                    </div>
+                </details>
+            </form>
+
+            <section class="panel answer" id="answer" aria-live="polite"></section>
+
+            <section class="panel cache" aria-labelledby="cache-title">
+                <h2 class="section-title" id="cache-title" style="padding:18px 20px 0">Cache<span class="meta">18,204 entries</span><button class="btn small" type="button" id="flush" style="margin-left:auto">Flush the whole cache</button></h2>
+                <div class="crumbs" id="crumbs"></div>
+                <div class="cache-grid">
+                    <nav class="subs" id="subs" aria-label="Cached names below this one"></nav>
+                    <div id="cached"></div>
+                </div>
+            </section>
+        </main>
+    </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const P = Porter;
+    const types = ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SOA", "PTR", "SRV", "CAA", "HTTPS", "SVCB", "DS", "DNSKEY", "ANY"];
+    document.getElementById("type").innerHTML = types.map(t => `<option>${t}</option>`).join("");
+    const params = new URLSearchParams(location.search);
+    const nameIn = document.getElementById("name");
+    nameIn.value = params.get("name") || "github.com";
+    document.getElementById("type").value = params.get("type") || "A";
+
+    const fake = {
+        "github.com": { A: [["github.com", "A", 42, "140.82.113.4"]], AAAA: [], MX: [["github.com", "MX", 3600, "1 aspmx.l.google.com."], ["github.com", "MX", 3600, "5 alt1.aspmx.l.google.com."]], TXT: [["github.com", "TXT", 3600, "\"v=spf1 ip4:192.30.252.0/22 include:_netblocks.google.com ~all\""]] },
+        "web.home": { A: [["web.home", "A", 3600, "192.168.1.10"]] },
+    };
+
+    function lookUp() {
+        const name = nameIn.value.trim().toLowerCase().replace(/\.$/, "");
+        const type = document.getElementById("type").value;
+        const server = document.getElementById("server");
+        const serverLabel = server.options[server.selectedIndex].text;
+        history.replaceState(null, "", `?name=${encodeURIComponent(name)}&type=${type}`);
+        const blocked = P.blockedDomains.some(b => name === b.d || name.endsWith("." + b.d)) && server.value === "this";
+        const local = name.endsWith(".home");
+        const rows = blocked ? [[name, type, 10, "0.0.0.0"]] : (fake[name]?.[type] ?? (type === "A" ? [[name, "A", 300, "104.18.32.7"], [name, "A", 300, "172.64.155.249"]] : []));
+        const how = blocked ? "Blocked by Smart TV trackers, for the Smart home group" : local ? "Answered by your home zone" : rows.length && rows[0][2] < 60 ? "Answered from the cache" : "Resolved through Cloudflare over HTTPS";
+        document.getElementById("answer").innerHTML = `
+            <div class="answer-head">
+                <span class="rcode">${rows.length ? "No error" : "No records"}</span>
+                <span class="chip ${blocked ? "blocked" : local ? "" : "good"}">${blocked ? "Blocked" : local ? "Local" : "DNSSEC secure"}</span>
+                <span class="meta">${how}. ${blocked ? 1 : local ? 1 : 14} ms from ${P.esc(serverLabel)} over ${document.getElementById("proto").value}.</span>
+                <div class="actions">
+                    <a class="btn small quiet" href="queries.html?q=${encodeURIComponent(name)}">Queries for this name</a>
+                    <a class="btn small quiet" href="blocking.html?test=${encodeURIComponent(name)}">Check block lists</a>
+                    <button class="btn small quiet" type="button" id="to-zone">Add to a zone</button>
+                </div>
+            </div>
+            <div class="section-label">Answer</div>
+            <table class="table"><thead><tr><th>Name</th><th style="width:80px">Type</th><th class="num" style="width:80px">TTL</th><th>Data</th></tr></thead>
+            <tbody>${rows.length ? rows.map(r => `<tr><td>${P.esc(r[0])}</td><td>${r[1]}</td><td class="num muted">${r[2]}</td><td class="data">${P.esc(r[3])}</td></tr>`).join("") : `<tr><td colspan="4" class="muted">The server answered, but has no ${type} records for ${P.esc(name)}.</td></tr>`}</tbody></table>
+            <details class="more" style="padding:6px 20px 16px"><summary>Authority, additional, and the raw response</summary><pre style="font-family:var(--mono);font-size:12px;white-space:pre-wrap;margin:0">;; flags: qr rd ra ad; QUERY: 1, ANSWER: ${rows.length}, AUTHORITY: 0, ADDITIONAL: 1\n;; OPT PSEUDOSECTION: EDNS 0, udp 1232\n${rows.map(r => `${r[0]}.\t${r[2]}\tIN\t${r[1]}\t${r[3]}`).join("\n")}</pre></details>`;
+        document.getElementById("to-zone").addEventListener("click", () => P.toast(`Opens Zones with these records ready to add to a zone you pick`));
+        showCache(name);
+    }
+
+    // ----- Cache browser -----
+    function showCache(name) {
+        const labels = name.split(".");
+        const crumbs = labels.map((_, i) => labels.slice(i).join(".")).reverse();
+        document.getElementById("crumbs").innerHTML = `<a href="#" data-n="">Root</a>` + crumbs.map(c => `<span class="sep">/</span><a href="#" data-n="${P.esc(c)}">${P.esc(c.split(".")[0])}</a>`).join("");
+        document.querySelectorAll("#crumbs a").forEach(a => a.addEventListener("click", e => { e.preventDefault(); showCache(a.dataset.n || "com"); }));
+        const subs = name === "com" ? ["github", "google", "doubleclick", "samsungacr", "icloud", "netflix", "cloudflare"] : ["www", "api", "codeload", "objects", "raw"];
+        document.getElementById("subs").innerHTML = subs.map(s => `<a href="#" data-n="${s}.${P.esc(name)}">${s}<span>${1 + Math.floor(P.rand() * 9)} records</span></a>`).join("");
+        document.querySelectorAll("#subs a").forEach(a => a.addEventListener("click", e => { e.preventDefault(); nameIn.value = a.dataset.n; showCache(a.dataset.n); }));
+        const cached = [[name, "A", 42, "140.82.113.4"], [name, "AAAA", 42, "No records (cached negative answer)"], [name, "NS", 86012, "dns1.p08.nsone.net."], [name, "HTTPS", 1801, "1 . alpn=h2,h3"]];
+        document.getElementById("cached").innerHTML = `
+            <table class="table"><thead><tr><th>Cached for ${P.esc(name)}</th><th style="width:80px">Type</th><th class="num" style="width:110px">Expires in</th><th style="width:1%"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>${cached.map(r => `<tr><td class="muted" style="font-family:var(--mono);font-size:12.5px">${P.esc(r[3])}</td><td>${r[1]}</td><td class="num muted">${r[2]} s</td><td></td></tr>`).join("")}</tbody></table>
+            <div style="padding:12px 20px"><button class="btn small" type="button" id="del-cached">Remove ${P.esc(name)} from the cache</button></div>`;
+        document.getElementById("del-cached").addEventListener("click", () => P.toast(`Removed ${name} and everything below it from the cache`));
+    }
+
+    document.getElementById("ask").addEventListener("submit", e => { e.preventDefault(); lookUp(); });
+    // A flush can't be undone, so it takes a second click instead of an Undo toast.
+    const flush = document.getElementById("flush");
+    let armed;
+    flush.addEventListener("click", () => {
+        if (!armed) {
+            flush.textContent = "Click again to flush 18,204 entries";
+            flush.classList.add("bad");
+            armed = setTimeout(() => { armed = null; flush.textContent = "Flush the whole cache"; flush.classList.remove("bad"); }, 3000);
+            return;
+        }
+        clearTimeout(armed); armed = null;
+        flush.textContent = "Flush the whole cache"; flush.classList.remove("bad");
+        P.toast("Cache flushed, 18,204 entries removed");
+    });
+    lookUp();
+});
+</script>
+</body>
+</html>
