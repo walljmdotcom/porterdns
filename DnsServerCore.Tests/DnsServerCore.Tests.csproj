@@ -23,4 +23,8 @@
 		<None Include="Fixtures\upstream-*\**" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<AssemblyMetadata Include="AdvancedBlockingAppOutput" Value="$(RepoRoot)Apps/AdvancedBlockingApp/bin/$(Configuration)/" />
+	</ItemGroup>
+
 </Project>
