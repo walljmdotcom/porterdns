@@ -202,7 +202,7 @@ internal sealed class LoopbackServer : IAsyncDisposable
     }
 
     /// <summary>A loopback port free on both UDP and TCP.</summary>
-    private static int FreePort()
+    internal static int FreePort()
     {
         while (true)
         {
