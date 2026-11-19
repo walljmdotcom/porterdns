@@ -1,0 +1,429 @@
+# HTTP API
+
+The design for PorterDNS's new HTTP API, the only API the new console in [mockups/console/](../mockups/console/) calls. PLAN.md phase 4 builds the foundation and the pages the engine already supports; later phases add the endpoints marked for them. Paths in the endpoint tables are relative to `/api/v1`.
+
+## Contents
+
+- [Decisions for Boss](#decisions-for-boss)
+- [Conventions](#conventions)
+- [Auth and sessions](#auth-and-sessions)
+- [Live stream](#live-stream)
+- [Endpoints](#endpoints)
+  - [Sign-in and account](#sign-in-and-account)
+  - [Tokens and sessions](#tokens-and-sessions)
+  - [System and server log](#system-and-server-log)
+  - [Metrics](#metrics)
+  - [Devices](#devices)
+  - [DHCP](#dhcp)
+  - [Blocking](#blocking)
+  - [Query log](#query-log)
+  - [Statistics](#statistics)
+  - [Zones](#zones)
+  - [Look up and cache](#look-up-and-cache)
+  - [Apps](#apps)
+  - [Settings](#settings)
+- [Pages](#pages)
+- [Mockup and plan differences](#mockup-and-plan-differences)
+
+## Decisions for Boss
+
+Forks the plan, the mockup, and the rules don't settle. The recommendation comes first; the rest of this doc assumes it.
+
+1. **Access model.** Three access levels, `view`, `blocking`, and `full`, as the mockup's sign-in and token sheets show, replacing upstream's local users, groups, and per-section permissions. Alternative: keep the per-section permission model and its admin endpoints, which no mockup page uses.
+2. **Rule precedence across scopes.** The most specific scope wins (device, then group, then everyone), and allow wins a tie within one scope. Alternative: an allow rule at any scope beats every block, as AdvancedBlockingApp does and the Blocking page's "An allowed domain is never blocked" says; then "Block for this device" does nothing once everyone allows the name.
+3. **Domain filter in the query log.** Match the name and its subdomains (`doubleclick.net` finds `ad.doubleclick.net`), served by an index on the reversed name. Alternative: substring match, as the mockup does, which scans every row in the time range.
+4. **Undo.** Undo by sending the inverse call, and only where that restores the old state: rules, lists, groups, device moves, pauses. Zone delete, lease release, and app uninstall get a confirm step instead of an Undo toast. Alternative: server-side soft delete with a restore window for zones and apps.
+5. **Sign-in over plain HTTP.** The session cookie is always `Secure`, so console sign-in needs HTTPS, directly or through a trusted proxy. `localhost` still works, since browsers treat it as secure. Alternative: drop `Secure` when the request came over HTTP.
+6. **Metrics path.** Serve metrics at `/api/v1/metrics` and change Grafana's scrape path in core-services when the old API goes. Alternative: keep `/api/dashboard/metrics/text` as the one old route that survives phase 9, so the scrape config never changes.
+7. **Device vendor.** Bundle the IEEE OUI table (a few MB of prefix-to-name data, refreshed by hand) for the Clients page's vendor column. Alternative: no vendor, only a "randomized MAC" flag, which needs no data.
+
+## Conventions
+
+### Prefix and versioning
+
+- Everything lives under `/api/v1/`. The old API's routes are `/api/<area>/<verb>`, so none collide, but the old `/api/` middleware and its fallback route must pass `/api/v1/` through until phase 9 deletes them.
+- The new console is served from `/console/` while the old console holds `/`. Phase 9 moves it to `/` and redirects `/console/`.
+- v1 changes only by addition: new endpoints, new optional request fields, new response fields, new enum values. The console treats an unknown enum value as "other". A breaking change goes to `/api/v2/`, with v1 kept until nothing calls it.
+- Once v1 ships, each change to it gets a line in a Changelog section at the end of this file.
+
+### Resources and identifiers
+
+- Paths are plural nouns in kebab-case, nested only where the child can't exist without its parent: records in a zone, reservations in a scope, keys in a zone's DNSSEC. An action that isn't create, read, update, or delete is a `POST` to a verb under the resource (`/zones/{name}/resync`).
+- `GET` reads and never changes state. `POST` creates or acts. `PUT` replaces a whole resource or settings section. `PATCH` takes a JSON merge patch (RFC 7396): an absent field is left alone, `null` clears it. `DELETE` removes.
+- Things Porter creates (devices, lists, groups, rules, tokens, sessions) get server-assigned opaque string IDs. Things the engine already keys by name keep the name: zones, DHCP scopes, leases and reservations by MAC within a scope, apps, and log files by date.
+- A device ID is not its MAC. Devices seen only by IP have no MAC, and phones rotate theirs.
+- Zone records have no ID in the engine. The API gives each record an opaque `id` encoding its name, type, and data. Editing a record returns its new `id`.
+- Responses are API models, mapped from engine objects and database rows, never the rows themselves. Filter names describe the domain (`device`, `result`), not columns (`client_ip`, `response_type`).
+
+### JSON
+
+- Field names are camelCase. Bodies are `application/json; charset=utf-8`, except uploads (multipart) and downloads (zone files, CSV, logs, backups).
+- Timestamps are RFC 3339 in UTC with millisecond precision: `2026-11-19T14:02:11.204Z`. The console formats local time.
+- Durations are integer seconds with a `Seconds` suffix (`leaseSeconds`). DNS `ttl` fields are seconds by convention and keep the bare name. Latencies are integer milliseconds with an `Ms` suffix (`durationMs`).
+- Enums are lowerCamel strings (`blocked`, `nxDomain`, `https`). DNS record types and classes keep their mnemonics (`A`, `AAAA`, `HTTPS`, `IN`), and a type without one is `TYPE65280` as in RFC 3597.
+- Every response field is always present. `null` means no value; no field is left out to mean null.
+- Addresses and networks are strings (`192.168.1.0/24`). MACs are uppercase and colon-separated. Domain names are lowercase, without the trailing dot, in punycode.
+- A name server address is a host name or IP with an optional port, or a DoH URL, optionally followed by an IP in parentheses: `dns.quad9.net:853 (9.9.9.9)`, `https://cloudflare-dns.com/dns-query (1.1.1.1)`. IPv6 with a port goes in brackets. This is the engine's existing format.
+- Secrets (the OIDC client secret, TSIG secrets, certificate and proxy passwords) are write-only. A `GET` returns `…Set: true` or `false` in place of the value. A `PUT` with the secret field absent keeps the stored one; a string replaces it.
+
+### Errors
+
+Every error uses one format, RFC 9457 problem details, as `application/problem+json`:
+
+```json
+{
+  "status": 422,
+  "code": "validation-failed",
+  "title": "Some fields are invalid.",
+  "detail": null,
+  "errors": { "lastAddress": ["Must come after the first address."] }
+}
+```
+
+`code` is the stable, machine-readable part; `title` and `detail` are for people. `errors` maps request fields to messages and is `null` when no field is at fault. Some codes add fields, named in the endpoint that returns them. No response carries a stack trace or an engine exception message; a 500 says when it happened so the server log line can be found.
+
+| Status | Codes |
+|---|---|
+| 400 | `bad-request` (malformed JSON or parameters) |
+| 401 | `unauthenticated`, `invalid-credentials` |
+| 403 | `forbidden` (access level too low), `csrf-rejected` |
+| 404 | `not-found` |
+| 409 | `conflict` (already exists, or the resource changed since it was read), `port-in-use` |
+| 413 | `too-large` |
+| 415 | `unsupported-media-type` |
+| 422 | `validation-failed` |
+| 429 | `locked-out` (adds `retryAfterSeconds`) |
+| 500 | `internal` |
+| 503 | `unavailable` (Keycloak unreachable, or the feature is turned off, such as query history) |
+
+### Pagination and filtering
+
+- Small collections return everything as `{ "items": [...] }`: zones and their records, devices, groups, lists, DHCP scopes and leases, tokens, sessions, apps, log files.
+- Collections that grow without bound use keyset pagination: the query log, rules, cache children, and server log lines. Requests take `limit` (default 100, at most 1000) and `cursor` (opaque, from the previous page). Responses are `{ "items": [...], "nextCursor": "…" }`, with `nextCursor` null on the last page. There are no offsets, and list responses carry no totals; a page that shows a count gets it from a separate endpoint.
+- The query log pages newest first by entry ID, which rises with time. Each filter column gets an index ending in the entry ID, so a filtered page is an index range scan.
+- Filters are query parameters. Repeating one ORs its values (`result=blocked&result=cached`); different parameters AND. Time ranges are `from` (inclusive) and `to` (exclusive).
+- The console keeps filter state in its own URL and passes it straight through to these parameters, so a bookmarked page is one API call.
+
+## Auth and sessions
+
+### Access levels
+
+Each level includes the one below it.
+
+- `view`: every `GET`, the live stream, metrics, and lookups against this server.
+- `blocking`: everything under `/blocking`, a device's group and name, and pausing blocking for the network or a device.
+- `full`: everything else: settings, zones, DHCP, apps, backups, other people's sessions and tokens, the local admin, and lookups against other servers.
+
+A Keycloak user's level comes from the sign-in settings' group map, highest mapped group first. The local admin is always `full`. The endpoint tables name the access level only where it isn't the default: `view` for reads, `full` for writes.
+
+### Console sessions
+
+- Sessions live on the server. Sign-in sets one cookie, `__Host-porter-session`, holding a random 256-bit ID, with `HttpOnly; Secure; SameSite=Lax; Path=/`. The server stores a SHA-256 hash of the ID with the user, access level, sign-in method, created and last-seen times, address, and user agent. No token reaches page JavaScript. Keycloak's tokens are used once to read the user's claims and then dropped.
+- One idle timeout applies to everyone (sign-in settings). Every request except the live stream resets it, so an open tab still times out.
+- Sign-in always issues a new ID. Sign-out deletes the server record and clears the cookie. Sessions survive restarts, as they do today.
+- The cookie is `Lax`, not `Strict`, because Keycloak returns the user with a cross-site form POST to `/sso/callback`. A `Strict` cookie set there isn't sent on the redirect that follows, so the first console load would look signed out.
+
+### CSRF
+
+- Every `POST`, `PUT`, `PATCH`, and `DELETE` authenticated by the cookie must carry an `Origin` header that matches the console's own origin, after trusted-proxy headers. Anything else gets 403 `csrf-rejected`.
+- `SameSite=Lax` already keeps the cookie off cross-site POSTs, but `home` isn't a public suffix, so every `*.home` host counts as same-site to the console. The Origin check is what stops a page on another home host.
+- JSON endpoints accept only `application/json`, which a cross-site form can't send, and the API answers no CORS preflight. Upload endpoints rely on the Origin check alone.
+- Requests carrying an API token skip the check, since a header isn't sent by the browser on its own. `GET`s change nothing and need no check.
+
+### API tokens
+
+- A token is made in the console with a name, an access level no higher than its maker's, and an optional expiry. It's shown once, as `pt_` followed by 32 random bytes in base32, and stored as a SHA-256 hash.
+- Clients send `Authorization: Bearer pt_…`. Tokens are never accepted in a query string or a cookie. When a request has both a cookie and a token, the token wins.
+- At each use the token's level is capped at its maker's current level, so a maker who loses access takes their tokens down with them.
+- A token can't create tokens, change the local admin, or change sign-in settings.
+- Each use records the time and address, written at most once a minute per token.
+
+### Sign-in flow
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant P as Porter
+    participant K as Keycloak
+    B->>P: GET /api/v1/auth/oidc/start?return=/console/
+    P-->>B: 302 to Keycloak
+    B->>K: sign in
+    K-->>B: form POST to /sso/callback
+    B->>P: POST /sso/callback (code)
+    P->>K: exchange code, read claims
+    P-->>B: Set-Cookie session, 302 to /console/
+    B->>P: GET /api/v1/me
+```
+
+`/sso/callback` keeps its path because Keycloak has it registered. While both consoles run, the callback gives a `return` under `/console/` the session cookie and anything else the old two-minute `token` cookie.
+
+The local admin signs in with `POST /auth/local`. Five failures from one address lock it out for five minutes, as the engine does today.
+
+PLAN.md phase 4 leaves two sign-in behaviors to Boss: the TOTP reuse window and the returning SSO user with no mapped group. These endpoints don't depend on the answer.
+
+## Live stream
+
+The live query feed and server-side notices use Server-Sent Events at `GET /api/v1/events`. WebSocket was the alternative; SSE wins because:
+
+- The traffic is one way, server to browser. Actions already go through ordinary requests.
+- It's plain HTTP, so the session cookie, access check, and trusted-proxy handling apply unchanged, and Caddy passes it without upgrade settings.
+- `EventSource` reconnects on its own and sends `Last-Event-ID`, which maps onto the query log's keyset cursor, so a reconnect replays what it missed.
+- Neither end needs a library.
+
+The cost: over HTTP/1.1 a browser opens at most six connections per host, so the console opens one stream per tab and changes its parameters by reconnecting. HTTP/2 over HTTPS removes the limit.
+
+Parameters: `topics` (comma-separated: `queries`, `notices`, `pause`) and, for `queries`, the same filters as `GET /queries`, applied on the server. Access: `view`.
+
+| Event | `id` | Data | Phase |
+|---|---|---|---|
+| `query` | query log entry ID | Same object as a `GET /queries` item | 7 |
+| `notice` | none | `{ level (info, warning, error), message, link }`. Server-side happenings: a list update finished or failed, a forwarder went down or came back, a scope failed to start, a restore finished. | 4, with sources added by later phases |
+| `pause` | none | Same body as `GET /blocking/pause`, sent when any tab or device changes it | 6 |
+| `gap` | none | `{ since }`. The server dropped events for this client; the console refetches. | 7 |
+
+A comment line every 15 seconds keeps proxies from closing the stream. Each connection buffers at most 1000 events; past that the server drops events and sends `gap`, and a reconnect replays at most 1000 entries. Toasts that confirm the user's own action come from that action's response, not the stream. The server closes a stream when its session ends; the console then calls `GET /me` and goes to sign-in on 401.
+
+## Endpoints
+
+**Phase** is the PLAN.md phase that builds the endpoint. **Engine** says what the engine does now: `today` means the phase only writes the endpoint, `partial` names what's missing, and `new` means the phase builds the engine feature too.
+
+### Sign-in and account
+
+| Method | Path | Purpose and notable fields | Phase | Engine |
+|---|---|---|---|---|
+| GET | `/auth/methods` | No auth. `{ oidc: { enabled, label }, localAdmin }` for the login page. | 4 | today |
+| GET | `/auth/oidc/start` | No auth. `return`, a path under the console. 302 to Keycloak; 503 `unavailable` when Keycloak can't be reached. | 4 | today |
+| POST | `/sso/callback` | Outside `/api/v1`: the OIDC handler. Maps groups to an access level, creates the session, sets the cookie, 302 to `return`. | 4 | partial: hands the token to page JavaScript today |
+| POST | `/auth/local` | No auth. `{ username, password, totp }`. 204 with the cookie. 401 `invalid-credentials` adds `attemptsLeft`; 429 `locked-out`. | 4 | partial: attempts left isn't reported |
+| POST | `/auth/sign-out` | Deletes the current session, clears the cookie. Any level. | 4 | today |
+| GET | `/me` | Username, display name, sign-in method, Keycloak groups, access level, idle timeout. For the user menu. | 4 | partial: access level comes with decision 1 |
+| GET | `/local-admin` | `{ username, totpEnabled }` for the Access tab. | 4 | today |
+| PUT | `/local-admin/password` | `{ currentPassword, newPassword }`. | 4 | today |
+| POST | `/local-admin/totp` | Starts a 2FA reset: returns a new secret and `otpauth://` URI. The old secret works until confirmed. | 4 | today |
+| POST | `/local-admin/totp/confirm` | `{ code }` switches to the new secret. | 4 | today |
+
+### Tokens and sessions
+
+| Method | Path | Purpose and notable fields | Phase | Engine |
+|---|---|---|---|---|
+| GET | `/tokens` | Your tokens, or everyone's with `full`. `id, name, createdBy, access, createdAt, expiresAt, lastUsedAt, lastUsedFrom`. | 4 | today |
+| POST | `/tokens` | `{ name, access, expiresAt }`. Returns the token record plus `token`, shown once. Any level, but only from a session, not a token. | 4 | new: tokens get their maker's full permissions today |
+| DELETE | `/tokens/{id}` | Revoke; takes effect on the next request. Your own at any level. | 4 | today |
+| GET | `/sessions` | Your sessions, or everyone's with `full`. `id, user, method (keycloak, local), createdAt, lastSeenAt, address, userAgent, current`. | 4 | today |
+| DELETE | `/sessions/{id}` | Sign a session out and close its streams. Your own at any level. | 4 | today |
+
+The System page's session table also shows token use. The console merges `/tokens` rows into it by `lastUsedAt`.
+
+### System and server log
+
+| Method | Path | Purpose and notable fields | Phase | Engine |
+|---|---|---|---|---|
+| GET | `/system` | Server name, Porter version and commit, upstream base version and the version security fixes are checked through, runtime and OS, whether in a container, start time, config folder, queries today. For the rail footer and About. | 4 | today, with versions from build metadata |
+| GET | `/logs` | Log files: `date, sizeBytes`. | 4 | today |
+| GET | `/logs/{date}` | Keyset-paged lines in file order: `{ at, level, text }`. With no cursor it returns the last `limit` lines and pages backward. `q` filters text; `level=warning` keeps warnings and errors. | 4 | partial: log lines carry no level |
+| GET | `/logs/{date}/file` | The raw file as a `text/plain` download. | 4 | today |
+| DELETE | `/logs/{date}` | Delete one day's file. | 4 | today |
+
+### Metrics
+
+| Method | Path | Purpose and notable fields | Phase | Engine |
+|---|---|---|---|---|
+| GET | `/metrics` | Prometheus text, `text/plain; version=0.0.4`, same metric names and meaning as today. Token or session with `view`. | 4 | today |
+
+Today Grafana scrapes `GET /api/dashboard/metrics/text` (POST also works) with a bearer token whose user has Dashboard: View. The response is Prometheus text format 0.0.4 with no-cache headers. The code in `WebServiceDashboardApi.GetMetricsText` emits two gauges, `uptime_seconds` and `start_time` (epoch milliseconds), and lifetime counters `queries_total`, `no_error_total`, `server_failure_total`, `nx_domain_total`, `refused_total`, `authoritative_total`, `recursive_total`, `cached_total`, `blocked_total`, `dropped_total`, and `clients_total`. APIDOCS.md shows older names (`total_queries` and so on) and a `guage` typo; the code is what Grafana sees, so the new endpoint copies the code. New metrics may be added, but none of these is renamed. `GET /api/dashboard/metrics/json` has no successor; the console uses `/stats`.
+
+### Devices
+
+| Method | Path | Purpose and notable fields | Phase | Engine |
+|---|---|---|---|---|
+| GET | `/devices` | Devices seen within `since` (default 7 days). `id, name, nameSource (console, dhcp, reverseDns, none), mac, randomizedMac, vendor, addresses, groupId, lastSeenAt, online, lease, pausedUntil, queriesToday, blockedToday`. | 5 | new |
+| GET | `/devices/{id}` | One device, same fields. | 5 | new |
+| PATCH | `/devices/{id}` | `{ name, groupId }`. `name: null` goes back to the automatic name. `blocking`. | 5, `groupId` in 6 | new |
+| PUT | `/devices/{id}/pause` | `{ minutes }`. Pauses all blocking for this device. `blocking`. | 6 | new |
+| DELETE | `/devices/{id}/pause` | Resume. `blocking`. | 6 | new |
+
+`online` means seen in the last 10 minutes, the mockup's threshold. `lease` is `{ scope, address, type, expiresAt }` or null. `queriesToday` and `blockedToday` are null until phase 7.
+
+### DHCP
+
+| Method | Path | Purpose and notable fields | Phase | Engine |
+|---|---|---|---|---|
+| GET | `/dhcp/scopes` | `name, enabled, firstAddress, lastAddress, router, leaseSeconds, addToZone, counts { dynamic, reserved, excluded, free }`. | 5 | today, counts computed in the API |
+| POST | `/dhcp/scopes` | Create, with the full scope body. 409 `conflict` when the name exists. The console duplicates a scope by reading one and posting it under a new name. | 5 | today |
+| GET | `/dhcp/scopes/{name}` | Full scope: addresses, subnet mask, router, excluded ranges, lease length, offer delay, ping check (retries, timeout), DNS servers or `useThisServer`, domain name, search domains, NTP servers and names, add-to-zone with TTL, reserved-only, reservations, static routes, boot server and file, TFTP, WINS, CAPWAP, vendor info, and custom options in hex. | 5 | today |
+| PUT | `/dhcp/scopes/{name}` | Replace. A different `name` in the body renames. | 5 | today |
+| PATCH | `/dhcp/scopes/{name}` | `{ enabled }`. 409 `port-in-use` when port 67 can't be bound. | 5 | today |
+| DELETE | `/dhcp/scopes/{name}` | Delete, releasing its leases. | 5 | today |
+| GET | `/dhcp/leases` | Every scope's leases: `scope, address, mac, hostname, type (dynamic, reserved), expiresAt, deviceId`. | 5 | today |
+| DELETE | `/dhcp/scopes/{name}/leases/{mac}` | Release a lease. | 5 | today |
+| POST | `/dhcp/scopes/{name}/reservations` | `{ mac, address, hostname, comment }`. When the MAC holds a dynamic lease, that lease becomes reserved in place. This is also how "Reserve" on a lease and "Always give it" on a device work. | 5 | today |
+| DELETE | `/dhcp/scopes/{name}/reservations/{mac}` | Remove a reservation. A live lease for that MAC becomes dynamic ("Make dynamic"). | 5 | today |
+
+### Blocking
+
+Domain rule values match the name and every subdomain; `*.example.com` matches subdomains only. Input in hosts form (`0.0.0.0 x`) or Adblock form (`||x^`) is normalized to a domain. Pattern rules are .NET regular expressions over the lowercase name, compiled with `RegexOptions.NonBacktracking` so a bad pattern can't stall resolution; a pattern that mode can't run is a 422. Rules beat lists. Between rules, decision 2 applies. Every write below needs `blocking`.
+
+| Method | Path | Purpose and notable fields | Phase | Engine |
+|---|---|---|---|---|
+| GET | `/blocking/lists` | `id, name, url, action (block, allow), format (adblock, hosts, domains, regex), enabled, entryCount, hitsToday, lastUpdatedAt, lastError`. | 6 | new |
+| POST | `/blocking/lists` | `{ url, name, action }`. `name: null` reads it from the list header. 201 at once; the download runs in the background and ends with a `notice`. New lists join Everyone. | 6 | new |
+| PATCH | `/blocking/lists/{id}` | `{ name, url, enabled }`. A new `url` drops the cached download. | 6 | new |
+| DELETE | `/blocking/lists/{id}` | Removes it from every group and deletes its cached download. | 6 | new |
+| POST | `/blocking/lists/{id}/update` | Download now. 202, then a `notice`. | 6 | new |
+| POST | `/blocking/lists/update` | Download every enabled list now. 202, then a `notice`. | 6 | new |
+| GET | `/blocking/list-presets` | Well-known lists: `family, name, url, format, description`. Static data in the server. | 6 | new |
+| GET | `/blocking/groups` | `id, name, listIds, deviceCount, builtIn`. Everyone is built in and can't be deleted. | 6 | new |
+| POST | `/blocking/groups` | `{ name, listIds }`. | 6 | new |
+| PATCH | `/blocking/groups/{id}` | `{ name, listIds }`. A matrix checkbox sends the group's whole `listIds`. | 6 | new |
+| DELETE | `/blocking/groups/{id}` | Its devices move to Everyone. | 6 | new |
+| GET | `/blocking/rules` | Keyset-paged. Filters: `action`, `kind`, `scope` (`everyone`, `group:{id}`, `device:{id}`), `q`. `id, action (allow, block), kind (domain, pattern), value, scope { type, id, name }, hitsToday, createdAt, comment`. | 6 | new |
+| POST | `/blocking/rules` | `{ action, kind, value, scope, comment }`. 409 `conflict` when the same rule exists at that scope. The query detail's Allow and Block buttons and the palette's "Allow for everyone" use this. | 6 | new |
+| PATCH | `/blocking/rules/{id}` | `{ action, value, scope, comment }`. | 6 | new |
+| DELETE | `/blocking/rules/{id}` | Remove a rule. | 6 | new |
+| POST | `/blocking/rules/import` | `{ action, scope, format (lines, json), text }`. `lines` takes domains, hosts lines, Adblock lines, and `#` comments. Returns `{ added, duplicates, invalid }`, with the first 20 invalid lines. | 6 | new |
+| GET | `/blocking/rules/export` | `format=json` (default) gives every rule with its scope, and round-trips through import. `format=lines` with `action` and `scope` gives a plain domain list for other tools. | 6 | new |
+| GET | `/blocking/check` | `domain`, optional `device`. One verdict per group, plus the device's when given: `{ groupId, deviceId, verdict (blocked, allowed), matched: { source (rule, list), ruleId, listId, listName, rule }, unusedMatches: [{ listId, listName, rule }] }`. `unusedMatches` are lists that would match but the group doesn't use. Ignores any pause. `view`. | 6 | new |
+| GET | `/blocking/settings` | `answer (zeroAddress, nxDomain, customAddress), customAddresses, answerTtl, updateIntervalHours, txtReport, bypassNetworks`. | 6 | partial: AdvancedBlockingApp has each, per group; one global set is new |
+| PUT | `/blocking/settings` | Same body. | 6 | partial |
+| GET | `/blocking/pause` | `{ paused, until, devices: [{ deviceId, until }] }`. `until` is null when paused indefinitely or not paused. | 6 | new |
+| PUT | `/blocking/pause` | `{ minutes }`; `null` pauses until resumed. Covers lists, rules, and patterns for the whole network. | 6 | new: the engine's pause skips AdvancedBlockingApp |
+| DELETE | `/blocking/pause` | Resume. | 6 | new |
+
+### Query log
+
+| Method | Path | Purpose and notable fields | Phase | Engine |
+|---|---|---|---|---|
+| GET | `/queries` | Keyset-paged, newest first. Filters: `from, to, device, q, result (blocked, resolved, cached, local), type, rcode, protocol (udp, tcp, tls, https, quic)`. Items: `id, at, device { id, name }, clientAddress, name, type, result, rcode, protocol, durationMs, answer [{ type, ttl, data }], blocked { source (list, rule, pattern, upstream), listId, listName, ruleId, rule, scope }, via { forwarder, protocol }, zone`. | 7 | new: QueryLogsSqliteApp logs by IP, pages by offset, and records no list, rule, or forwarder |
+| GET | `/queries/counts` | Same filters except `result`. `{ total, byResult { blocked, resolved, cached, local } }` for the result chips and the "Showing N of M" line. Read from statistics when the only filters are time, device, and result; otherwise a scan, so the console asks for it after the page loads. | 7 | new |
+| GET | `/queries/export` | Same filters as `GET /queries`. Every match as streamed `text/csv`. | 7 | new |
+| DELETE | `/queries` | Delete all query history. | 7 | today, in the app |
+
+`device` and `clientAddress` are null for entries stored with a hashed address. `result` maps the engine's response types: authoritative is `local`, recursive is `resolved`, cached is `cached`, and every blocked type is `blocked`. `rcode` is the engine's response code in lowerCamel, plus `dropped` for queries that got no answer. `via` is set for `resolved`, `zone` for `local`.
+
+### Statistics
+
+| Method | Path | Purpose and notable fields | Phase | Engine |
+|---|---|---|---|---|
+| GET | `/stats` | `from, to, bucket (15m, 1h, 1d), device`. `{ buckets [{ start, local, cached, resolved, blocked }], totals { queries, devices, local, cached, resolved, blocked }, rcodes { noError, nxDomain, serverFailure, refused, dropped }, previous { totals, rcodes } }`. `previous` covers the equal span just before `from`. `15m` is allowed for spans up to 7 days, `1h` up to 90 days. | 7 | new: StatsManager keeps minutes for the last hour, hours for the last day, and days after that |
+| GET | `/stats/top` | `kind (blockedDomains, domains, devices), from, to, device, limit` (at most 100). Blocked domains carry the list or rule that matched most; devices carry `queries` and `blocked`. | 7 | partial: top lists exist; per-device data and list attribution are new |
+| GET | `/stats/domains/{name}` | `from, to`. `{ queries, devices, blocked }` for the query detail's "seen N times today, from M devices". | 7 | new |
+| DELETE | `/stats` | Delete all statistics. | 7 | today |
+
+The Overview's note that a forwarder timed out comes from `/settings/forwarders/health` (phase 8).
+
+### Zones
+
+Zone names in paths are as stored: lowercase, no trailing dot (`1.168.192.in-addr.arpa`). Zones answer `type` as `primary`, `secondary`, `stub`, or `forwarder`.
+
+| Method | Path | Purpose and notable fields | Phase | Engine |
+|---|---|---|---|---|
+| GET | `/zones` | `name, type, enabled, dnssec (unsigned, nsec, nsec3), serial, sync { lastSyncedAt, primary, failed, message }, expiresAt`. `sync` is null for primary and forwarder zones. | 4 | today |
+| POST | `/zones` | `{ name, type }` plus `primaryServers, transferProtocol, tsigKey` for secondary and stub, `forwarder { protocol, address, dnssecValidation, proxy }` for forwarder, and an optional `zoneFile` for primary. | 4 | today |
+| PATCH | `/zones/{name}` | `{ enabled }`. | 4 | today |
+| DELETE | `/zones/{name}` | Delete. Bulk delete calls this once per zone. | 4 | today |
+| POST | `/zones/{name}/clone` | `{ name }` of the new zone. | 4 | today |
+| POST | `/zones/{name}/convert` | `{ type }`. | 4 | today |
+| POST | `/zones/{name}/resync` | Secondary and stub: fetch the whole zone again. 202. | 4 | today |
+| GET | `/zones/{name}/file` | The zone file as `text/dns`. Serves both export and "Edit as zone file". | 4 | today |
+| PUT | `/zones/{name}/file` | Replace every record with the file's contents, checked first. 422 names the bad lines. | 4 | partial: import merges; replace is new |
+| POST | `/zones/{name}/import` | Zone file text. Adds records; `overwrite=true` replaces matching record sets. | 4 | today |
+| GET | `/zones/{name}/options` | `queryAccess { mode (anyone, lan, list), networks }, transfer { mode (nobody, zoneNameServers, list), networks, tsigKeys }, notify { mode (off, zoneNameServers, list), servers }, updates { mode (nobody, list, tsig), networks, policies [{ tsigKey, names, types }] }`. | 4 | today |
+| PUT | `/zones/{name}/options` | Same body. | 4 | today |
+| GET | `/zones/{name}/records` | Every record; `type` filters, `dnssec=true` adds DNSSEC types. `id, name (relative, @ for the apex), type, ttl, data, enabled, comment, expirySeconds, lastModifiedAt`. | 4 | today |
+| POST | `/zones/{name}/records` | Same shape without `id`. Returns the record with its `id`. | 4 | today |
+| PUT | `/zones/{name}/records/{id}` | Replace. Returns the new `id`. 409 `conflict` when the record changed since it was read. | 4 | today |
+| PATCH | `/zones/{name}/records/{id}` | `{ enabled, comment }`. | 4 | today |
+| DELETE | `/zones/{name}/records/{id}` | Delete a record. | 4 | today |
+| GET | `/zones/{name}/dnssec` | Status, proof (`nsec`, `nsec3` with iterations and salt length), DNSKEY TTL, and keys `[{ keyTag, type (ksk, zsk), algorithm, state, rolloverDays, createdAt, nextRolloverAt }]`. | 4 | today |
+| POST | `/zones/{name}/dnssec/sign` | `{ algorithm, proof, nsec3Iterations, nsec3SaltLength, zskRolloverDays, dnskeyTtl, kskPem }`. `kskPem` is optional. | 4 | partial: importing your own key needs checking |
+| POST | `/zones/{name}/dnssec/unsign` | Unsign the zone. | 4 | today |
+| PUT | `/zones/{name}/dnssec` | `{ proof, nsec3Iterations, nsec3SaltLength, dnskeyTtl }`. Switches between NSEC and NSEC3. | 4 | today |
+| GET | `/zones/{name}/dnssec/ds` | DS records and digests to give the parent zone. | 4 | today |
+| POST | `/zones/{name}/dnssec/keys` | Generate a key: `{ type, algorithm, rolloverDays }`. | 4 | today |
+| PATCH | `/zones/{name}/dnssec/keys/{keyTag}` | `{ rolloverDays }`. | 4 | today |
+| DELETE | `/zones/{name}/dnssec/keys/{keyTag}` | Delete a key that isn't published yet. | 4 | today |
+| POST | `/zones/{name}/dnssec/keys/publish` | Publish every generated key. | 4 | today |
+| POST | `/zones/{name}/dnssec/keys/{keyTag}/activate`, `/rollover`, `/retire` | Key lifecycle steps. | 4 | today |
+
+Record `data` is an object per type, named for the type's fields: A `{ address }`, MX `{ preference, exchange }`, SRV `{ priority, weight, port, target }`, HTTPS and SVCB `{ priority, target, params }`, FWD `{ protocol, address, proxy, dnssecValidation }`, APP `{ app, class, data }`, and any type without its own form `{ rdataHex }`.
+
+### Look up and cache
+
+| Method | Path | Purpose and notable fields | Phase | Engine |
+|---|---|---|---|---|
+| GET | `/lookup` | `name, type, server (this, thisUnblocked, or an address), protocol, dnssec, ecs, device`. Returns `{ rcode, flags, elapsedMs, server, protocol, dnssecStatus, how { source (blocked, local, cache, forwarder, root), detail }, answer, authority, additional, text }`. Records are shaped as in zones; `text` is dig-style. A server other than this one needs `full`. | 4 | partial: `how`, and asking as a device, are new in phase 6 |
+| GET | `/cache` | `name` (empty for the root), keyset-paged over children. `{ name, totalEntries, records [{ type, ttlRemaining, data, negative }], children [{ name, recordCount }], nextCursor }`. The query detail's "expires in 4 minutes" reads this. | 4 | today |
+| DELETE | `/cache` | `name`, required. Removes the name and everything below it. | 4 | today |
+| POST | `/cache/flush` | Empty the cache. Returns `{ removed }`. | 4 | today |
+
+`this` asks this server as `device` would, or as the caller's own address when `device` is absent, so blocking applies. `thisUnblocked` is the engine's `recursive-resolver` mode, which skips blocking.
+
+### Apps
+
+| Method | Path | Purpose and notable fields | Phase | Engine |
+|---|---|---|---|---|
+| GET | `/apps` | `name, version, description, recordClasses [{ class, description, dataTemplate }]`. The record classes feed the APP record form. | 4 | today |
+| POST | `/apps` | Multipart `name` and zip. Install. | 4 | today |
+| PUT | `/apps/{name}/package` | Multipart zip. Update. | 4 | today |
+| DELETE | `/apps/{name}` | Uninstall. | 4 | today |
+| GET | `/apps/{name}/config` | The config file verbatim as `text/plain`, so formatting survives. | 4 | today |
+| PUT | `/apps/{name}/config` | Text body. 422 when it isn't valid JSON. | 4 | today |
+
+### Settings
+
+Each Settings section in the mockup is one resource. `GET` returns it and `PUT` replaces it, matching the page's per-section Save. All need `full`.
+
+| Path | Fields | Phase | Engine |
+|---|---|---|---|
+| `/settings/recursion` | `dnssecValidation, qnameMinimization, randomizeCase, retries, timeoutMs, concurrency, maxStackCount, allowedFrom` | 4 | today |
+| `/settings/cache` | `maxEntries, minimumTtl, maximumTtl, negativeTtl, serveStale, serveStaleMaxSeconds, prefetch` | 4 | today |
+| `/settings/server` | `serverName, listenAddresses, ipv6 (whenAvailable, prefer, off), defaultRecordTtl, zoneDefaults { nsTtl, soaTtl, responsiblePerson, minimumRefreshSeconds, minimumRetrySeconds }, transferAllowedFrom, notifyAllowedFrom` | 4 | today |
+| `/settings/encrypted-dns` | `doh, dot, doq, certificatePath, certificatePasswordSet, certificate { subject, issuer, expiresAt }, plainHttpDoh, proxyProtocol, trustedProxies, realIpHeader`. `certificate` is read only. | 4 | today |
+| `/settings/rate-limiting` | `queriesPerMinute, overLimit (truncate, drop), bypassNetworks` | 4 | partial: the engine limits per address prefix with a UDP truncation percentage; per device maps onto /32 and /128 limits |
+| `/settings/tsig-keys` | `keys [{ name, algorithm, secretSet }]`. `PUT` sends `secret` to set or change one. | 4 | today |
+| `/settings/console` | `listenAddresses, httpPort, httpsPort, trustedProxies, realIpHeader, certificate (sameAsDns, file, selfSigned), certificatePath, redirectHttp, http3` | 4 | partial: keeping the old address up for 2 minutes after a change is new |
+| `/settings/sign-in` | `oidc { authority, clientId, clientSecretSet, scopes, metadataAddress, allowSignUp, signUpOnlyMappedGroups, groupAccess [{ group, access }] }, idleTimeoutSeconds` | 4 | partial: the group-to-access map and one shared timeout are new |
+| `/settings/logging` | `queryHistory { enabled, retentionDays, hideAddresses }, statsRetentionDays, serverLog { retentionDays, folder, localTime, logQueries }, loki { url }`. A null `statsRetentionDays` keeps charts forever. | 7 | partial: hashed addresses, chart retention, and Loki are new |
+| `/settings/forwarders` | `forwarders [{ protocol, address }], resolveFromRoot, retries, timeoutMs, concurrency, proxy { type (none, socks5, http), address, port, username, passwordSet, bypass }` | 8 | partial: one protocol for every forwarder today |
+| `/settings/tuning` | The low-level settings the mockup leaves to the API: socket buffers, TCP and QUIC timeouts, listen backlog, EDNS payload size and client subnet, Unix socket paths | 4 | today |
+
+| Method | Path | Purpose and notable fields | Phase | Engine |
+|---|---|---|---|---|
+| GET | `/settings/forwarders/health` | Per forwarder: `status (up, down, untested), latencyMs, lastFailureAt, lastError`. | 8 | new |
+| GET | `/settings/forwarders/presets` | Well-known resolvers and their address for each protocol. Static data. | 8 | new |
+| GET | `/backup` | `parts` (settings, zones, blocking, dhcp, apps, signIn, stats, queryHistory). Returns a zip. | 4; blocking in 6, stats and history in 7 | partial: the engine's backup parts differ |
+| POST | `/backup/inspect` | Multipart zip. Returns the parts the file holds, for the restore picker. | 4 | new |
+| POST | `/backup/restore` | Multipart zip plus `parts`. Ends with a `notice`. | 4 | today, with parts mapped onto the engine's restore flags |
+| DELETE | `/queries`, `/stats` | The Logging section's "Delete all charts and history" calls both (listed above). | 7 | today |
+
+## Pages
+
+| Page | Endpoints | Phase |
+|---|---|---|
+| Sign in | `/auth/*` | 4 |
+| Shell: rail, top bar, palette, user menu, toasts | `/system`, `/me`, `/events` (notices), `/blocking/pause`; the palette searches `/devices` and `/zones` and calls `/blocking/rules`, `/blocking/lists/update`, `/cache/flush` | 4; pause in 6 |
+| Overview | `/stats`, `/stats/top`, `/events` (queries), `POST /blocking/rules` | 7 |
+| Queries | `/queries`, `/queries/counts`, `/queries/export`, `/stats/domains/{name}`, `/cache`, `/blocking/rules`, `/events` | 7 |
+| Clients | `/devices`, `/blocking/groups`, `PATCH /devices/{id}` | 5; counts in 7 |
+| Device | `/devices/{id}`, its pause, `/stats?device=`, `/stats/top?device=`, `/queries?device=`, `/dhcp/scopes/{name}/reservations`, `/blocking/rules` | 5; pause in 6; charts in 7 |
+| DHCP | `/dhcp/*` | 5 |
+| Blocking | `/blocking/*` | 6 |
+| Zones | `/zones/*`, `/apps` for APP records, `/settings/tsig-keys` for key names | 4 |
+| Look up | `/lookup`, `/cache` | 4 |
+| System | `/apps`, `/tokens`, `/sessions`, `/local-admin`, `/logs`, `/system` | 4 |
+| Settings | `/settings/*`, `/backup` | 4; Logging in 7; Forwarders in 8 |
+
+## Mockup and plan differences
+
+- **Phase order.** The Clients and device pages (phase 5) show query counts, blocked share, and charts that phase 7 provides, and the shell's pause control (phase 4) needs phase 6's pause, since the engine's pause today doesn't cover AdvancedBlockingApp. Those parts stay empty until their phase lands.
+- **Tokens.** The System page says "A token acts as the person who made it", but the token sheet and PLAN.md phase 4 give each token its own access level. The API follows the plan.
+- **"My blocked domains" list.** The Blocking page lists it in the group matrix as if it were a downloaded list. The plan scopes rules to everyone, a group, or a device, so the API has no such list, and the matrix loses that row.
+- **In the mockup, not the plan:** device vendor (decision 7); the forwarder that answered a query; answer codes compared with the previous period; "Never block for these addresses" and the list update interval on the Blocking page; the cache browser; CSV export of queries; the server log's level filter; a 1-year Overview range. The API includes all of them. Vendor and log levels need data the engine doesn't keep.
+- **Zone types.** The plan keeps primary, secondary, and stub zones. The mockup also has forwarder zones and convert-to-forwarder, and phase 4's coverage list includes conditional forwarder zones, so the API keeps them. Catalog and secondary-forwarder zones appear nowhere in the mockup and the API leaves them out.
+- **Users and permissions.** The mockup has no page for local users, groups, or per-zone permissions; people come from Keycloak. The API drops those endpoints (decision 1), though phase 4 lists the old group and permission endpoints as a coverage gap to close first.
+- **Recursion access.** The Overview explains Refused answers as "Outside the recursion list", but Settings has no control for who may recurse. The API carries it as `allowedFrom` in `/settings/recursion`; the page needs a field.
+- **Rate limiting.** The mockup limits per device; the engine limits per address prefix. Per device works for the house, since each device has its own address.
+- **Look up "as a LAN device".** The mockup doesn't say which device. The API takes `device` and falls back to the caller's address.
+- **Undo toasts** on zone delete, lease release, and app uninstall can't be honored by an inverse call (decision 4).
+- **Nightly backup status.** The Backup section reports a nightly backup to web-backup. That job runs outside Porter, and no endpoint knows about it.
+- **Spelling in console URLs.** The mockup's query strings use PascalCase (`rcode=NoError`, `proto=Udp`); the API uses lowerCamel, and the console maps between them.
