@@ -2,7 +2,7 @@
 
 Before-and-after numbers for the engine performance fixes, which were phase 2 of [PLAN.md](../../PLAN.md), taken with `DnsPerf run` (see [README.md](README.md)). The first table was taken on 2026-11-18 before any of them.
 
-This is not the laptop the plan's numbers came from, so compare a later run on this machine against this file, not against the plan. The laptop's finding that lowering `maxConcurrentResolutionsPerCore` from 100 to 4 cut CPU by 59% at 1,000 queries per second did not repeat here: it cut CPU by 10%, though it lowered p50 latency from 2.1 to 1.1 ms and peak threads from 106 to 41.
+The plan's first measurements were taken on a laptop, not this machine, so compare a later run on this machine against this file. The laptop's finding that lowering `maxConcurrentResolutionsPerCore` from 100 to 4 cut CPU by 59% at 1,000 queries per second did not repeat here: it cut CPU by 10%, though it lowered p50 latency from 2.1 to 1.1 ms and peak threads from 106 to 41.
 
 ## Contents
 
@@ -64,7 +64,7 @@ dotnet $T upstream --port 5399
 dotnet $T load --server 127.0.0.1:5399 --qps 3000 --duration 15 --hit-ratio 0 --hot-names 1
 ```
 
-Per query, the 200-a-second miss run cost more than twice what the 1,000 one did: 122% of a core against 249% for five times the queries. Much of the cost of a miss does not grow with the rate, which is what the plan's account of every resolver worker waking for each miss would predict. These runs don't show that cause directly.
+Per query, the 200-a-second miss run cost more than twice what the 1,000 one did: 122% of a core against 249% for five times the queries. Much of the cost of a miss does not grow with the rate, which is what every resolver worker waking for each miss would predict (see Resolver workers below). These runs don't show that cause directly.
 
 ## Resolver workers
 
@@ -105,7 +105,7 @@ With the wake-ups gone, a higher limit costs nothing while idle, so the limit on
 | 3,000 misses | 16 | 1179.2 | 54,622 | 1396.86 | 255% |
 | 3,000 misses | 100 | 391.8 | 78,240 | 42.93 | 240% |
 
-The plan's 4 can't keep up with a 50 ms upstream: 900 misses a second at 50 ms each need about 45 resolutions at once, and 4 per core allows 16 on these 4 cores. 16 per core allows 64, keeps up with room to spare, and still sheds an overload far better than 100. CPU at 1,000 misses a second is the same at every limit.
+The plan suggested 4, but 4 can't keep up with a 50 ms upstream: 900 misses a second at 50 ms each need about 45 resolutions at once, and 4 per core allows 16 on these 4 cores. 16 per core allows 64, keeps up with room to spare, and still sheds an overload far better than 100. CPU at 1,000 misses a second is the same at every limit.
 
 ### Commands
 
