@@ -25,7 +25,9 @@ internal static class ServerRun
     public static async Task<int> RunAsync(Options options, CancellationToken cancellationToken)
     {
         string app = Path.GetFullPath(options.String("app") ?? DefaultApp());
-        ushort perCore = (ushort)options.Int("resolutions-per-core", 100);
+        int perCoreOption = options.Int("resolutions-per-core", 0);
+        ushort? perCore = perCoreOption > 0 ? (ushort)perCoreOption : null;
+        TimeSpan upstreamDelay = TimeSpan.FromMilliseconds(options.Double("upstream-delay", 0));
         TimeSpan idle = options.Seconds("idle", 10);
         bool printSamples = options.Flag("samples");
 
@@ -47,11 +49,12 @@ internal static class ServerRun
 
         await using FakeUpstream upstream = new();
         upstream.AnswerEveryName(UpstreamAddress, UpstreamTtl);
+        upstream.ResponseDelay = upstreamDelay;
 
         DirectoryInfo folder = Directory.CreateTempSubdirectory("porter-perf-");
         try
         {
-            await WriteConfigAsync(folder.FullName, dns, upstream.EndPoint, perCore);
+            ushort resolutionsPerCore = await WriteConfigAsync(folder.FullName, dns, upstream.EndPoint, perCore);
 
             using ServerProcess server =
                 await ServerProcess.StartAsync(app, folder.FullName, webPort, cancellationToken);
@@ -92,7 +95,8 @@ internal static class ServerRun
             );
 
             Report.Load(load, result);
-            Report.Line($"server: pid {server.Id}, {Environment.ProcessorCount} cores, {perCore} resolutions per core");
+            int cores = Environment.ProcessorCount;
+            Report.Line($"server: pid {server.Id}, {cores} cores, {resolutionsPerCore} resolutions per core");
             double idleCpu = ResourceSample.CpuPercent(idleStart, idleEnd);
             Report.Line($"  idle cpu {idleCpu:0.0}% of one core over {idle.TotalSeconds:0} s");
             Report.Line($"  idle rss {idleEnd.RssMiB:0.0} MiB, threads {idleEnd.Threads}");
@@ -134,9 +138,15 @@ internal static class ServerRun
 
     /// <summary>
     /// Writes the config a first start would write, then points it at the fake upstream. DNSSEC
-    /// validation is off because the fake upstream's answers are unsigned.
+    /// validation is off because the fake upstream's answers are unsigned. Returns the resolutions per core
+    /// the config holds, which is the server's default when <paramref name="perCore"/> is null.
     /// </summary>
-    private static async Task WriteConfigAsync(string folder, IPEndPoint dns, IPEndPoint upstream, ushort perCore)
+    private static async Task<ushort> WriteConfigAsync(
+        string folder,
+        IPEndPoint dns,
+        IPEndPoint upstream,
+        ushort? perCore
+    )
     {
         await using LogManager log = new(true, folder);
 
@@ -147,8 +157,11 @@ internal static class ServerRun
         server.LoadConfigFile();
         server.Forwarders = [new NameServerAddress(upstream, DnsTransportProtocol.Udp)];
         server.DnssecValidation = false;
-        server.MaxConcurrentResolutionsPerCore = perCore;
+        if (perCore is { } value)
+            server.MaxConcurrentResolutionsPerCore = value;
+
         server.SaveConfigFile(immediately: true);
+        return server.MaxConcurrentResolutionsPerCore;
     }
 
     /// <summary>Samples the server once a second from construction until <see cref="Stop"/>.</summary>

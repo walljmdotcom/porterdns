@@ -12,8 +12,8 @@ internal static class Program
         Usage: DnsPerf <command> [options]
 
           run       Start DnsServerApp on loopback against a fake upstream, load it, and print a summary.
-                    --qps 1000 --duration 30 --hit-ratio 0.1 --hot-names 100 --resolutions-per-core 100
-                    --idle 10 --timeout 2 --sockets 4 --app <DnsServerApp.dll> --samples
+                    --qps 1000 --duration 30 --hit-ratio 0.1 --hot-names 100 --resolutions-per-core <default>
+                    --upstream-delay 0 --idle 10 --timeout 2 --sockets 4 --app <DnsServerApp.dll> --samples
           load      Send queries to a running server and print latency and timeouts.
                     --server 127.0.0.1:5353 --qps 1000 --duration 30 --hit-ratio 0.1 --hot-names 100
                     --timeout 2 --sockets 4

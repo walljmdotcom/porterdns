@@ -4881,7 +4881,7 @@ RESPONSE:
 		"listenBacklog": 100,
 		"udpSendBufferSizeKB": 2048,
 		"udpReceiveBufferSizeKB": 2048,
-		"maxConcurrentResolutionsPerCore": 100,
+		"maxConcurrentResolutionsPerCore": 16,
 		"webServiceLocalAddresses": [
 			"[::]"
 		],
@@ -5057,7 +5057,7 @@ WHERE:
 - `listenBacklog` (optional): The maximum number of pending inbound connections. This option applies to TCP, TLS, TcpProxy, and QUIC transport protocols. Initial value is `100`.
 - `udpSendBufferSizeKB` (optional): The UDP listener socket send buffer size. This option applies to UDP and UdpProxy transport protocols. Valid range is 8-65536. Initial value is 2048.
 - `udpReceiveBufferSizeKB` (optional): The UDP listener socket receive buffer size. This option applies to UDP and UdpProxy transport protocols. Valid range is 8-65536. Initial value is 2048.
-- `maxConcurrentResolutionsPerCore` (optional): The maximum number of concurrent async outbound resolutions that should be done per CPU core.  Initial value is `100`.
+- `maxConcurrentResolutionsPerCore` (optional): The maximum number of concurrent async outbound resolutions that should be done per CPU core.  Initial value is `16`.
 - `webServiceLocalAddresses` (optional): Local addresses are the network interface IP addresses you want the web service to listen for requests. 
 - `webServiceHttpPort` (optional): Specify the TCP port number for the web console and this API web service. Initial value is `5380`.
 - `webServiceEnableHttpUnixSocket` (optional): Set this to `true` to enable Web Service HTTP over Unix Domain Socket (UDS).

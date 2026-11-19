@@ -56,6 +56,7 @@ public sealed class ServerConfigCompatibilityTests
         NetProxy? proxy = server.Proxy;
         Assert.NotNull(proxy);
         Assert.Equal(NetProxyType.Socks5, proxy.Type);
+        Assert.Equal(8, server.MaxConcurrentResolutionsPerCore);
     }
 
     [Fact]

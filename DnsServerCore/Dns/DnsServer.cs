@@ -112,6 +112,7 @@ namespace DnsServerCore.Dns
         internal const int SERVE_STALE_MAX_WAIT_TIME = 1800; //max time to wait before serve stale [RFC 8767]
         const int SERVE_STALE_TIME_DIFFERENCE = 200; //200ms before client timeout [RFC 8767]
         internal const int RECURSIVE_RESOLUTION_TIMEOUT = 60000; //max time that can be spent per recursive resolution task
+        internal const ushort DEFAULT_MAX_CONCURRENT_RESOLUTIONS_PER_CORE = 16;
 
         static readonly IPEndPoint IPENDPOINT_ANY_0 = new IPEndPoint(IPAddress.Any, 0);
         static readonly IReadOnlyCollection<DnsARecordData> _aRecords = [new DnsARecordData(IPAddress.Any)];
@@ -271,7 +272,8 @@ namespace DnsServerCore.Dns
 
         readonly IndependentTaskScheduler _queryTaskScheduler = new IndependentTaskScheduler(threadName: "QueryThreadPool");
 
-        TaskPool _resolverTaskPool;
+        ResolverWorkerPool _resolverWorkerPool;
+        ushort _maxConcurrentResolutionsPerCore;
         readonly IndependentTaskScheduler _resolverTaskScheduler = new IndependentTaskScheduler(priority: ThreadPriority.AboveNormal, threadName: "ResolverThreadPool");
         readonly ConcurrentDictionary<string, Task<RecursiveResolveResponse>> _resolverTasks = new ConcurrentDictionary<string, Task<RecursiveResolveResponse>>(-1, 1000);
 
@@ -326,7 +328,7 @@ namespace DnsServerCore.Dns
             LocalEndPoints = localEndPoints;
             _log = log;
 
-            ReconfigureResolverTaskPool(100);
+            ReconfigureResolverWorkerPool(DEFAULT_MAX_CONCURRENT_RESOLUTIONS_PER_CORE);
 
             _authZoneManager = new AuthZoneManager(this);
             _specialZoneManager = new SpecialZoneManager(this);
@@ -404,7 +406,7 @@ namespace DnsServerCore.Dns
 
             _statsManager?.Dispose();
 
-            _resolverTaskPool?.Dispose();
+            _resolverWorkerPool?.Dispose();
 
             _queryTaskScheduler?.Dispose();
             _resolverTaskScheduler?.Dispose();
@@ -4808,10 +4810,10 @@ namespace DnsServerCore.Dns
             if (resolverTask.Equals(resolverTaskCompletionSource.Task))
             {
                 //got new resolver task added so question is not being resolved; do recursive resolution in another task on resolver thread pool
-                if (!_resolverTaskPool.TryQueueTask(delegate (object state)
+                if (!_resolverWorkerPool.TryQueue(delegate (object state)
                 {
                     return RecursiveResolverBackgroundTaskAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, conditionalForwarders, dnssecValidation, cachePrefetchOperation, skipDnsAppAuthoritativeRequestHandlers, resolverTaskCompletionSource, context);
-                })
+                }, null)
                 )
                 {
                     //resolver queue full
@@ -6039,18 +6041,20 @@ namespace DnsServerCore.Dns
 
         internal bool TryQueueResolverTask(Func<object, Task> task, object state = null)
         {
-            return _resolverTaskPool.TryQueueTask(task, state);
+            return _resolverWorkerPool.TryQueue(task, state);
         }
 
-        private void ReconfigureResolverTaskPool(ushort maxConcurrentResolutionsPerCore)
+        private void ReconfigureResolverWorkerPool(ushort maxConcurrentResolutionsPerCore)
         {
-            TaskPool previousResolverTaskPool = _resolverTaskPool;
-
             int maxConcurrentResolutions = Environment.ProcessorCount * maxConcurrentResolutionsPerCore;
             int resolverQueueSize = maxConcurrentResolutions * 5 * 10; //assuming 5 qps average resolution rate for 10 sec
-            _resolverTaskPool = new TaskPool(resolverQueueSize, maxConcurrentResolutions, _resolverTaskScheduler);
 
-            previousResolverTaskPool?.Dispose(); //stop previous task pool from queuing new tasks and complete reading
+            if (_resolverWorkerPool is null)
+                _resolverWorkerPool = new ResolverWorkerPool(maxConcurrentResolutions, resolverQueueSize, _resolverTaskScheduler, delegate (Exception ex) { _log?.Write(ex); });
+            else
+                _resolverWorkerPool.Reconfigure(maxConcurrentResolutions, resolverQueueSize);
+
+            _maxConcurrentResolutionsPerCore = maxConcurrentResolutionsPerCore;
         }
 
         #endregion
@@ -7218,14 +7222,14 @@ namespace DnsServerCore.Dns
 
         public ushort MaxConcurrentResolutionsPerCore
         {
-            get { return Convert.ToUInt16(_resolverTaskPool.MaximumConcurrencyLevel / Environment.ProcessorCount); }
+            get { return _maxConcurrentResolutionsPerCore; }
             set
             {
                 if (value < 1)
                     throw new ArgumentOutOfRangeException(nameof(MaxConcurrentResolutionsPerCore), "Value cannot be less than 1.");
 
-                if (MaxConcurrentResolutionsPerCore != value)
-                    ReconfigureResolverTaskPool(value);
+                if (_maxConcurrentResolutionsPerCore != value)
+                    ReconfigureResolverWorkerPool(value);
             }
         }
 

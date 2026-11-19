@@ -2,14 +2,16 @@ using System;
 using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
+using DnsServerCore.Dns;
+using DnsServerCore.Tests.Blocking;
 using TechnitiumLibrary.Net.Dns;
 using Xunit;
 
 namespace DnsServerCore.Tests.EndToEnd;
 
 /// <summary>
-/// Cache misses are resolved by a fixed pool of resolver workers, sized by
-/// <see cref="DnsServerCore.Dns.DnsServer.MaxConcurrentResolutionsPerCore"/> times the core count.
+/// Cache misses are resolved by a pool of resolver workers, at most
+/// <see cref="DnsServerCore.Dns.DnsServer.MaxConcurrentResolutionsPerCore"/> times the core count at once.
 /// The upstream holds each reply back so that the misses overlap.
 /// </summary>
 public sealed class ResolverWorkerTests
@@ -45,6 +47,40 @@ public sealed class ResolverWorkerTests
             Assert.Equal(cores, harness.Upstream.MaxInFlight);
         else
             Assert.InRange(harness.Upstream.MaxInFlight, cores + 1, names.Length);
+    }
+
+    [Fact]
+    public async Task RaisingTheLimit_WhileMissesWait_StartsThemBeforeTheFirstRepliesArrive()
+    {
+        await using LoopbackServer harness = await LoopbackServer.StartAsync();
+        harness.Server.MaxConcurrentResolutionsPerCore = 1;
+        harness.Upstream.ResponseDelay = UpstreamDelay;
+
+        int cores = Environment.ProcessorCount;
+        string[] names = [.. Enumerable.Range(1, cores * 3).Select(static i => $"raise-{i}.workers.example")];
+        for (int i = 0; i < names.Length; i++)
+            harness.Upstream.SetAddress(names[i], AddressFor(i));
+
+        Task<DnsDatagram>[] queries = [.. names.Select(name => harness.QueryAsync(name))];
+        await DnsRequest.WaitUntilAsync(() => harness.Upstream.MaxInFlight >= cores, "one miss per worker in flight");
+        harness.Server.MaxConcurrentResolutionsPerCore = 3;
+
+        DnsDatagram[] responses = await Task.WhenAll(queries);
+
+        Assert.Equal(3, harness.Server.MaxConcurrentResolutionsPerCore);
+        Assert.All(responses, static response => Assert.Equal(DnsResponseCode.NoError, response.RCODE));
+        Assert.InRange(harness.Upstream.MaxInFlight, cores + 1, names.Length);
+    }
+
+    [Fact]
+    public async Task NewServer_UsesTheDefaultLimit()
+    {
+        await using LoopbackServer harness = await LoopbackServer.StartAsync();
+
+        Assert.Equal(
+            DnsServer.DEFAULT_MAX_CONCURRENT_RESOLUTIONS_PER_CORE,
+            harness.Server.MaxConcurrentResolutionsPerCore
+        );
     }
 
     [Fact]

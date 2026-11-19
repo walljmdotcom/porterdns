@@ -19,7 +19,7 @@ dotnet tools/perf/DnsPerf/bin/Release/net10.0/DnsPerf.dll run --qps 1000 --durat
 `run` does the following:
 
 1. Starts a fake upstream on a loopback port, answering every A query with 198.51.100.1 and a TTL of 300.
-2. Writes a throwaway config folder under `/tmp` with the defaults a first start writes, then sets the fake upstream as the only forwarder, turns DNSSEC validation off (the fake upstream's answers are unsigned), and sets `maxConcurrentResolutionsPerCore`.
+2. Writes a throwaway config folder under `/tmp` with the defaults a first start writes, then sets the fake upstream as the only forwarder, turns DNSSEC validation off (the fake upstream's answers are unsigned), and sets `maxConcurrentResolutionsPerCore` if `--resolutions-per-core` is given.
 3. Starts `DnsServerApp/bin/Release/DnsServerApp.dll` as its own process on that folder, with DNS and the web console on free 127.0.0.1 ports.
 4. Asks for each hot name once, waits 2 seconds, then samples the server idle.
 5. Sends UDP queries at a fixed rate and samples the server's CPU, RSS, and threads once a second.
@@ -33,7 +33,8 @@ Options:
 | `--duration` | 30 | Seconds of load |
 | `--hit-ratio` | 0.1 | Share of queries for hot names, which are cache hits. The rest are new names under `perf.example`, which are misses |
 | `--hot-names` | 100 | How many hot names |
-| `--resolutions-per-core` | 100 | `maxConcurrentResolutionsPerCore` in the server's config |
+| `--resolutions-per-core` | server default | `maxConcurrentResolutionsPerCore` in the server's config. The default is the one in the `DnsServerCore` that `DnsPerf` was built with, which writes the config, so give it when `--app` is an older build |
+| `--upstream-delay` | 0 | Milliseconds the fake upstream holds each reply back, as a slow upstream would |
 | `--idle` | 10 | Seconds of idle sampling before the load |
 | `--timeout` | 2 | Seconds before an unanswered query counts as timed out |
 | `--sockets` | 4 | Client sockets the queries are spread over |
