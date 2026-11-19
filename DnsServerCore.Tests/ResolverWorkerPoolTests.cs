@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Dns;
-using TechnitiumLibrary;
 using Xunit;
 
 namespace DnsServerCore.Tests;
@@ -13,15 +12,13 @@ namespace DnsServerCore.Tests;
 /// The pool the server runs recursive resolutions and zone refreshes on, driven directly with work items that
 /// wait on gates the test opens.
 /// </summary>
-public sealed class ResolverWorkerPoolTests : IDisposable
+public sealed class ResolverWorkerPoolTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
-    // The server's own scheduler type, so the work's continuations land where they do in production.
-    private readonly IndependentTaskScheduler _scheduler = new(threadName: "ResolverWorkerPoolTests");
+    // The scheduler the server runs the pool on.
+    private readonly TaskScheduler _scheduler = TaskScheduler.Default;
     private readonly ConcurrentQueue<Exception> _errors = new();
-
-    public void Dispose() => _scheduler.Dispose();
 
     [Theory]
     [InlineData(1)]
@@ -42,7 +39,7 @@ public sealed class ResolverWorkerPoolTests : IDisposable
             }, null));
         }
 
-        await Task.WhenAll(done.Select(static signal => signal.Task)).WaitAsync(Timeout);
+        await Task.WhenAll(done.Select(static signal => signal.Task)).WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
         Assert.InRange(meter.Max, 1, limit);
         Assert.Empty(_errors);
@@ -54,7 +51,7 @@ public sealed class ResolverWorkerPoolTests : IDisposable
         using ResolverWorkerPool pool = NewPool(maximumConcurrency: 1, queueSize: 2);
         Gate first = new();
         Assert.True(pool.TryQueue(first.RunAsync, null));
-        await first.Started.WaitAsync(Timeout);
+        await first.Started.WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
         Gate second = new();
         Assert.True(pool.TryQueue(second.RunAsync, null));
@@ -62,7 +59,7 @@ public sealed class ResolverWorkerPoolTests : IDisposable
         Assert.False(pool.TryQueue(static _ => Task.CompletedTask, null));
 
         first.Open();
-        await second.Started.WaitAsync(Timeout);
+        await second.Started.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         Assert.True(pool.TryQueue(static _ => Task.CompletedTask, null));
         second.Open();
     }
@@ -75,14 +72,14 @@ public sealed class ResolverWorkerPoolTests : IDisposable
         Gate queued = new();
         Assert.True(pool.TryQueue(running.RunAsync, null));
         Assert.True(pool.TryQueue(queued.RunAsync, null));
-        await running.Started.WaitAsync(Timeout);
+        await running.Started.WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
         pool.Dispose();
         Assert.False(pool.TryQueue(static _ => Task.CompletedTask, null));
 
         running.Open();
         queued.Open();
-        await Task.WhenAll(running.Finished, queued.Finished).WaitAsync(Timeout);
+        await Task.WhenAll(running.Finished, queued.Finished).WaitAsync(Timeout, TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -103,7 +100,7 @@ public sealed class ResolverWorkerPoolTests : IDisposable
             return Task.CompletedTask;
         }, null));
 
-        await after.Task.WaitAsync(Timeout);
+        await after.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         Assert.Equal(["sync", "async"], _errors.Select(static ex => ex.Message));
     }
 
@@ -115,12 +112,12 @@ public sealed class ResolverWorkerPoolTests : IDisposable
         foreach (Gate gate in gates)
             Assert.True(pool.TryQueue(gate.RunAsync, null));
 
-        await gates[0].Started.WaitAsync(Timeout);
+        await gates[0].Started.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         Assert.False(gates[1].Started.IsCompleted);
 
         pool.Reconfigure(maximumConcurrency: 3, queueSize: 10);
 
-        await Task.WhenAll(gates.Select(static gate => gate.Started)).WaitAsync(Timeout);
+        await Task.WhenAll(gates.Select(static gate => gate.Started)).WaitAsync(Timeout, TestContext.Current.CancellationToken);
         Assert.Equal(3, pool.MaximumConcurrency);
 
         foreach (Gate gate in gates)
@@ -135,7 +132,7 @@ public sealed class ResolverWorkerPoolTests : IDisposable
         foreach (Gate gate in running)
             Assert.True(pool.TryQueue(gate.RunAsync, null));
 
-        await Task.WhenAll(running.Select(static gate => gate.Started)).WaitAsync(Timeout);
+        await Task.WhenAll(running.Select(static gate => gate.Started)).WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
         ConcurrencyMeter meter = new();
         TaskCompletionSource[] done = [NewSignal(), NewSignal(), NewSignal()];
@@ -152,8 +149,8 @@ public sealed class ResolverWorkerPoolTests : IDisposable
         foreach (Gate gate in running)
             gate.Open();
 
-        await Task.WhenAll(running.Select(static gate => gate.Finished)).WaitAsync(Timeout);
-        await Task.WhenAll(done.Select(static signal => signal.Task)).WaitAsync(Timeout);
+        await Task.WhenAll(running.Select(static gate => gate.Finished)).WaitAsync(Timeout, TestContext.Current.CancellationToken);
+        await Task.WhenAll(done.Select(static signal => signal.Task)).WaitAsync(Timeout, TestContext.Current.CancellationToken);
         Assert.Equal(1, meter.Max);
     }
 

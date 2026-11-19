@@ -187,14 +187,24 @@ internal sealed class FakeUpstream : IAsyncDisposable
         try
         {
             await Task.Delay(delay, _stop.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            // Counted out before sending: once the reply is on the wire the server can finish and send its
+            // next query before SendAsync returns here.
+            Interlocked.Decrement(ref _inFlight);
+        }
+
+        try
+        {
             await _udp.SendAsync(reply, client, _stop.Token);
         }
         catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or SocketException)
         {
-        }
-        finally
-        {
-            Interlocked.Decrement(ref _inFlight);
         }
     }
 
