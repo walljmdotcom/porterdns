@@ -1,12 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore;
 using DnsServerCore.Dns;
 using DnsServerCore.Tests.EndToEnd;
+using TechnitiumLibrary.Net;
 using TechnitiumLibrary.Net.Dns;
 
 namespace DnsPerf;
@@ -20,7 +23,11 @@ internal static class ServerRun
     private const string UpstreamAddress = "198.51.100.1";
     private const uint UpstreamTtl = 300;
 
+    // High enough that no client in a run reaches it, so the check runs and drops nothing.
+    private const int QpmLimit = 100_000_000;
+
     private static readonly TimeSpan Settle = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan BlockListLoad = TimeSpan.FromSeconds(60);
 
     public static async Task<int> RunAsync(Options options, CancellationToken cancellationToken)
     {
@@ -31,6 +38,7 @@ internal static class ServerRun
         TimeSpan idle = options.Seconds("idle", 10);
         bool printSamples = options.Flag("samples");
         bool cacheEntries = options.Flag("cache-entries");
+        int blockList = options.Int("block-list", 0);
 
         int dnsPort = LoopbackPorts.Free();
         int webPort = LoopbackPorts.Free();
@@ -56,7 +64,7 @@ internal static class ServerRun
         try
         {
             (ushort resolutionsPerCore, long cacheLimit) =
-                await WriteConfigAsync(folder.FullName, dns, upstream.EndPoint, perCore);
+                await WriteConfigAsync(folder.FullName, dns, upstream.EndPoint, perCore, blockList, load.Clients > 0);
 
             string adminPassword = Guid.NewGuid().ToString("N");
             using ServerProcess server =
@@ -71,6 +79,12 @@ internal static class ServerRun
             {
                 Console.Error.WriteLine($"Only {warmed} of {load.HotNames} hot names were answered. Server output:");
                 Console.Error.WriteLine(server.Output);
+                return 1;
+            }
+
+            if (blockList > 0 && !LoadGenerator.WaitUntilBlocked(dns, BlockedName, BlockListLoad, load.Timeout))
+            {
+                Console.Error.WriteLine($"The block list did not load within {BlockListLoad.TotalSeconds:0} s.");
                 return 1;
             }
 
@@ -105,6 +119,12 @@ internal static class ServerRun
             Report.Load(load, result);
             int cores = Environment.ProcessorCount;
             Report.Line($"server: pid {server.Id}, {cores} cores, {resolutionsPerCore} resolutions per core");
+            if (blockList > 0)
+                Report.Line($"  block list of {blockList} domains");
+
+            if (load.Clients > 0)
+                Report.Line($"  {load.Clients} client subnet addresses, rate limit {QpmLimit} a minute");
+
             double idleCpu = ResourceSample.CpuPercent(idleStart, idleEnd);
             Report.Line($"  idle cpu {idleCpu:0.0}% of one core over {idle.TotalSeconds:0} s");
             Report.Line($"  idle rss {idleEnd.RssMiB:0.0} MiB, threads {idleEnd.Threads}");
@@ -150,17 +170,29 @@ internal static class ServerRun
         throw new ArgumentException("Run from inside the repo, or pass --app <path to DnsServerApp.dll>.");
     }
 
+    /// <summary>A name the generated block list holds, outside the zone the load asks for.</summary>
+    private static string BlockedName(int index) => $"ad{index}.block.example";
+
     /// <summary>
     /// Writes the config a first start would write, then points it at the fake upstream. DNSSEC
     /// validation is off because the fake upstream's answers are unsigned. Returns the resolutions per core
     /// the config holds, which is the server's default when <paramref name="perCore"/> is null, and the
     /// cache entry limit.
     /// </summary>
+    /// <param name="blockList">
+    /// Domains in a generated built-in block list, read from a file:// URL. None when 0.
+    /// </param>
+    /// <param name="clientSubnets">
+    /// Takes the client address from a query's client subnet option when it comes from loopback, and
+    /// raises the IPv4 rate limits past any rate a run sends.
+    /// </param>
     private static async Task<(ushort ResolutionsPerCore, long CacheLimit)> WriteConfigAsync(
         string folder,
         IPEndPoint dns,
         IPEndPoint upstream,
-        ushort? perCore
+        ushort? perCore,
+        int blockList,
+        bool clientSubnets
     )
     {
         await using LogManager log = new(true, folder);
@@ -174,6 +206,27 @@ internal static class ServerRun
         server.DnssecValidation = false;
         if (perCore is { } value)
             server.MaxConcurrentResolutionsPerCore = value;
+
+        if (clientSubnets)
+        {
+            server.EnableEDnsClientSubnetSourceAddress = true;
+            server.DnsReverseProxyNetworkACL = [NetworkAccessControl.Parse("127.0.0.0/8")];
+            server.QpmPrefixLimitsIPv4 = new Dictionary<int, (int, int)>
+            {
+                [32] = (QpmLimit, QpmLimit),
+                [24] = (QpmLimit, QpmLimit),
+            };
+        }
+
+        if (blockList > 0)
+        {
+            string path = Path.Combine(folder, "block-list.txt");
+            await File.WriteAllLinesAsync(path, Enumerable.Range(0, blockList).Select(BlockedName));
+
+            // Saved when the server is disposed. The running server downloads the list on start.
+            server.BlockListZoneManager.BlockListUrls = [new Uri(path).AbsoluteUri];
+            server.BlockListZoneManager.SaveConfigFile();
+        }
 
         server.SaveConfigFile(immediately: true);
         return (server.MaxConcurrentResolutionsPerCore, server.CacheZoneManager.MaximumEntries);

@@ -14,10 +14,10 @@ internal static class Program
           run       Start DnsServerApp on loopback against a fake upstream, load it, and print a summary.
                     --qps 1000 --duration 30 --hit-ratio 0.1 --hot-names 100 --resolutions-per-core <default>
                     --upstream-delay 0 --idle 10 --timeout 2 --sockets 4 --app <DnsServerApp.dll> --samples
-                    --cache-entries
+                    --cache-entries --block-list 0 --clients 0
           load      Send queries to a running server and print latency and timeouts.
                     --server 127.0.0.1:5353 --qps 1000 --duration 30 --hit-ratio 0.1 --hot-names 100
-                    --timeout 2 --sockets 4
+                    --timeout 2 --sockets 4 --clients 0
           upstream  Answer every A query with 198.51.100.1 until Ctrl+C.
                     --port 0 --ttl 300
           monitor   Print CPU, RSS, and threads of a process once per interval as CSV.
@@ -66,7 +66,8 @@ internal static class Program
         options.Double("hit-ratio", 0.1),
         options.Int("hot-names", 100),
         options.Seconds("timeout", 2),
-        options.Int("sockets", 4)
+        options.Int("sockets", 4),
+        options.Int("clients", 0)
     );
 
     private static int Load(Options options, CancellationToken cancellationToken)

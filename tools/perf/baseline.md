@@ -1,6 +1,6 @@
 # Engine performance baseline
 
-The "before" numbers for the phase 2 fixes in [PLAN.md](../../PLAN.md), taken on 2026-11-18 before any of them, with `DnsPerf run` (see [README.md](README.md)).
+Before-and-after numbers for the engine performance fixes, which were phase 2 of [PLAN.md](../../PLAN.md), taken with `DnsPerf run` (see [README.md](README.md)). The first table was taken on 2026-11-18 before any of them.
 
 This is not the laptop the plan's numbers came from, so compare a later run on this machine against this file, not against the plan. The laptop's finding that lowering `maxConcurrentResolutionsPerCore` from 100 to 4 cut CPU by 59% at 1,000 queries per second did not repeat here: it cut CPU by 10%, though it lowered p50 latency from 2.1 to 1.1 ms and peak threads from 106 to 41.
 
@@ -12,6 +12,7 @@ This is not the laptop the plan's numbers came from, so compare a later run on t
 - [Resolver workers](#resolver-workers)
 - [Idle thread spin](#idle-thread-spin)
 - [Cache limit](#cache-limit)
+- [Per-query allocations](#per-query-allocations)
 
 ## Machine
 
@@ -245,3 +246,62 @@ dotnet $T run --app $A/DnsServerApp.dll --qps 1000 --hit-ratio 0.1
 dotnet $T run --app $A/DnsServerApp.dll --qps 1000 --hit-ratio 0.9
 dotnet $T run --app $A/DnsServerApp.dll --qps 3000 --hit-ratio 0.1 --cache-entries --samples
 ```
+
+## Per-query allocations
+
+Before: the built-in block list lowercased the query name and then, for each parent, cut a new string with `Substring` to look it up, once for the allow lists and once for the block lists. The Advanced Blocking app cut the same parent strings once per list. The rate limit check built a `NetworkAddress` for each configured prefix, which masks the address into a new `IPAddress` for every prefix shorter than the full address, and walked the prefix limits through `IReadOnlyDictionary`, which boxes the enumerator. Loopback clients skip the rate limit check, so on a LAN every query paid for it and a loopback benchmark never did.
+
+After: `ParentZoneLookup` in `DnsServerCore.ApplicationCommon` walks the name as a span and looks each parent up through the dictionary's or set's span lookup, returning the matching key string the collection already holds. The built-in lists lowercase into a stack buffer. The rate limit counts are keyed by `ClientSubnet`, a struct holding the masked address bits, the prefix, and the IPv6 scope at /128, and equal exactly when the `NetworkAddress` keys were. The prefix limits are held as `Dictionary`, so the walk uses its struct enumerator. Lookups and counts behave as before, including the pinned defects.
+
+### Allocated bytes
+
+From a scratch xUnit test on 2026-11-19 that called each method 200,000 times after 20,000 warm-up calls and divided `GC.GetAllocatedBytesForCurrentThread` by the count. The built-in lists held 100,000 generated domains plus a one-line allow list; the app group held the same 100,000 as a hosts list. The rate limit check had the server's default prefixes: /32 and /24 for IPv4, /128, /64, and /56 for IPv6.
+
+| Call | Before | After |
+|---|---|---|
+| Built-in `Query`, not blocked (`www.site42.miss.example`) | 152 | 0 |
+| Built-in `IsAllowed`, not allowed (same name) | 152 | 0 |
+| Built-in `Query`, blocked at a parent, answer built | 336 | 280 |
+| Rate limit check, IPv4 client | 160 | 0 |
+| Rate limit check, IPv6 client | 312 | 0 |
+| App `IsAllowedAsync`, not allowed | 344 | 40 |
+| App `ProcessRequestAsync`, not blocked | 496 | 40 |
+| App `ProcessRequestAsync`, blocked at a parent, answer built | 544 | 392 |
+
+The built-in cost grew with the number of labels: one string per parent name, twice per query. A query that is neither allowed nor blocked, from an IPv4 client on the LAN, allocated 464 bytes in these checks and now allocates none. The app's remaining 40 bytes match the size of the IPv4 `IPAddress` that `NetworkAddress.Contains` makes when the app maps the client's /24 to its group.
+
+The same scratch test sent 5,000 sequential queries over loopback to an in-process server, with an EDNS client subnet address so they reached the rate limit check, and divided the whole process's allocated bytes by the count. That includes the client side and every background timer, so it moves by up to about 300 bytes between repeats in the same run. A cache hit with the lists loaded allocated 4,317 bytes before and 3,890 to 3,986 after; with no lists, 4,055 before and 3,889 to 3,905 after. A miss allocated 18,472 before and 17,817 to 18,131 after. Most of a query's allocations are elsewhere: parsing the request, building and writing the response, and statistics.
+
+### CPU and latency
+
+`DnsPerf` gained `--block-list` and `--clients` for these runs (see [README.md](README.md)). Runs were taken on 2026-11-19, repeated until other processes used under 30% of one core during the load, with discarded runs not shown. Each row is the mean of two accepted runs. "Before" is commit 63d25147; "after" is this change. Every run had a built-in block list of 100,000 domains and queries from 50 client subnet addresses, so each query walked the allow and block lists and the rate limit check.
+
+| Run | Build | Answered/s | Timed out | p50 ms | p99 ms | Server CPU | RSS MiB | Threads max | Other CPU |
+|---|---|---|---|---|---|---|---|---|---|
+| 1,000 misses | before | 999.9 | 0 | 0.83 | 13.48 | 108% | 178 | 26 | 14% to 28% |
+| 1,000 misses | after | 999.9 | 0 | 0.82 | 14.67 | 107% | 178 | 27 | 14% to 17% |
+| 1,000 hits | before | 999.9 | 0 | 0.35 | 4.31 | 68% | 148 | 22 | 21% to 23% |
+| 1,000 hits | after | 999.9 | 0 | 0.35 | 4.37 | 68% | 145 | 22 | 16% to 29% |
+
+CPU and latency don't move outside run-to-run spread. The allocations removed are a few hundred bytes of the 4 to 18 KB each query allocates, so the change shows in the allocation counts, not in these runs.
+
+Left in place, found by reading the code and not measured on their own: `NetworkAccessControl.IsAddressAllowed` and `NetworkAddress.Contains` in `TechnitiumLibrary`, which every ACL check uses (recursion, the reverse proxy list, and the rate limit and blocking bypass lists), box an enumerator and make an `IPAddress` for each network shorter than a full address; `_blockingBypassList` and `_qpmLimitBypassList` are walked through `IReadOnlyCollection`, which boxes the enumerator when either list is set; the app lowercases a query name with `string.ToLowerInvariant`, which allocates only when the name has capitals; and the NXDOMAIN answer for a blocked name cuts its SOA owner with `Substring`, beside the new response it builds anyway.
+
+### Commands
+
+From the repo root.
+
+```sh
+# With the tree at 63d25147:
+dotnet publish DnsServerApp/DnsServerApp.csproj -c Release -o /tmp/porterdns-before
+# With this change:
+dotnet publish DnsServerApp/DnsServerApp.csproj -c Release -o /tmp/porterdns-after
+dotnet build tools/perf/DnsPerf/DnsPerf.csproj -c Release
+T=tools/perf/DnsPerf/bin/Release/net10.0/DnsPerf.dll
+L="--block-list 100000 --clients 50"
+# Once with A=/tmp/porterdns-before and once with A=/tmp/porterdns-after:
+dotnet $T run --app $A/DnsServerApp.dll --qps 1000 --hit-ratio 0.1 $L
+dotnet $T run --app $A/DnsServerApp.dll --qps 1000 --hit-ratio 0.9 $L
+```
+
+The allocation counts came from a scratch test in `DnsServerCore.Tests` that was not kept: a `LoopbackServer` with the built-in lists set to a generated `file://` list, an `AdvancedBlockingHarness` with the same list, and `GC.GetAllocatedBytesForCurrentThread` around repeated calls to `BlockListZoneManager.Query`, `BlockListZoneManager.IsAllowed`, `DnsServer.HasQpmLimitExceeded`, `App.IsAllowedAsync`, and `App.ProcessRequestAsync`. `ParentZoneLookupTests` and `ClientSubnetTests` now assert that the lookup walk and the rate limit key allocate nothing.

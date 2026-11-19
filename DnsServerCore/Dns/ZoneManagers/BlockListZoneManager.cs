@@ -17,6 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 */
 
+using DnsServerCore.ApplicationCommon;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -474,41 +475,30 @@ namespace DnsServerCore.Dns.ZoneManagers
             return domains;
         }
 
+        // A wire-format name is at most 255 bytes; longer text is lowercased on the heap.
+        const int MAX_STACK_DOMAIN_LENGTH = 256;
+
         private List<Uri> IsZoneBlocked(string domain, out string blockedDomain)
         {
-            domain = domain.ToLowerInvariant();
+            Span<char> lowercase = domain.Length <= MAX_STACK_DOMAIN_LENGTH
+                ? stackalloc char[MAX_STACK_DOMAIN_LENGTH]
+                : new char[domain.Length];
+            lowercase = lowercase[..domain.AsSpan().ToLowerInvariant(lowercase)];
 
-            do
-            {
-                if (_blockListZone.TryGetValue(domain, out List<Uri> blockLists))
-                {
-                    //found zone blocked
-                    blockedDomain = domain;
-                    return blockLists;
-                }
+            if (ParentZoneLookup.TryFind(_blockListZone, lowercase, out blockedDomain, out List<Uri> blockLists))
+                return blockLists;
 
-                domain = AuthZoneManager.GetParentZone(domain);
-            }
-            while (domain is not null);
-
-            blockedDomain = null;
             return null;
         }
 
         private bool IsZoneAllowed(string domain)
         {
-            domain = domain.ToLowerInvariant();
+            Span<char> lowercase = domain.Length <= MAX_STACK_DOMAIN_LENGTH
+                ? stackalloc char[MAX_STACK_DOMAIN_LENGTH]
+                : new char[domain.Length];
+            lowercase = lowercase[..domain.AsSpan().ToLowerInvariant(lowercase)];
 
-            do
-            {
-                if (_allowListZone.TryGetValue(domain, out _))
-                    return true;
-
-                domain = AuthZoneManager.GetParentZone(domain);
-            }
-            while (domain is not null);
-
-            return false;
+            return ParentZoneLookup.TryFind(_allowListZone, lowercase, out _, out _);
         }
 
         private void ApplyBlockListUrls(IReadOnlyList<string> blockListUrls)

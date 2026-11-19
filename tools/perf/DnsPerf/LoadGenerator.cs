@@ -16,7 +16,8 @@ internal sealed record LoadOptions(
     double HitRatio,
     int HotNames,
     TimeSpan Timeout,
-    int Sockets
+    int Sockets,
+    int Clients
 );
 
 internal sealed record LoadResult(
@@ -39,11 +40,17 @@ internal sealed record LoadResult(
 /// shows up as latency and timeouts rather than as a lower send rate. A hit is one of a small set of
 /// names asked for before the run starts; a miss is a name never asked for before.
 /// </summary>
+/// <remarks>
+/// With <see cref="LoadOptions.Clients"/> above 0, each query carries an EDNS client subnet option with
+/// a /32 address from 10.0.0.1 up, in turn. A server that trusts loopback as its reverse proxy takes
+/// that address as the client's, so the queries reach its rate limit check, which skips loopback.
+/// </remarks>
 internal static class LoadGenerator
 {
     public const string Zone = "perf.example";
 
     private const int MaxPacket = 512;
+    private const uint FirstClient = 0x0A000001;
 
     /// <summary>Asks for each hot name once, so later queries for them are cache hits.</summary>
     public static int Warm(IPEndPoint server, int hotNames, TimeSpan timeout)
@@ -59,7 +66,7 @@ internal static class LoadGenerator
             for (int attempt = 0; attempt < 3; attempt++)
             {
                 ushort id = (ushort)Random.Shared.Next(ushort.MaxValue + 1);
-                int length = WriteQuery(query, id, HotName(i));
+                int length = WriteQuery(query, id, HotName(i), null);
                 socket.Send(query[..length]);
 
                 if (TryReceive(socket, reply, out int received) && received >= 12 && ReadId(reply) == id)
@@ -71,6 +78,44 @@ internal static class LoadGenerator
         }
 
         return answered;
+    }
+
+    /// <summary>
+    /// Asks for a new name from <paramref name="blockedName"/> each time, so no answer comes from the
+    /// cache, until one is answered as blocked (NXDOMAIN, or the address 0.0.0.0) or <paramref name="wait"/>
+    /// passes.
+    /// </summary>
+    public static bool WaitUntilBlocked(
+        IPEndPoint server,
+        Func<int, string> blockedName,
+        TimeSpan wait,
+        TimeSpan timeout
+    )
+    {
+        using Socket socket = Connect(server);
+        socket.ReceiveTimeout = (int)timeout.TotalMilliseconds;
+        Span<byte> query = stackalloc byte[MaxPacket];
+        Span<byte> reply = stackalloc byte[MaxPacket];
+        Stopwatch elapsed = Stopwatch.StartNew();
+
+        for (int i = 0; elapsed.Elapsed < wait; i++)
+        {
+            ushort id = (ushort)Random.Shared.Next(ushort.MaxValue + 1);
+            socket.Send(query[..WriteQuery(query, id, blockedName(i), null)]);
+
+            if (TryReceive(socket, reply, out int received) && received >= 16 && ReadId(reply) == id)
+            {
+                bool nxDomain = (reply[3] & 0x0F) == 3;
+                bool anyAddress = BinaryPrimitives.ReadUInt16BigEndian(reply[6..]) > 0
+                    && BinaryPrimitives.ReadUInt32BigEndian(reply[(received - 4)..]) == 0;
+                if (nxDomain || anyAddress)
+                    return true;
+            }
+
+            Thread.Sleep(200);
+        }
+
+        return false;
     }
 
     /// <param name="options">What to send, where, and for how long.</param>
@@ -114,7 +159,8 @@ internal static class LoadGenerator
                     ? hot[Random.Shared.Next(hot.Length)]
                     : $"m{misses++}-{runTag}.{Zone}";
 
-                lanes[sent % lanes.Length].Send(query, name);
+                uint? client = options.Clients > 0 ? FirstClient + (uint)(sent % options.Clients) : null;
+                lanes[sent % lanes.Length].Send(query, name, client);
             }
 
             Thread.Sleep(1);
@@ -182,13 +228,18 @@ internal static class LoadGenerator
 
     private static ushort ReadId(ReadOnlySpan<byte> packet) => BinaryPrimitives.ReadUInt16BigEndian(packet);
 
-    /// <summary>Writes a query with recursion desired and no EDNS, and returns its length.</summary>
-    private static int WriteQuery(Span<byte> buffer, ushort id, string name)
+    /// <summary>
+    /// Writes a query with recursion desired, and returns its length. EDNS is added only to carry a
+    /// <paramref name="client"/> address as a client subnet option.
+    /// </summary>
+    private static int WriteQuery(Span<byte> buffer, ushort id, string name, uint? client)
     {
         BinaryPrimitives.WriteUInt16BigEndian(buffer, id);
         BinaryPrimitives.WriteUInt16BigEndian(buffer[2..], 0x0100);
         BinaryPrimitives.WriteUInt16BigEndian(buffer[4..], 1);
         buffer[6..12].Clear();
+        if (client is not null)
+            BinaryPrimitives.WriteUInt16BigEndian(buffer[10..], 1);
 
         int offset = 12;
         foreach (Range label in name.AsSpan().Split('.'))
@@ -201,7 +252,29 @@ internal static class LoadGenerator
         buffer[offset++] = 0;
         BinaryPrimitives.WriteUInt16BigEndian(buffer[offset..], 1);
         BinaryPrimitives.WriteUInt16BigEndian(buffer[(offset + 2)..], 1);
-        return offset + 4;
+        offset += 4;
+
+        if (client is { } address)
+            offset += WriteClientSubnet(buffer[offset..], address);
+
+        return offset;
+    }
+
+    /// <summary>An OPT record holding one client subnet option for an IPv4 /32.</summary>
+    private static int WriteClientSubnet(Span<byte> buffer, uint address)
+    {
+        buffer[0] = 0;
+        BinaryPrimitives.WriteUInt16BigEndian(buffer[1..], 41);
+        BinaryPrimitives.WriteUInt16BigEndian(buffer[3..], 1232);
+        BinaryPrimitives.WriteUInt32BigEndian(buffer[5..], 0);
+        BinaryPrimitives.WriteUInt16BigEndian(buffer[9..], 12);
+        BinaryPrimitives.WriteUInt16BigEndian(buffer[11..], 8);
+        BinaryPrimitives.WriteUInt16BigEndian(buffer[13..], 8);
+        BinaryPrimitives.WriteUInt16BigEndian(buffer[15..], 1);
+        buffer[17] = 32;
+        buffer[18] = 0;
+        BinaryPrimitives.WriteUInt32BigEndian(buffer[19..], address);
+        return 23;
     }
 
     /// <summary>
@@ -222,10 +295,10 @@ internal static class LoadGenerator
 
         public List<(long Ticks, int Code)> Replies { get; } = [];
 
-        public void Send(Span<byte> buffer, string name)
+        public void Send(Span<byte> buffer, string name, uint? client)
         {
             ushort id = _nextId++;
-            int length = WriteQuery(buffer, id, name);
+            int length = WriteQuery(buffer, id, name, client);
 
             // A slot still set when its ID comes round again belongs to a query that was never answered.
             if (Interlocked.Exchange(ref _sentAt[id], Stopwatch.GetTimestamp()) != 0)

@@ -123,6 +123,7 @@ public sealed class BlockListZoneManagerTests : IClassFixture<BlockListZoneManag
     [Theory]
     [InlineData("allowed-by-list.test", true)]
     [InlineData("sub.allowed-by-list.test", true)]
+    [InlineData("SUB.Allowed-By-List.TEST", true)]
     [InlineData("other.test", false)]
     public void AllowListLine_AllowsTheDomainAndItsSubdomains(string domain, bool allowed)
     {
@@ -200,13 +201,15 @@ public sealed class BlockListZoneManagerTests : IClassFixture<BlockListZoneManag
         Assert.Equal("parent-block.test", Assert.Single(aaaa.Authority).Name);
     }
 
-    [Fact]
-    public void TxtBlockingReport_NamesTheListAndTheBlockedDomain()
+    [Theory]
+    [InlineData("sub.parent-block.test")]
+    [InlineData("SUB.Parent-Block.TEST")]
+    public void TxtBlockingReport_NamesTheListAndTheBlockedDomain(string domain)
     {
         _lists.Server.BlockingType = DnsServerBlockingType.NxDomain;
         _lists.Server.AllowTxtBlockingReport = true;
 
-        DnsDatagram? response = Manager.Query(DnsRequest.For("sub.parent-block.test", DnsResourceRecordType.TXT));
+        DnsDatagram? response = Manager.Query(DnsRequest.For(domain, DnsResourceRecordType.TXT));
 
         Assert.NotNull(response);
         Assert.Equal(DnsResponseCode.NoError, response.RCODE);

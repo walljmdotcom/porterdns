@@ -1609,7 +1609,11 @@ namespace DnsServerCore.Dns
             }
         }
 
-        public Dictionary<NetworkAddress, ValueTuple<long, long>> GetLatestClientSubnetStats(int minutes, IEnumerable<int> ipv4Prefixes, IEnumerable<int> ipv6Prefixes)
+        internal Dictionary<ClientSubnet, ValueTuple<long, long>> GetLatestClientSubnetStats(
+            int minutes,
+            IEnumerable<int> ipv4Prefixes,
+            IEnumerable<int> ipv6Prefixes
+        )
         {
             StatCounter totalStatCounter = new StatCounter();
             totalStatCounter.Lock();
@@ -2615,11 +2619,15 @@ namespace DnsServerCore.Dns
                 };
             }
 
-            public Dictionary<NetworkAddress, (long, long)> GetClientSubnetStats(IEnumerable<int> ipv4Prefixes, IEnumerable<int> ipv6Prefixes)
+            internal Dictionary<ClientSubnet, (long, long)> GetClientSubnetStats(
+                IEnumerable<int> ipv4Prefixes,
+                IEnumerable<int> ipv6Prefixes
+            )
             {
-                Dictionary<NetworkAddress, (long, long)> clientSubnetStats = new Dictionary<NetworkAddress, (long, long)>(_clientIpAddressesUdpTcp.Count);
+                Dictionary<ClientSubnet, (long, long)> clientSubnetStats =
+                    new Dictionary<ClientSubnet, (long, long)>(_clientIpAddressesUdpTcp.Count);
 
-                void UpdateClientSubnetStats(NetworkAddress clientSubnet, (Counter, Counter) value)
+                void UpdateClientSubnetStats(ClientSubnet clientSubnet, (Counter, Counter) value)
                 {
                     if (clientSubnetStats.TryGetValue(clientSubnet, out ValueTuple<long, long> existingValue))
                     {
@@ -2640,7 +2648,7 @@ namespace DnsServerCore.Dns
                             IPAddress clientIPv4 = item.Key;
 
                             foreach (int ipv4Prefix in ipv4Prefixes)
-                                UpdateClientSubnetStats(new NetworkAddress(clientIPv4, (byte)ipv4Prefix), item.Value);
+                                UpdateClientSubnetStats(ClientSubnet.Create(clientIPv4, (byte)ipv4Prefix), item.Value);
 
                             break;
 
@@ -2648,7 +2656,7 @@ namespace DnsServerCore.Dns
                             IPAddress clientIPv6 = item.Key;
 
                             foreach (int ipv6Prefix in ipv6Prefixes)
-                                UpdateClientSubnetStats(new NetworkAddress(clientIPv6, (byte)ipv6Prefix), item.Value);
+                                UpdateClientSubnetStats(ClientSubnet.Create(clientIPv6, (byte)ipv6Prefix), item.Value);
 
                             break;
 

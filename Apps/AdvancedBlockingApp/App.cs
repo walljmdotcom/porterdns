@@ -150,24 +150,6 @@ namespace AdvancedBlocking
             return null;
         }
 
-        private static bool IsZoneFound(HashSet<string> domains, string domain, out string? foundZone)
-        {
-            do
-            {
-                if (domains.Contains(domain))
-                {
-                    foundZone = domain;
-                    return true;
-                }
-
-                domain = GetParentZone(domain)!;
-            }
-            while (domain is not null);
-
-            foundZone = null;
-            return false;
-        }
-
         private static bool IsZoneFound(Dictionary<Uri, BlockList> listZones, string domain, out string? foundZone, out Uri? listUri)
         {
             foreach (KeyValuePair<Uri, BlockList> listZone in listZones)
@@ -1031,7 +1013,7 @@ namespace AdvancedBlocking
                 domain = domain.ToLowerInvariant();
 
                 //allowed, allow list zone, allowedRegex, regex allow list zone, adblock list zone
-                return IsZoneFound(_allowed, domain, out _) || IsZoneFound(_allowListZones, domain, out _, out _) || IsMatchFound(_allowedRegex, domain, out _) || IsMatchFound(_regexAllowListZones, domain, out _, out _) || App.IsZoneAllowed(_adBlockListZones, domain, out _, out _);
+                return ParentZoneLookup.TryFind(_allowed, domain, out _) || IsZoneFound(_allowListZones, domain, out _, out _) || IsMatchFound(_allowedRegex, domain, out _) || IsMatchFound(_regexAllowListZones, domain, out _, out _) || App.IsZoneAllowed(_adBlockListZones, domain, out _, out _);
             }
 
             public bool IsZoneBlocked(string domain, out string? blockedDomain, out string? blockedRegex, out UrlEntry? listUrl)
@@ -1039,7 +1021,7 @@ namespace AdvancedBlocking
                 domain = domain.ToLowerInvariant();
 
                 //blocked
-                if (IsZoneFound(_blocked, domain, out string? foundZone1))
+                if (ParentZoneLookup.TryFind(_blocked, domain, out string? foundZone1))
                 {
                     //found zone blocked
                     blockedDomain = foundZone1;
@@ -1487,7 +1469,7 @@ namespace AdvancedBlocking
 
             public bool IsZoneFound(string domain, out string? foundZone)
             {
-                return App.IsZoneFound(_listZone, domain, out foundZone);
+                return ParentZoneLookup.TryFind(_listZone, domain, out foundZone);
             }
 
             #endregion
@@ -1715,12 +1697,12 @@ namespace AdvancedBlocking
 
             public bool IsZoneAllowed(string domain, out string? foundZone)
             {
-                return IsZoneFound(_allowedListZone, domain, out foundZone);
+                return ParentZoneLookup.TryFind(_allowedListZone, domain, out foundZone);
             }
 
             public bool IsZoneBlocked(string domain, out string? foundZone)
             {
-                return IsZoneFound(_blockedListZone, domain, out foundZone);
+                return ParentZoneLookup.TryFind(_blockedListZone, domain, out foundZone);
             }
 
             #endregion

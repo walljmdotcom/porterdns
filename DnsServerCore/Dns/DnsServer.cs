@@ -165,15 +165,15 @@ namespace DnsServerCore.Dns
         NetworkAddress _eDnsClientSubnetIpv4Override;
         NetworkAddress _eDnsClientSubnetIpv6Override;
 
-        //ipv4 prefix: udp, tcp
-        IReadOnlyDictionary<int, (int, int)> _qpmPrefixLimitsIPv4 = new Dictionary<int, (int, int)>()
+        //ipv4 prefix: udp, tcp; a Dictionary so the per-query walk over it uses its struct enumerator
+        Dictionary<int, (int, int)> _qpmPrefixLimitsIPv4 = new Dictionary<int, (int, int)>()
         {
             { 32, (600, 600) },
             { 24, (6000, 6000) }
         };
 
         //ipv6 prefix: udp, tcp
-        IReadOnlyDictionary<int, (int, int)> _qpmPrefixLimitsIPv6 = new Dictionary<int, (int, int)>()
+        Dictionary<int, (int, int)> _qpmPrefixLimitsIPv6 = new Dictionary<int, (int, int)>()
         {
             { 128, (600, 600) },
             { 64, (1200, 1200) },
@@ -268,7 +268,7 @@ namespace DnsServerCore.Dns
         Timer _qpmLimitSamplingTimer;
         readonly Lock _qpmLimitSamplingTimerLock = new Lock();
         const int QPM_LIMIT_SAMPLING_TIMER_INTERVAL = 10000;
-        IReadOnlyDictionary<NetworkAddress, ValueTuple<long, long>> _qpmLimitClientSubnetStats;
+        Dictionary<ClientSubnet, ValueTuple<long, long>> _qpmLimitClientSubnetStats;
 
         ResolverWorkerPool _resolverWorkerPool;
         ushort _maxConcurrentResolutionsPerCore;
@@ -5774,7 +5774,14 @@ namespace DnsServerCore.Dns
             return false;
         }
 
-        private bool HasQpmLimitExceeded(NetworkAddress clientSubnet, DnsTransportProtocol protocol, (int, int) qpmLimits, IReadOnlyDictionary<NetworkAddress, (long, long)> qpmLimitClientSubnetStats, out int qpmLimit, out int currentQpm)
+        private bool HasQpmLimitExceeded(
+            ClientSubnet clientSubnet,
+            DnsTransportProtocol protocol,
+            (int, int) qpmLimits,
+            Dictionary<ClientSubnet, (long, long)> qpmLimitClientSubnetStats,
+            out int qpmLimit,
+            out int currentQpm
+        )
         {
             qpmLimit = protocol == DnsTransportProtocol.Udp ? qpmLimits.Item1 : qpmLimits.Item2;
 
@@ -5796,10 +5803,14 @@ namespace DnsServerCore.Dns
 
         internal bool HasQpmLimitExceeded(IPAddress remoteIP, DnsTransportProtocol protocol)
         {
-            if (_qpmLimitClientSubnetStats is null)
+            Dictionary<ClientSubnet, (long, long)> stats = _qpmLimitClientSubnetStats;
+            if (stats is null)
                 return false;
 
-            if ((_qpmPrefixLimitsIPv4.Count < 1) && (_qpmPrefixLimitsIPv6.Count < 1))
+            Dictionary<int, (int, int)> qpmPrefixLimitsIPv4 = _qpmPrefixLimitsIPv4;
+            Dictionary<int, (int, int)> qpmPrefixLimitsIPv6 = _qpmPrefixLimitsIPv6;
+
+            if ((qpmPrefixLimitsIPv4.Count < 1) && (qpmPrefixLimitsIPv6.Count < 1))
                 return false;
 
             if (IsQpmLimitBypassed(remoteIP))
@@ -5808,18 +5819,20 @@ namespace DnsServerCore.Dns
             switch (remoteIP.AddressFamily)
             {
                 case AddressFamily.InterNetwork:
-                    foreach (KeyValuePair<int, (int, int)> qpmPrefixLimit in _qpmPrefixLimitsIPv4)
+                    foreach (KeyValuePair<int, (int, int)> qpmPrefixLimit in qpmPrefixLimitsIPv4)
                     {
-                        if (HasQpmLimitExceeded(new NetworkAddress(remoteIP, (byte)qpmPrefixLimit.Key), protocol, qpmPrefixLimit.Value, _qpmLimitClientSubnetStats, out _, out _))
+                        ClientSubnet subnet = ClientSubnet.Create(remoteIP, (byte)qpmPrefixLimit.Key);
+                        if (HasQpmLimitExceeded(subnet, protocol, qpmPrefixLimit.Value, stats, out _, out _))
                             return true;
                     }
 
                     break;
 
                 case AddressFamily.InterNetworkV6:
-                    foreach (KeyValuePair<int, (int, int)> qpmPrefixLimit in _qpmPrefixLimitsIPv6)
+                    foreach (KeyValuePair<int, (int, int)> qpmPrefixLimit in qpmPrefixLimitsIPv6)
                     {
-                        if (HasQpmLimitExceeded(new NetworkAddress(remoteIP, (byte)qpmPrefixLimit.Key), protocol, qpmPrefixLimit.Value, _qpmLimitClientSubnetStats, out _, out _))
+                        ClientSubnet subnet = ClientSubnet.Create(remoteIP, (byte)qpmPrefixLimit.Key);
+                        if (HasQpmLimitExceeded(subnet, protocol, qpmPrefixLimit.Value, stats, out _, out _))
                             return true;
                     }
 
@@ -5836,7 +5849,12 @@ namespace DnsServerCore.Dns
         {
             try
             {
-                Dictionary<NetworkAddress, (long, long)> qpmLimitClientSubnetStats = _statsManager.GetLatestClientSubnetStats(_qpmLimitSampleMinutes, _qpmPrefixLimitsIPv4.Keys, _qpmPrefixLimitsIPv6.Keys);
+                Dictionary<ClientSubnet, (long, long)> qpmLimitClientSubnetStats =
+                    _statsManager.GetLatestClientSubnetStats(
+                        _qpmLimitSampleMinutes,
+                        _qpmPrefixLimitsIPv4.Keys,
+                        _qpmPrefixLimitsIPv6.Keys
+                    );
 
                 WriteClientSubnetRateLimitLog(_qpmLimitClientSubnetStats, qpmLimitClientSubnetStats);
 
@@ -5855,13 +5873,16 @@ namespace DnsServerCore.Dns
             }
         }
 
-        private void WriteClientSubnetRateLimitLog(IReadOnlyDictionary<NetworkAddress, (long, long)> oldQpmLimitClientSubnetStats, Dictionary<NetworkAddress, (long, long)> newQpmLimitClientSubnetStats)
+        private void WriteClientSubnetRateLimitLog(
+            Dictionary<ClientSubnet, (long, long)> oldQpmLimitClientSubnetStats,
+            Dictionary<ClientSubnet, (long, long)> newQpmLimitClientSubnetStats
+        )
         {
             if (oldQpmLimitClientSubnetStats is not null)
             {
-                foreach (KeyValuePair<NetworkAddress, (long, long)> sampleEntry in oldQpmLimitClientSubnetStats)
+                foreach (KeyValuePair<ClientSubnet, (long, long)> sampleEntry in oldQpmLimitClientSubnetStats)
                 {
-                    if (IsQpmLimitBypassed(sampleEntry.Key.GetLastAddress()))
+                    if (IsQpmLimitBypassed(sampleEntry.Key.ToNetworkAddress().GetLastAddress()))
                         continue; //network bypassed
 
                     IReadOnlyDictionary<int, (int, int)> qpmPrefixLimits;
@@ -5907,9 +5928,9 @@ namespace DnsServerCore.Dns
                 }
             }
 
-            foreach (KeyValuePair<NetworkAddress, (long, long)> sampleEntry in newQpmLimitClientSubnetStats)
+            foreach (KeyValuePair<ClientSubnet, (long, long)> sampleEntry in newQpmLimitClientSubnetStats)
             {
-                if (IsQpmLimitBypassed(sampleEntry.Key.GetLastAddress()))
+                if (IsQpmLimitBypassed(sampleEntry.Key.ToNetworkAddress().GetLastAddress()))
                     continue; //network bypassed
 
                 IReadOnlyDictionary<int, (int, int)> qpmPrefixLimits;
@@ -7030,7 +7051,7 @@ namespace DnsServerCore.Dns
                             throw new ArgumentOutOfRangeException(nameof(QpmPrefixLimitsIPv4), "QPM limit value cannot be less than 0.");
                     }
 
-                    _qpmPrefixLimitsIPv4 = value;
+                    _qpmPrefixLimitsIPv4 = new Dictionary<int, (int, int)>(value);
                 }
 
                 ResetQpsLimitTimer();
@@ -7061,7 +7082,7 @@ namespace DnsServerCore.Dns
                             throw new ArgumentOutOfRangeException(nameof(QpmPrefixLimitsIPv6), "QPM limit value cannot be less than 0.");
                     }
 
-                    _qpmPrefixLimitsIPv6 = value;
+                    _qpmPrefixLimitsIPv6 = new Dictionary<int, (int, int)>(value);
                 }
 
                 ResetQpsLimitTimer();
