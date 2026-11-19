@@ -11,6 +11,7 @@ This is not the laptop the plan's numbers came from, so compare a later run on t
 - [Results](#results)
 - [Resolver workers](#resolver-workers)
 - [Idle thread spin](#idle-thread-spin)
+- [Cache limit](#cache-limit)
 
 ## Machine
 
@@ -204,3 +205,43 @@ dotnet $T run --app $A/DnsServerApp.dll --qps 1000 --hit-ratio 0.9
 ```
 
 For a runtime setting, copy `/tmp/porter-before`, add the property to `configProperties` in the copy's `DnsServerApp.runtimeconfig.json`, for example `"System.Threading.ThreadPool.UnfairSemaphoreSpinLimit": 0`, and run the same commands with `A` set to the copy.
+
+## Cache limit
+
+Before: adding an entry only incremented `CacheZoneManager`'s entry count. The limit, `cacheMaximumEntries` (10,000 on a first start), was applied only by the maintenance timer, which runs a minute after the server starts and then a minute after each run ends. That pass removed expired entries, then stale ones, then entries unused for a day, half a day, and so on down to one second, walking the whole cache once per step. An entry used within the last second was never removed. Also, `CacheZone.ValidateRRSet` shuffled an A or AAAA set with more than one address and returned before setting `LastUsedOn`, so those answers looked unused however often they were read.
+
+After: an add that takes the count past the limit queues one trim on the thread pool, and adds while it is queued or running queue nothing more. A trim walks the cache once to collect a key per entry (expired first, then stale, then the rest, each by `LastUsedOn`), sorts the keys, and walks again removing every entry at or below the key that brings the count to 90% of the limit. The 10% gap means a trim runs once per 1,000 new entries at the default limit rather than on every add. The same trim runs from the maintenance timer and when the limit is lowered. If the count passes the limit plus a tenth, the add that did it trims on its own thread unless a trim is already running, because on an overloaded server a queued trim waits behind every queued query. So the count stays at or under 110% of the limit, plus whatever is added during one trim that is already running. The first walk also corrects the count where it ran ahead of the cache, which happens when `SetRecords` drops a stale CNAME or CHILD_NS entry without counting it. `ValidateRRSet` now marks every set it returns before it shuffles.
+
+The query path gains one compare against the limit per added entry. The hit and miss runs at 1,000 a second don't move outside run-to-run spread.
+
+Runs were taken on 2026-11-19, repeated until other processes used under 30% of one core during the load, with discarded runs not shown. Each row is the mean of two accepted runs. "Before" is commit be52e1d9; "after" is this change. The 3,000-a-second runs read the cache count once a second through the dashboard stats, which costs the server a little CPU, so their CPU isn't comparable with the earlier tables. "Entries max" is the highest of those once-a-second readings, so it can miss a peak between them, and "entries end" is read after the load.
+
+| Run | Build | Answered/s | Timed out | p50 ms | p99 ms | Server CPU | RSS MiB | Threads max | Entries max | Entries end | Other CPU |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1,000 misses | before | 999.9 | 0 | 0.79 | 11.59 | 100% | 155 | 27 | | | 10% to 30% |
+| 1,000 misses | after | 999.9 | 0 | 0.79 | 12.63 | 102% | 151 | 24 | | | 12% to 16% |
+| 1,000 hits | before | 999.9 | 0 | 0.33 | 3.84 | 66% | 114 | 23 | | | 20% to 22% |
+| 1,000 hits | after | 999.9 | 0 | 0.33 | 3.77 | 66% | 114 | 21 | | | 22% to 29% |
+| 3,000 misses | before | 2842.2 | 4,730 | 5.12 | 501.37 | 199% | 233 | 32 | 76,121 | 76,799 | 15% to 22% |
+| 3,000 misses | after | 2868.0 | 3,957 | 6.61 | 303.73 | 199% | 188 | 28 | 10,222 | 9,223 | 16% to 30% |
+
+At 3,000 misses a second the cache now holds about 10,000 entries instead of 77,000 after 30 seconds, RSS at the end of the load is 45 MiB lower, and p99 drops from 501 to 304 ms. At 1,000 misses a second the before build should end the load holding one entry per miss, about 27,000, since the maintenance timer first runs after the load ends; those runs didn't read the count. The after build trims about once a second there, and its CPU and latency differ from before by less than the spread between two runs of the same build.
+
+A first version that only queued trims read 10,959 in an accepted 3,000-a-second run, at the first crossing of the limit, while the queued trim waited behind queued queries; later readings in that run stayed under 10,100. That is why the add now trims on its own thread past 110%. A discarded run of the final version read 10,974 at the first crossing, under the 11,000 where that starts.
+
+### Commands
+
+From the repo root. The limit is the 10,000 a first start writes, which `DnsPerf` keeps.
+
+```sh
+# With the tree at be52e1d9:
+dotnet publish DnsServerApp/DnsServerApp.csproj -c Release -o /tmp/porter-cache-before
+# With this change:
+dotnet publish DnsServerApp/DnsServerApp.csproj -c Release -o /tmp/porter-cache-after
+dotnet build tools/perf/DnsPerf/DnsPerf.csproj -c Release
+T=tools/perf/DnsPerf/bin/Release/net10.0/DnsPerf.dll
+# Once with A=/tmp/porter-cache-before and once with A=/tmp/porter-cache-after:
+dotnet $T run --app $A/DnsServerApp.dll --qps 1000 --hit-ratio 0.1
+dotnet $T run --app $A/DnsServerApp.dll --qps 1000 --hit-ratio 0.9
+dotnet $T run --app $A/DnsServerApp.dll --qps 3000 --hit-ratio 0.1 --cache-entries --samples
+```

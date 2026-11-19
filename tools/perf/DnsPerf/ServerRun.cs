@@ -30,6 +30,7 @@ internal static class ServerRun
         TimeSpan upstreamDelay = TimeSpan.FromMilliseconds(options.Double("upstream-delay", 0));
         TimeSpan idle = options.Seconds("idle", 10);
         bool printSamples = options.Flag("samples");
+        bool cacheEntries = options.Flag("cache-entries");
 
         int dnsPort = LoopbackPorts.Free();
         int webPort = LoopbackPorts.Free();
@@ -54,11 +55,16 @@ internal static class ServerRun
         DirectoryInfo folder = Directory.CreateTempSubdirectory("porter-perf-");
         try
         {
-            ushort resolutionsPerCore = await WriteConfigAsync(folder.FullName, dns, upstream.EndPoint, perCore);
+            (ushort resolutionsPerCore, long cacheLimit) =
+                await WriteConfigAsync(folder.FullName, dns, upstream.EndPoint, perCore);
 
+            string adminPassword = Guid.NewGuid().ToString("N");
             using ServerProcess server =
-                await ServerProcess.StartAsync(app, folder.FullName, webPort, cancellationToken);
+                await ServerProcess.StartAsync(app, folder.FullName, webPort, adminPassword, cancellationToken);
             using ResourceSampler sampler = new(server.Id);
+            await using CacheEntrySampler? entries = cacheEntries
+                ? await CacheEntrySampler.SignInAsync(webPort, adminPassword, printSamples, cancellationToken)
+                : null;
 
             int warmed = LoadGenerator.Warm(dns, load.HotNames, load.Timeout);
             if (warmed < load.HotNames)
@@ -77,6 +83,7 @@ internal static class ServerRun
             TimeSpan toolCpuBefore = Process.GetCurrentProcess().TotalProcessorTime;
             MachineSample machineBefore = MachineSample.Read();
             using LoadSampling sampling = new(sampler, printSamples);
+            entries?.Start();
 
             // The load window ends with the last query sent, not after the wait for late replies.
             ResourceSample loadEnd = default;
@@ -87,6 +94,7 @@ internal static class ServerRun
                 loadEnd = sampling.Stop();
                 toolCpu = Process.GetCurrentProcess().TotalProcessorTime - toolCpuBefore;
                 machineAfter = MachineSample.Read();
+                entries?.StopAsync().Wait(cancellationToken);
             }
 
             LoadResult result = await Task.Run(
@@ -105,6 +113,12 @@ internal static class ServerRun
             Report.Line($"  load rss end {loadEnd.RssMiB:0.0} MiB, max {sampling.MaxRssMiB:0.0} MiB");
             Report.Line($"  load threads max {sampling.MaxThreads}");
             Report.Line($"  upstream queries {upstream.TotalQueries - upstreamBefore}");
+            if (entries is not null)
+            {
+                long end = await entries.ReadAsync(cancellationToken);
+                Report.Line($"  cache entries end {end}, max sampled {entries.Max}, limit {cacheLimit}");
+            }
+
             double toolSeconds = (loadEnd.Wall - sampling.Start.Wall).TotalSeconds;
             double toolCpuPercent = toolCpu.TotalSeconds / toolSeconds * 100;
             Report.Line($"tool: cpu {toolCpuPercent:0.0}% of one core during load");
@@ -139,9 +153,10 @@ internal static class ServerRun
     /// <summary>
     /// Writes the config a first start would write, then points it at the fake upstream. DNSSEC
     /// validation is off because the fake upstream's answers are unsigned. Returns the resolutions per core
-    /// the config holds, which is the server's default when <paramref name="perCore"/> is null.
+    /// the config holds, which is the server's default when <paramref name="perCore"/> is null, and the
+    /// cache entry limit.
     /// </summary>
-    private static async Task<ushort> WriteConfigAsync(
+    private static async Task<(ushort ResolutionsPerCore, long CacheLimit)> WriteConfigAsync(
         string folder,
         IPEndPoint dns,
         IPEndPoint upstream,
@@ -161,7 +176,7 @@ internal static class ServerRun
             server.MaxConcurrentResolutionsPerCore = value;
 
         server.SaveConfigFile(immediately: true);
-        return server.MaxConcurrentResolutionsPerCore;
+        return (server.MaxConcurrentResolutionsPerCore, server.CacheZoneManager.MaximumEntries);
     }
 
     /// <summary>Samples the server once a second from construction until <see cref="Stop"/>.</summary>

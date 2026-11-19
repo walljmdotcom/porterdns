@@ -23,6 +23,7 @@ using DnsServerCore.Dns.Zones;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -57,6 +58,11 @@ namespace DnsServerCore.Dns.ZoneManagers
         long _maximumEntries;
         long _totalEntries;
 
+        readonly Lock _trimLock = new Lock();
+        readonly TrimWorkItem _trimWorkItem;
+        int _trimQueued;
+        List<long> _evictionKeys; //used only while holding _trimLock
+
         Timer _cacheMaintenanceTimer;
         readonly Lock _cacheMaintenanceTimerLock = new Lock();
         const int CACHE_MAINTENANCE_TIMER_INITIAL_INTEVAL = 1 * 60 * 1000;
@@ -71,6 +77,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             : base(FAILURE_RECORD_TTL, NEGATIVE_RECORD_TTL, MINIMUM_RECORD_TTL, MAXIMUM_RECORD_TTL, SERVE_STALE_TTL, SERVE_STALE_ANSWER_TTL)
         {
             _dnsServer = dnsServer;
+            _trimWorkItem = new TrimWorkItem(this);
 
             _cacheMaintenanceTimer = new Timer(CacheMaintenanceTimerCallback, null, CACHE_MAINTENANCE_TIMER_INITIAL_INTEVAL, Timeout.Infinite);
         }
@@ -141,7 +148,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                         finally
                         {
                             if (addedEntries > 0)
-                                Interlocked.Add(ref _totalEntries, addedEntries);
+                                ApplyLimit(Interlocked.Add(ref _totalEntries, addedEntries));
                         }
                         break;
 
@@ -245,7 +252,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                 });
 
                 if (zone.SetRecords(resourceRecords, _dnsServer.ServeStale))
-                    Interlocked.Increment(ref _totalEntries);
+                    ApplyLimit(Interlocked.Increment(ref _totalEntries));
             }
             else
             {
@@ -287,7 +294,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                 }
 
                 if (addedEntries > 0)
-                    Interlocked.Add(ref _totalEntries, addedEntries);
+                    ApplyLimit(Interlocked.Add(ref _totalEntries, addedEntries));
             }
         }
 
@@ -634,7 +641,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             }
         }
 
-        private int RemoveExpiredRecordsInternal(bool serveStale, long minimumEntriesToRemove)
+        private int RemoveExpiredRecordsInternal(bool serveStale)
         {
             int removedEntries = 0;
 
@@ -644,93 +651,161 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                 if (zone.IsEmpty)
                     _root.TryRemove(zone.Name, out _); //remove empty zone
-
-                if ((minimumEntriesToRemove > 0) && (removedEntries >= minimumEntriesToRemove))
-                    break;
             }
 
-            if (removedEntries > 0)
-            {
-                long totalEntries = Interlocked.Add(ref _totalEntries, -removedEntries);
-                if (totalEntries < 0)
-                    Interlocked.Add(ref _totalEntries, -totalEntries);
-            }
+            SubtractEntries(removedEntries);
 
             return removedEntries;
         }
 
-        private int RemoveLeastUsedRecordsInternal(DateTime cutoff, long minimumEntriesToRemove)
+        private void SubtractEntries(long removedEntries)
         {
+            if (removedEntries < 1)
+                return;
+
+            long totalEntries = Interlocked.Add(ref _totalEntries, -removedEntries);
+            if (totalEntries < 0)
+                Interlocked.Add(ref _totalEntries, -totalEntries);
+        }
+
+        /// <summary>
+        /// Queues a trim once the count passes <see cref="MaximumEntries"/>. Past the limit plus a tenth, the
+        /// caller trims at once unless a trim is already running, so the count passes that margin only by the
+        /// entries added during one trim.
+        /// </summary>
+        private void ApplyLimit(long totalEntries)
+        {
+            long maximumEntries = _maximumEntries;
+            if ((maximumEntries < 1) || (totalEntries <= maximumEntries))
+                return;
+
+            //an overloaded server runs a queued trim only after every work item queued ahead of it
+            if ((totalEntries > maximumEntries + (maximumEntries / 10)) && _trimLock.TryEnter())
+            {
+                try
+                {
+                    TrimToLimit(_dnsServer.ServeStale);
+                }
+                catch (Exception ex)
+                {
+                    _dnsServer.LogManager.Write(ex);
+                }
+                finally
+                {
+                    _trimLock.Exit();
+                }
+
+                return;
+            }
+
+            //one queued trim at a time; adds while one is queued or running leave it to catch up
+            if (Interlocked.CompareExchange(ref _trimQueued, 1, 0) == 0)
+                ThreadPool.UnsafeQueueUserWorkItem(_trimWorkItem, false);
+        }
+
+        private void RunQueuedTrim()
+        {
+            int removedEntries = 0;
+
+            try
+            {
+                lock (_trimLock)
+                {
+                    removedEntries = TrimToLimit(_dnsServer.ServeStale);
+                }
+            }
+            catch (Exception ex)
+            {
+                _dnsServer.LogManager.Write(ex);
+            }
+            finally
+            {
+                Volatile.Write(ref _trimQueued, 0);
+            }
+
+            //adds while this trim ran found it already queued, so check whether they passed the limit again
+            if (removedEntries > 0)
+                ApplyLimit(Volatile.Read(ref _totalEntries));
+        }
+
+        /// <summary>
+        /// When the cache holds more than <see cref="MaximumEntries"/>, removes expired entries, then stale
+        /// ones, then the least recently used, until it holds <see cref="TrimTarget"/>. The caller holds
+        /// <see cref="_trimLock"/>.
+        /// </summary>
+        private int TrimToLimit(bool serveStale)
+        {
+            long maximumEntries = _maximumEntries;
+            if ((maximumEntries < 1) || (Volatile.Read(ref _totalEntries) <= maximumEntries))
+                return 0;
+
+            List<long> keys = _evictionKeys ??= new List<long>();
+            keys.Clear();
+
+            long countBefore = Volatile.Read(ref _totalEntries);
+
+            foreach (CacheZone zone in _root)
+                zone.AddEvictionKeys(keys, serveStale);
+
+            long countAfter = Volatile.Read(ref _totalEntries);
+
+            //the count runs ahead of the cache when SetRecords replaces a stale CNAME or CHILD_NS entry
+            //without counting the removal, or when an entry lands in a zone a trim is removing; adds during
+            //this pass keep the lower of the two counts at or below what the pass saw
+            SubtractEntries(Math.Min(countBefore, countAfter) - keys.Count);
+
+            long totalEntries = Volatile.Read(ref _totalEntries);
+            if ((totalEntries <= maximumEntries) || (keys.Count == 0))
+                return 0;
+
+            int entriesToRemove = (int)Math.Min(totalEntries - TrimTarget(maximumEntries), keys.Count);
+
+            Span<long> sortedKeys = CollectionsMarshal.AsSpan(keys);
+            sortedKeys.Sort();
+            long cutoff = sortedKeys[entriesToRemove - 1];
+
             int removedEntries = 0;
 
             foreach (CacheZone zone in _root)
             {
-                removedEntries += zone.RemoveLeastUsedRecords(cutoff);
+                removedEntries += zone.RemoveEntriesAtOrBelow(cutoff, serveStale);
 
                 if (zone.IsEmpty)
                     _root.TryRemove(zone.Name, out _); //remove empty zone
 
-                if ((minimumEntriesToRemove > 0) && (removedEntries >= minimumEntriesToRemove))
+                if (removedEntries >= entriesToRemove)
                     break;
             }
 
-            if (removedEntries > 0)
-            {
-                long totalEntries = Interlocked.Add(ref _totalEntries, -removedEntries);
-                if (totalEntries < 0)
-                    Interlocked.Add(ref _totalEntries, -totalEntries);
-            }
+            SubtractEntries(removedEntries);
 
             return removedEntries;
+        }
+
+        /// <summary>
+        /// What a trim leaves: 90% of the limit, so the next trim waits for a tenth of the limit in new
+        /// entries rather than running on every add.
+        /// </summary>
+        private static long TrimTarget(long maximumEntries)
+        {
+            return maximumEntries - (maximumEntries / 10);
         }
 
         #endregion
 
         #region public
 
+        /// <summary>
+        /// Removes every expired entry, then trims to the entry limit as an add over the limit would.
+        /// </summary>
         public override int RemoveExpiredRecords()
         {
             bool serveStale = _dnsServer.ServeStale;
-            int totalRemovedEntries;
 
-            //remove expired records/expired stale records
-            totalRemovedEntries = RemoveExpiredRecordsInternal(serveStale, 0);
-
-            if (_maximumEntries < 1)
-                return totalRemovedEntries; //cache limit feature disabled
-
-            //find minimum entries to remove
-            long minimumEntriesToRemove = Volatile.Read(ref _totalEntries) - _maximumEntries;
-            if (minimumEntriesToRemove < 1)
-                return totalRemovedEntries; //no need to remove
-
-            //remove stale records if they exist
-            if (serveStale)
+            lock (_trimLock)
             {
-                int removedEntries = RemoveExpiredRecordsInternal(false, minimumEntriesToRemove);
-
-                totalRemovedEntries += removedEntries;
-                minimumEntriesToRemove -= removedEntries;
+                return RemoveExpiredRecordsInternal(serveStale) + TrimToLimit(serveStale);
             }
-
-            if (minimumEntriesToRemove < 1)
-                return totalRemovedEntries; //task completed
-
-            //remove least recently used records
-            for (int seconds = 86400; seconds > 0; seconds /= 2)
-            {
-                DateTime cutoff = DateTime.UtcNow.AddSeconds(-seconds);
-
-                int removedEntries = RemoveLeastUsedRecordsInternal(cutoff, minimumEntriesToRemove);
-
-                totalRemovedEntries += removedEntries;
-                minimumEntriesToRemove -= removedEntries;
-
-                if (minimumEntriesToRemove < 1)
-                    break; //task completed
-            }
-
-            return totalRemovedEntries;
         }
 
         public void DeleteEDnsClientSubnetData()
@@ -745,12 +820,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                     _root.TryRemove(zone.Name, out _); //remove empty zone
             }
 
-            if (removedEntries > 0)
-            {
-                long totalEntries = Interlocked.Add(ref _totalEntries, -removedEntries);
-                if (totalEntries < 0)
-                    Interlocked.Add(ref _totalEntries, -totalEntries);
-            }
+            SubtractEntries(removedEntries);
         }
 
         public override void Flush()
@@ -767,13 +837,7 @@ namespace DnsServerCore.Dns.ZoneManagers
         {
             if (_root.TryRemoveTree(domain, out _, out int removedEntries))
             {
-                if (removedEntries > 0)
-                {
-                    long totalEntries = Interlocked.Add(ref _totalEntries, -removedEntries);
-                    if (totalEntries < 0)
-                        Interlocked.Add(ref _totalEntries, -totalEntries);
-                }
-
+                SubtractEntries(removedEntries);
                 return true;
             }
 
@@ -1248,6 +1312,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                     throw new ArgumentOutOfRangeException(nameof(MaximumEntries), "Invalid cache maximum entries value. Valid range is 0 and above.");
 
                 _maximumEntries = value;
+                ApplyLimit(Volatile.Read(ref _totalEntries));
             }
         }
 
@@ -1255,5 +1320,20 @@ namespace DnsServerCore.Dns.ZoneManagers
         { get { return _totalEntries; } }
 
         #endregion
+
+        sealed class TrimWorkItem : IThreadPoolWorkItem
+        {
+            readonly CacheZoneManager _cacheZoneManager;
+
+            public TrimWorkItem(CacheZoneManager cacheZoneManager)
+            {
+                _cacheZoneManager = cacheZoneManager;
+            }
+
+            public void Execute()
+            {
+                _cacheZoneManager.RunQueuedTrim();
+            }
+        }
     }
 }

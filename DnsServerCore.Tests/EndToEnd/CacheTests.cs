@@ -132,52 +132,104 @@ public sealed class CacheTests : IClassFixture<CacheTests.Running>
     }
 
     /// <summary>
-    /// Adding entries never checks <see cref="CacheZoneManager.MaximumEntries"/>. The cache's
-    /// maintenance timer, once a minute, calls <see cref="CacheZoneManager.RemoveExpiredRecords"/>,
-    /// which trims back to the limit by dropping entries unused for a day, then half a day, and so on
-    /// down to one second. An entry used within the last second is never dropped.
+    /// An add that takes the cache past <see cref="CacheZoneManager.MaximumEntries"/> starts a trim back
+    /// to 90% of it, without waiting for the maintenance timer, and the count still matches what the
+    /// cache holds afterward.
     /// </summary>
-    /// <remarks>
-    /// The limit is set only around each explicit trim, so the maintenance timer finds no limit to
-    /// apply if it fires while the test runs.
-    /// </remarks>
     [Fact]
-    public async Task EntryLimit_IsOnlyAppliedWhenMaintenanceRuns_RecordsCurrentBehavior()
+    public async Task EntryLimit_IsAppliedAsEntriesAreAdded()
     {
-        const int limit = 5;
-        const int names = 20;
+        const int limit = 100;
+        const int names = 400;
 
         await using LoopbackServer harness = await LoopbackServer.StartAsync();
         CacheZoneManager cache = harness.Server.CacheZoneManager;
+        cache.MaximumEntries = limit;
+        harness.Upstream.AnswerEveryName("198.51.100.14", 300);
         string[] all = [.. Enumerable.Range(1, names).Select(static i => $"burst-{i}.limit.example")];
-        foreach (string name in all)
-            harness.Upstream.SetAddress(name, "198.51.100.14");
 
         await Task.WhenAll(all.Select(name => harness.QueryAsync(name)));
-        Assert.Equal(names, cache.TotalEntries);
+        await DnsRequest.WaitUntilAsync(() => cache.TotalEntries <= limit, "the cache to trim back to its limit");
 
-        foreach (string name in all)
-            Assert.NotNull(cache.Query(DnsRequest.For(name)));
-
-        Assert.Equal(0, TrimTo(cache, limit));
-        Assert.Equal(names, cache.TotalEntries);
-
-        await DnsRequest.WaitUntilAsync(
-            () => all.All(name => UnusedForOverASecond(Assert.Single(CachedRecords(harness, name)))),
-            "every entry to go unused for over a second"
-        );
-
-        Assert.Equal(names - limit, TrimTo(cache, limit));
-        Assert.Equal(limit, cache.TotalEntries);
+        // Entries last used in the same clock tick share a key, so a trim can remove a few past 90%.
+        Assert.InRange(cache.TotalEntries, limit - (limit / 10) - 10, limit);
+        Assert.Equal(cache.TotalEntries, all.Count(name => CachedRecords(harness, name).Count > 0));
     }
 
     /// <summary>
-    /// Reading an answer from the cache marks it used, except an A or AAAA answer with more than one
-    /// address: that path shuffles the addresses and returns before marking. Trimming to the entry
-    /// limit then drops the multi-address answer as unused even though it was just read.
+    /// Once the count is more than a tenth over the limit, the change that put it there trims before it
+    /// returns rather than leaving the trim to the thread pool.
     /// </summary>
     [Fact]
-    public async Task MultiAddressAnswer_IsTrimmedAsUnusedDespiteARecentRead_RecordsCurrentBehavior()
+    public async Task EntryLimit_IsAppliedAtOnceWhenTheCountIsATenthOverIt()
+    {
+        const int names = 30;
+        const int limit = 20;
+
+        await using LoopbackServer harness = await LoopbackServer.StartAsync();
+        CacheZoneManager cache = harness.Server.CacheZoneManager;
+        cache.MaximumEntries = 0;
+        harness.Upstream.AnswerEveryName("198.51.100.29", 300);
+        string[] all = [.. Enumerable.Range(1, names).Select(static i => $"over-{i}.limit.example")];
+        foreach (string name in all)
+            await harness.QueryAsync(name);
+
+        Assert.Equal(names, cache.TotalEntries);
+        cache.MaximumEntries = limit;
+
+        // A trim leaves 90% of the limit, keeping the most recently added.
+        const int kept = limit - (limit / 10);
+        Assert.Equal(kept, cache.TotalEntries);
+        Assert.All(all[..^kept], name => Assert.Empty(CachedRecords(harness, name)));
+        Assert.All(all[^kept..], name => Assert.Single(CachedRecords(harness, name)));
+    }
+
+    /// <summary>
+    /// A trim removes an expired or stale entry before any live one, then live entries least recently
+    /// used first, where a read counts as a use.
+    /// </summary>
+    [Fact]
+    public async Task EntryLimit_RemovesStaleEntriesThenTheLeastRecentlyUsed()
+    {
+        const int limit = 10;
+        const string stale = "stale.order.example";
+        const string added = "added.order.example";
+        string[] live = [.. Enumerable.Range(1, limit - 1).Select(static i => $"live-{i}.order.example")];
+
+        await using LoopbackServer harness = await StartWithOneSecondMinimumTtlAsync();
+        CacheZoneManager cache = harness.Server.CacheZoneManager;
+        cache.MaximumEntries = limit;
+        harness.Upstream.AnswerEveryName("198.51.100.18", 300);
+        harness.Upstream.SetAddress(stale, "198.51.100.19", ttl: 1);
+
+        await harness.QueryAsync(stale);
+        DnsResourceRecord staleRecord = Assert.Single(CachedRecords(harness, stale));
+        await DnsRequest.WaitUntilAsync(() => staleRecord.IsStale, "the short-lived answer to go stale");
+
+        foreach (string name in live)
+            await harness.QueryAsync(name);
+
+        // Read every live entry but the last added, so it becomes the least recently used.
+        foreach (string name in live[..^1])
+            Assert.NotNull(cache.Query(DnsRequest.For(name)));
+
+        Assert.Equal(limit, cache.TotalEntries);
+        await harness.QueryAsync(added);
+        await DnsRequest.WaitUntilAsync(() => cache.TotalEntries < limit, "the add past the limit to trim");
+
+        Assert.Equal(limit - 1, cache.TotalEntries);
+        Assert.Empty(CachedRecords(harness, stale));
+        Assert.Empty(CachedRecords(harness, live[^1]));
+        Assert.All(live[..^1], name => Assert.Single(CachedRecords(harness, name)));
+        Assert.Single(CachedRecords(harness, added));
+    }
+
+    /// <summary>
+    /// Reading an A answer with more than one address marks it used, as reading any other answer does,
+    /// so a trim keeps it over an entry read before it.
+    /// </summary>
+    [Fact]
+    public async Task MultiAddressAnswer_IsKeptByARecentRead()
     {
         const string single = "one.lru.example";
         const string multi = "two.lru.example";
@@ -192,43 +244,168 @@ public sealed class CacheTests : IClassFixture<CacheTests.Running>
             AddressRecord(multi, "198.51.100.17")
         );
 
-        await harness.QueryAsync(single);
         await harness.QueryAsync(multi);
+        await harness.QueryAsync(single);
         Assert.Equal(2, cache.TotalEntries);
-        DnsResourceRecord multiRecord = CachedRecords(harness, multi)[0];
 
-        await DnsRequest.WaitUntilAsync(
-            () => UnusedForOverASecond(multiRecord),
-            "the multi-address answer to go unused for over a second"
-        );
         DnsDatagram multiFromCache = await harness.QueryAsync(multi);
         Assert.Equal(2, multiFromCache.Answer.Count);
         Assert.Equal(1, harness.Upstream.QueriesFor(multi));
 
-        // Read the single-address answer straight from the cache, so the trim follows within the second.
-        Assert.NotNull(cache.Query(DnsRequest.For(single)));
-        Assert.Equal(1, TrimTo(cache, 1));
+        cache.MaximumEntries = 1;
+        await DnsRequest.WaitUntilAsync(() => cache.TotalEntries == 1, "lowering the limit to trim");
 
-        Assert.Single(CachedRecords(harness, single));
-        Assert.Empty(CachedRecords(harness, multi));
+        Assert.Empty(CachedRecords(harness, single));
+        Assert.Equal(2, CachedRecords(harness, multi).Count);
     }
 
-    /// <summary>Runs the cache maintenance trim with the limit set, then turns the limit off again.</summary>
-    private static int TrimTo(CacheZoneManager cache, long limit)
+    public static TheoryData<string> ReadPaths() =>
+        new(
+            "A, one address",
+            "A, two addresses",
+            "AAAA, two addresses",
+            "CNAME to two addresses",
+            "MX exchange with two addresses",
+            "ANY over two addresses and a NODATA"
+        );
+
+    /// <summary>
+    /// Every cache read marks each entry it answers from as used, including the CNAME target, the
+    /// additional addresses of an MX answer, and each set an ANY answer collects. An entry the read
+    /// passes over, such as a NODATA entry under ANY, stays unmarked.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ReadPaths))]
+    public async Task CacheRead_MarksEachEntryItAnswersFrom(string path)
     {
-        cache.MaximumEntries = limit;
-        try
-        {
-            return cache.RemoveExpiredRecords();
-        }
-        finally
-        {
-            cache.MaximumEntries = 0;
-        }
+        ReadPath read = ReadPathFor(path);
+        read.Configure(Upstream);
+        foreach (CacheEntry prime in read.Primes)
+            await _harness.QueryAsync(prime.Name, prime.Type);
+
+        DateTime beforeRead = DateTime.UtcNow;
+        await Task.Delay(20, TestContext.Current.CancellationToken);
+        DnsDatagram? response = Cache.Query(DnsRequest.For(read.Query.Name, read.Query.Type));
+
+        Assert.NotNull(response);
+        Assert.NotEmpty(response.Answer);
+        foreach (CacheEntry entry in read.Marked)
+            Assert.All(CachedSet(entry), record => Assert.True(LastUsedOn(record) > beforeRead, entry.ToString()));
+
+        foreach (CacheEntry entry in read.Unmarked)
+            Assert.All(CachedSet(entry), record => Assert.True(LastUsedOn(record) <= beforeRead, entry.ToString()));
     }
 
-    private static bool UnusedForOverASecond(DnsResourceRecord record) =>
-        record.GetCacheRecordInfo().LastUsedOn < DateTime.UtcNow.AddSeconds(-1.1);
+    private static ReadPath ReadPathFor(string path)
+    {
+        const string one = "one.read.example";
+        const string two = "two.read.example";
+        const string six = "six.read.example";
+        const string alias = "alias.read.example";
+        const string target = "target.read.example";
+        const string mail = "mail.read.example";
+        const string exchange = "mx.mail.read.example";
+        const string any = "any.read.example";
+
+        return path switch
+        {
+            "A, one address" => new(
+                upstream => upstream.SetAddress(one, "198.51.100.20"),
+                [new(one, DnsResourceRecordType.A)],
+                new(one, DnsResourceRecordType.A),
+                [new(one, DnsResourceRecordType.A)],
+                []
+            ),
+            "A, two addresses" => new(
+                upstream => upstream.Set(
+                    two,
+                    DnsResourceRecordType.A,
+                    AddressRecord(two, "198.51.100.21"),
+                    AddressRecord(two, "198.51.100.22")
+                ),
+                [new(two, DnsResourceRecordType.A)],
+                new(two, DnsResourceRecordType.A),
+                [new(two, DnsResourceRecordType.A)],
+                []
+            ),
+            "AAAA, two addresses" => new(
+                upstream => upstream.Set(
+                    six,
+                    DnsResourceRecordType.AAAA,
+                    Ipv6Record(six, "2001:db8::1"),
+                    Ipv6Record(six, "2001:db8::2")
+                ),
+                [new(six, DnsResourceRecordType.AAAA)],
+                new(six, DnsResourceRecordType.AAAA),
+                [new(six, DnsResourceRecordType.AAAA)],
+                []
+            ),
+            // The server asks for the target on its own, so the upstream answers that too.
+            "CNAME to two addresses" => new(
+                upstream =>
+                {
+                    DnsResourceRecord[] addresses =
+                    [
+                        AddressRecord(target, "198.51.100.23"),
+                        AddressRecord(target, "198.51.100.24"),
+                    ];
+                    upstream.Set(
+                        alias,
+                        DnsResourceRecordType.A,
+                        [Record(alias, DnsResourceRecordType.CNAME, new DnsCNAMERecordData(target)), .. addresses]
+                    );
+                    upstream.Set(target, DnsResourceRecordType.A, addresses);
+                },
+                [new(alias, DnsResourceRecordType.A)],
+                new(alias, DnsResourceRecordType.A),
+                [new(alias, DnsResourceRecordType.CNAME), new(target, DnsResourceRecordType.A)],
+                []
+            ),
+            "MX exchange with two addresses" => new(
+                upstream =>
+                {
+                    upstream.Set(
+                        mail,
+                        DnsResourceRecordType.MX,
+                        Record(mail, DnsResourceRecordType.MX, new DnsMXRecordData(10, exchange))
+                    );
+                    upstream.Set(
+                        exchange,
+                        DnsResourceRecordType.A,
+                        AddressRecord(exchange, "198.51.100.25"),
+                        AddressRecord(exchange, "198.51.100.26")
+                    );
+                },
+                [new(exchange, DnsResourceRecordType.A), new(mail, DnsResourceRecordType.MX)],
+                new(mail, DnsResourceRecordType.MX),
+                [new(mail, DnsResourceRecordType.MX), new(exchange, DnsResourceRecordType.A)],
+                []
+            ),
+            "ANY over two addresses and a NODATA" => new(
+                upstream => upstream.Set(
+                    any,
+                    DnsResourceRecordType.A,
+                    AddressRecord(any, "198.51.100.27"),
+                    AddressRecord(any, "198.51.100.28")
+                ),
+                [new(any, DnsResourceRecordType.A), new(any, DnsResourceRecordType.AAAA)],
+                new(any, DnsResourceRecordType.ANY),
+                [new(any, DnsResourceRecordType.A)],
+                [new(any, DnsResourceRecordType.AAAA)]
+            ),
+            _ => throw new ArgumentOutOfRangeException(nameof(path), path, "No such read path."),
+        };
+    }
+
+    /// <summary>The cached set for one name and type, which must hold at least one record.</summary>
+    private List<DnsResourceRecord> CachedSet(CacheEntry entry)
+    {
+        List<DnsResourceRecord> set = CachedRecords(_harness, entry.Name).FindAll(record => record.Type == entry.Type);
+        Assert.NotEmpty(set);
+        return set;
+    }
+
+    private static DateTime LastUsedOn(DnsResourceRecord record) => record.GetCacheRecordInfo().LastUsedOn;
 
     private static async Task<LoopbackServer> StartWithOneSecondMinimumTtlAsync()
     {
@@ -245,7 +422,27 @@ public sealed class CacheTests : IClassFixture<CacheTests.Running>
     }
 
     private static DnsResourceRecord AddressRecord(string name, string address) =>
-        new(name, DnsResourceRecordType.A, DnsClass.IN, 300, new DnsARecordData(IPAddress.Parse(address)));
+        Record(name, DnsResourceRecordType.A, new DnsARecordData(IPAddress.Parse(address)));
+
+    private static DnsResourceRecord Ipv6Record(string name, string address) =>
+        Record(name, DnsResourceRecordType.AAAA, new DnsAAAARecordData(IPAddress.Parse(address)));
+
+    private static DnsResourceRecord Record(string name, DnsResourceRecordType type, DnsResourceRecordData data) =>
+        new(name, type, DnsClass.IN, 300, data);
+
+    private readonly record struct CacheEntry(string Name, DnsResourceRecordType Type);
+
+    /// <summary>
+    /// One way of reading the cache: the upstream answers to set, the queries that fill the cache, the
+    /// cache read itself, and the entries that read must and must not mark as used.
+    /// </summary>
+    private sealed record ReadPath(
+        Action<FakeUpstream> Configure,
+        CacheEntry[] Primes,
+        CacheEntry Query,
+        CacheEntry[] Marked,
+        CacheEntry[] Unmarked
+    );
 
     public sealed class Running : IAsyncLifetime
     {

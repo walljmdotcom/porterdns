@@ -94,10 +94,18 @@ namespace DnsServerCore.Dns.Zones
 
         #region private
 
+        /// <summary>
+        /// Every cache read that answers from an RR set passes through here, so this is the one place that
+        /// marks the set used for least recently used eviction. Any set it returns must be marked first.
+        /// </summary>
         private static IReadOnlyList<DnsResourceRecord> ValidateRRSet(IReadOnlyList<DnsResourceRecord> records, bool serveStale, bool skipSpecialCacheRecord)
         {
-            foreach (DnsResourceRecord record in records)
+            int count = records.Count;
+
+            for (int i = 0; i < count; i++)
             {
+                DnsResourceRecord record = records[i];
+
                 if (record.IsExpired(serveStale))
                     return []; //RR Set is expired
 
@@ -105,25 +113,75 @@ namespace DnsServerCore.Dns.Zones
                     return []; //RR Set is special cache record
             }
 
-            if (records.Count > 1)
-            {
-                switch (records[0].Type)
-                {
-                    case DnsResourceRecordType.A:
-                    case DnsResourceRecordType.AAAA:
-                        List<DnsResourceRecord> newRecords = new List<DnsResourceRecord>(records);
-                        newRecords.Shuffle(); //shuffle records to allow load balancing
-                        return newRecords;
-                }
-            }
-
-            //update last used on
             DateTime utcNow = DateTime.UtcNow;
 
-            foreach (DnsResourceRecord record in records)
-                record.GetCacheRecordInfo().LastUsedOn = utcNow;
+            for (int i = 0; i < count; i++)
+                records[i].GetCacheRecordInfo().LastUsedOn = utcNow;
+
+            if ((count > 1) && records[0].Type is DnsResourceRecordType.A or DnsResourceRecordType.AAAA)
+            {
+                List<DnsResourceRecord> newRecords = new List<DnsResourceRecord>(records);
+                newRecords.Shuffle(); //shuffle records to allow load balancing
+                return newRecords;
+            }
 
             return records;
+        }
+
+        /// <summary>
+        /// Orders RR sets for eviction: expired sets first, then stale ones kept for serve stale, then the
+        /// rest, each group by last use. A lower key is evicted sooner.
+        /// </summary>
+        private static long EvictionKey(IReadOnlyList<DnsResourceRecord> records, bool serveStale)
+        {
+            int count = records.Count;
+            if (count == 0)
+                return long.MinValue;
+
+            bool stale = false;
+
+            for (int i = 0; i < count; i++)
+            {
+                DnsResourceRecord record = records[i];
+
+                if (record.IsExpired(serveStale))
+                    return long.MinValue;
+
+                stale |= record.IsStale;
+            }
+
+            long lastUsedOn = records[0].GetCacheRecordInfo().LastUsedOn.Ticks;
+
+            //every stale key is below zero and every fresh key is zero or above
+            return stale ? lastUsedOn - DateTime.MaxValue.Ticks - 1 : lastUsedOn;
+        }
+
+        private static void AddEvictionKeys(
+            ConcurrentDictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>> entries,
+            List<long> keys,
+            bool serveStale
+        )
+        {
+            foreach (KeyValuePair<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>> entry in entries)
+                keys.Add(EvictionKey(entry.Value, serveStale));
+        }
+
+        private static int RemoveEntriesAtOrBelow(
+            ConcurrentDictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>> entries,
+            long cutoff,
+            bool serveStale
+        )
+        {
+            int removedEntries = 0;
+
+            foreach (KeyValuePair<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>> entry in entries)
+            {
+                //removing the pair, not the key, keeps a set that replaced this one since it was read
+                if ((EvictionKey(entry.Value, serveStale) <= cutoff) && entries.TryRemove(entry))
+                    removedEntries++;
+            }
+
+            return removedEntries;
         }
 
         private static ConcurrentDictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>> ReadEntriesFrom(BinaryReader bR, bool serveStale)
@@ -338,38 +396,37 @@ namespace DnsServerCore.Dns.Zones
             return removedEntries;
         }
 
-        public int RemoveLeastUsedRecords(DateTime cutoff)
+        /// <summary>Adds the eviction key of every entry, ECS entries included, to <paramref name="keys"/>.</summary>
+        public void AddEvictionKeys(List<long> keys, bool serveStale)
+        {
+            ConcurrentDictionary<NetworkAddress, ConcurrentDictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>>> ecsEntries = _ecsEntries;
+            if (ecsEntries is not null)
+            {
+                foreach (KeyValuePair<NetworkAddress, ConcurrentDictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>>> ecsEntry in ecsEntries)
+                    AddEvictionKeys(ecsEntry.Value, keys, serveStale);
+            }
+
+            AddEvictionKeys(_entries, keys, serveStale);
+        }
+
+        /// <summary>Removes every entry whose eviction key is at or below <paramref name="cutoff"/>.</summary>
+        public int RemoveEntriesAtOrBelow(long cutoff, bool serveStale)
         {
             int removedEntries = 0;
 
-            if (_ecsEntries is not null)
+            ConcurrentDictionary<NetworkAddress, ConcurrentDictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>>> ecsEntries = _ecsEntries;
+            if (ecsEntries is not null)
             {
-                foreach (KeyValuePair<NetworkAddress, ConcurrentDictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>>> ecsEntry in _ecsEntries)
+                foreach (KeyValuePair<NetworkAddress, ConcurrentDictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>>> ecsEntry in ecsEntries)
                 {
-                    foreach (KeyValuePair<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>> entry in ecsEntry.Value)
-                    {
-                        if ((entry.Value.Count == 0) || (entry.Value[0].GetCacheRecordInfo().LastUsedOn < cutoff))
-                        {
-                            if (ecsEntry.Value.TryRemove(entry.Key, out _)) //RR Set was last used before cutoff; remove entry
-                                removedEntries++;
-                        }
-                    }
+                    removedEntries += RemoveEntriesAtOrBelow(ecsEntry.Value, cutoff, serveStale);
 
                     if (ecsEntry.Value.IsEmpty)
-                        _ecsEntries.TryRemove(ecsEntry.Key, out _);
+                        ecsEntries.TryRemove(ecsEntry.Key, out _);
                 }
             }
 
-            foreach (KeyValuePair<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>> entry in _entries)
-            {
-                if ((entry.Value.Count == 0) || (entry.Value[0].GetCacheRecordInfo().LastUsedOn < cutoff))
-                {
-                    if (_entries.TryRemove(entry.Key, out _)) //RR Set was last used before cutoff; remove entry
-                        removedEntries++;
-                }
-            }
-
-            return removedEntries;
+            return removedEntries + RemoveEntriesAtOrBelow(_entries, cutoff, serveStale);
         }
 
         public int DeleteEDnsClientSubnetData()
