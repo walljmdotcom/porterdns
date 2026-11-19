@@ -51,13 +51,25 @@ internal sealed class WebServiceHarness : IAsyncDisposable
 
     public DnsWebService WebService { get; }
 
-    public static async Task<WebServiceHarness> StartAsync()
+    public Uri BaseAddress => _http.BaseAddress ?? throw new InvalidOperationException("No base address.");
+
+    /// <summary>The web service's DNS server, which it keeps in a private field.</summary>
+    public DnsServer DnsServer =>
+        typeof(DnsWebService)
+            .GetField("_dnsServer", BindingFlags.NonPublic | BindingFlags.Instance)
+            ?.GetValue(WebService) as DnsServer
+        ?? throw new InvalidOperationException("DnsWebService no longer has a _dnsServer field.");
+
+    /// <param name="configureAuth">
+    /// Changes the auth config before the web service reads it, such as its SSO settings.
+    /// </param>
+    public static async Task<WebServiceHarness> StartAsync(Action<AuthManager>? configureAuth = null)
     {
         for (int attempt = 1; ; attempt++)
         {
             ConfigFolder folder = new();
             int httpPort = LoopbackPorts.Free();
-            await WriteConfigAsync(folder, httpPort, LoopbackPorts.Free());
+            await WriteConfigAsync(folder, httpPort, LoopbackPorts.Free(), configureAuth);
 
             DnsWebService webService = new(false, folder.Path);
             try
@@ -184,7 +196,12 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         _folder.Dispose();
     }
 
-    private static async Task WriteConfigAsync(ConfigFolder folder, int httpPort, int dnsPort)
+    private static async Task WriteConfigAsync(
+        ConfigFolder folder,
+        int httpPort,
+        int dnsPort,
+        Action<AuthManager>? configureAuth
+    )
     {
         await using (LogManager log = new(false, folder.Path))
         {
@@ -193,6 +210,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
             {
                 User admin = auth.GetUser("admin") ?? throw new InvalidOperationException("No default admin.");
                 admin.ChangePassword(AdminPassword);
+                configureAuth?.Invoke(auth);
                 auth.SaveConfigFile(immediately: true);
             }
 

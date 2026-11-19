@@ -9,8 +9,8 @@ namespace DnsServerCore.Tests.Auth;
 
 /// <summary>
 /// What the web service does with the claims of an SSO sign-in its OIDC handler has validated: the
-/// local user a first sign-in creates, and what later sign-ins update. No identity provider runs, so
-/// the OIDC redirects and token validation before this step are not covered.
+/// local user a first sign-in creates, and what later sign-ins update. No identity provider runs here.
+/// The OIDC redirects and token validation before this step are in <see cref="OidcSignInTests"/>.
 /// </summary>
 public sealed class SsoSignInTests : IClassFixture<RunningWebService>
 {

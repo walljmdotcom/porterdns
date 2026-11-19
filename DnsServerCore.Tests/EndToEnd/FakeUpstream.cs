@@ -260,12 +260,15 @@ internal sealed class FakeUpstream : IAsyncDisposable
         string zone = dot < 0 ? name : name[(dot + 1)..];
         uint negativeTtl = NegativeTtl;
 
+        // A question for the root name, such as the root DNSKEY, has no label to hang the server names on.
+        string suffix = zone.Length == 0 ? "" : "." + zone;
+
         return new DnsResourceRecord(
             zone,
             DnsResourceRecordType.SOA,
             DnsClass.IN,
             negativeTtl,
-            new DnsSOARecordData("ns." + zone, "hostmaster." + zone, 1, 3600, 600, 86400, negativeTtl)
+            new DnsSOARecordData("ns" + suffix, "hostmaster" + suffix, 1, 3600, 600, 86400, negativeTtl)
         );
     }
 

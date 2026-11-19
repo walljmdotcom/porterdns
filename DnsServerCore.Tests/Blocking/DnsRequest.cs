@@ -40,18 +40,19 @@ internal static class DnsRequest
     /// Lists load on a thread pool item the caller cannot await, so tests poll for a domain the list
     /// is known to decide.
     /// </summary>
-    public static async Task WaitUntilAsync(Func<Task<bool>> condition, string what)
+    public static async Task WaitUntilAsync(Func<Task<bool>> condition, string what, TimeSpan? timeout = null)
     {
+        TimeSpan limit = timeout ?? TimeSpan.FromSeconds(20);
         Stopwatch elapsed = Stopwatch.StartNew();
         while (!await condition())
         {
-            if (elapsed.Elapsed > TimeSpan.FromSeconds(20))
+            if (elapsed.Elapsed > limit)
                 Assert.Fail("Timed out waiting for " + what);
 
             await Task.Delay(10, TestContext.Current.CancellationToken);
         }
     }
 
-    public static Task WaitUntilAsync(Func<bool> condition, string what) =>
-        WaitUntilAsync(() => Task.FromResult(condition()), what);
+    public static Task WaitUntilAsync(Func<bool> condition, string what, TimeSpan? timeout = null) =>
+        WaitUntilAsync(() => Task.FromResult(condition()), what, timeout);
 }
