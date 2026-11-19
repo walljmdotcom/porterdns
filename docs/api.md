@@ -90,15 +90,15 @@ Every error uses one format, RFC 9457 problem details, as `application/problem+j
 | Status | Codes |
 |---|---|
 | 400 | `bad-request` (malformed JSON or parameters) |
-| 401 | `unauthenticated`, `invalid-credentials` |
-| 403 | `forbidden` (a permission is missing; adds `required { section, flag, zone }`, with `zone` null outside zone grants), `csrf-rejected` |
+| 401 | `unauthenticated`, `invalid-credentials`, `totp-required` |
+| 403 | `forbidden` (a permission is missing; adds `required { section, flag, zone }`, with `zone` null outside zone grants), `csrf-rejected`, `account-disabled` |
 | 404 | `not-found` |
 | 409 | `conflict` (already exists, or the resource changed since it was read), `port-in-use` |
 | 413 | `too-large` |
 | 415 | `unsupported-media-type` |
 | 422 | `validation-failed` |
 | 429 | `locked-out` (adds `retryAfterSeconds`) |
-| 500 | `internal` |
+| 500 | `internal` (adds `at`, the time to look for in the server log) |
 | 503 | `unavailable` (Keycloak unreachable, or the feature is turned off, such as query history) |
 
 ### Pagination and filtering
@@ -141,13 +141,13 @@ An endpoint needs one flag on its section: `view` for `GET`, `modify` for `POST`
 
 - Sessions live on the server. Sign-in sets one cookie, `__Host-porter-session`, holding a random 256-bit ID, with `HttpOnly; Secure; SameSite=Lax; Path=/`. The server stores a SHA-256 hash of the ID with the user, sign-in method, created and last-seen times, address, and user agent. Permissions are read from the user at each request, not stored in the session, so a change takes effect at once. No token reaches page JavaScript. Keycloak's tokens are used once to read the user's claims and then dropped.
 - The cookie is always `Secure`, so the console must be served over HTTPS, by Porter's own TLS or a reverse proxy. Over plain HTTP the browser drops the cookie and sign-in fails. `localhost` is the exception, since browsers treat it as secure.
-- One idle timeout applies to everyone (sign-in settings). Every request except the live stream resets it, so an open tab still times out.
+- One idle timeout applies to everyone (sign-in settings): 30 minutes by default, from 1 minute to 7 days. Every request except the live stream resets it, so an open tab still times out.
 - Sign-in always issues a new ID. Sign-out deletes the server record and clears the cookie. Sessions survive restarts, as they do today.
 - The cookie is `Lax`, not `Strict`, because Keycloak returns the user with a cross-site form POST to `/sso/callback`. A `Strict` cookie set there isn't sent on the redirect that follows, so the first console load would look signed out.
 
 ### CSRF
 
-- Every `POST`, `PUT`, `PATCH`, and `DELETE` authenticated by the cookie must carry an `Origin` header that matches the console's own origin, after trusted-proxy headers. Anything else gets 403 `csrf-rejected`.
+- Every `POST`, `PUT`, `PATCH`, and `DELETE` not carrying an API token must carry an `Origin` header that matches the console's own origin, after trusted-proxy headers. Anything else gets 403 `csrf-rejected`. That includes requests with no session, so a page on another host can't sign the browser in to its own account either.
 - `SameSite=Lax` already keeps the cookie off cross-site POSTs, but `home` isn't a public suffix, so every `*.home` host counts as same-site to the console. The Origin check is what stops a page on another home host.
 - JSON endpoints accept only `application/json`, which a cross-site form can't send, and the API answers no CORS preflight. Upload endpoints rely on the Origin check alone.
 - Requests carrying an API token skip the check, since a header isn't sent by the browser on its own. `GET`s change nothing and need no check.
@@ -177,11 +177,11 @@ sequenceDiagram
     B->>P: GET /api/v1/me
 ```
 
-`/sso/callback` keeps its path because Keycloak has it registered. While both consoles run, the callback gives a `return` under `/console/` the session cookie and anything else the old two-minute `token` cookie.
+`/sso/callback` keeps its path because Keycloak has it registered. While both consoles run, the callback gives a `return` under `/console/` the session cookie and anything else the old two-minute `token` cookie. A failed sign-in that started at `/auth/oidc/start` goes to `/console/#error=` followed by the message.
 
-Local users, the local admin among them, sign in with `POST /auth/local`. Five failures from one address (one /64 for IPv6) lock it out for five minutes, as the engine does today.
+Local users, the local admin among them, sign in with `POST /auth/local`. Five failures from one address (one /64 for IPv6) lock it out for five minutes, as the engine does today; failures through the old API's sign-in count toward the same limit.
 
-PLAN.md phase 4 leaves two sign-in behaviors to Boss: the TOTP reuse window and the returning SSO user with no mapped group. These endpoints don't depend on the answer.
+A TOTP code works once, and only within one 30-second step of now; once a code is used, a code from an earlier step is refused too. When sign-up is limited to mapped users, a returning Keycloak user in no mapped group is refused, as a new one is. Both rules apply to the old console's sign-in as well, since it shares the check.
 
 ## Live stream
 
@@ -216,12 +216,12 @@ These need only a session, or no auth where marked.
 | Method | Path | Purpose and notable fields | Phase | Engine |
 |---|---|---|---|---|
 | GET | `/auth/methods` | No auth. `{ oidc: { enabled, label }, local }` for the login page. | 4 | today |
-| GET | `/auth/oidc/start` | No auth. `return`, a path under the console. 302 to Keycloak; 503 `unavailable` when Keycloak can't be reached. | 4 | today |
+| GET | `/auth/oidc/start` | No auth. `return`, a path under `/console/` (default `/console/`); anything else is 400 `bad-request`. 302 to Keycloak; 503 `unavailable` when Keycloak can't be reached or single sign-on is off. | 4 | today |
 | POST | `/sso/callback` | Outside `/api/v1`: the OIDC handler. Sets the user's groups from the group map, creates the session, sets the cookie, 302 to `return`. | 4 | partial: hands the token to page JavaScript today |
-| POST | `/auth/local` | No auth. `{ username, password, totp }` for any local user. 204 with the cookie. 401 `invalid-credentials` adds `attemptsLeft`; 429 `locked-out`. | 4 | partial: attempts left isn't reported |
+| POST | `/auth/local` | No auth. `{ username, password, totp }` for any local user. 204 with the cookie. 401 `totp-required` when the user has 2FA and `totp` is null, so the login page asks for the code and sends all three again. 401 `invalid-credentials` (wrong password or code) adds `attemptsLeft`; 403 `account-disabled` with the right password; 429 `locked-out`. | 4 | today |
 | POST | `/auth/sign-out` | Deletes the current session, clears the cookie. | 4 | today |
-| GET | `/me` | `username, displayName, type (local, keycloak), groups, permissions, totpEnabled, idleTimeoutSeconds`. `permissions` maps every section to `{ view, modify, delete }`, so the console shows only what the user can use. | 4 | today |
-| PUT | `/me/password` | Local users. `{ currentPassword, newPassword }`. | 4 | today |
+| GET | `/me` | `username, displayName, type (local, keycloak), groups, permissions, totpEnabled, idleTimeoutSeconds`. `permissions` maps every section to `{ view, modify, delete }`, so the console shows only what the user can use; `devices` and `blocking` join with phases 5 and 6. | 4 | today |
+| PUT | `/me/password` | Local users; 422 for a Keycloak user. `{ currentPassword, newPassword }`, with no TOTP code. Signs out your other sessions; your tokens keep working. A wrong current password is 401 `invalid-credentials` and counts toward the lockout. | 4 | today |
 | POST | `/me/totp` | Local users. Starts a 2FA reset: returns a new secret and `otpauth://` URI. The old secret works until confirmed. | 4 | today |
 | POST | `/me/totp/confirm` | `{ code }` switches to the new secret. | 4 | today |
 

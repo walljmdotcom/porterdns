@@ -33,7 +33,7 @@ using TechnitiumLibrary.Security.OTP;
 
 namespace DnsServerCore.Auth
 {
-    sealed class AuthManager : IDisposable
+    sealed partial class AuthManager : IDisposable
     {
         #region variables
 
@@ -98,6 +98,8 @@ namespace DnsServerCore.Auth
                 }
             });
 
+            // Reading sessions needs the idle timeout, so the sign-in settings load first.
+            LoadSignInConfigFile();
             LoadConfigFile();
         }
 
@@ -370,6 +372,8 @@ namespace DnsServerCore.Auth
             File.Move(tmpConfigFile, configFile, true);
 
             _log.Write("DNS Server auth config file was saved: " + configFile);
+
+            SaveSignInConfigFileInternal();
         }
 
         public void SaveConfigFile(bool immediately = false)
@@ -457,7 +461,7 @@ namespace DnsServerCore.Auth
                         for (int i = 0; i < count; i++)
                         {
                             UserSession session = new UserSession(bR, users);
-                            if (!session.HasExpired())
+                            if (!session.HasExpired(_idleTimeoutSeconds))
                                 sessions.TryAdd(session.Token, session);
                         }
                     }
@@ -631,7 +635,7 @@ namespace DnsServerCore.Auth
 
             foreach (KeyValuePair<string, UserSession> session in _sessions)
             {
-                if (session.Value.HasExpired())
+                if (session.Value.HasExpired(_idleTimeoutSeconds))
                     _sessions.TryRemove(session.Key, out _);
                 else
                     activeSessions.Add(session.Value);
@@ -773,67 +777,17 @@ namespace DnsServerCore.Auth
 
         private async Task<User> AuthenticateUserAsync(string username, string password, string totp, IPAddress remoteAddress)
         {
-            IPAddress network = GetClientNetwork(remoteAddress);
+            SignInResult result = await SignInLocalAsync(username, password, totp, remoteAddress, true, CancellationToken.None);
 
-            if (IsNetworkBlocked(network))
-                throw new DnsWebServiceException("Max limit of " + MAX_LOGIN_ATTEMPTS + " attempts exceeded. Access blocked for " + (BLOCK_NETWORK_INTERVAL / 1000) + " seconds.");
-
-            User user = GetUser(username);
-
-            if (user is null)
+            return result.Outcome switch
             {
-                //no such user was found
-                await ThrowAuthFailedExceptionAsync();
-                throw new InvalidOperationException();
-            }
-
-            switch (user.Type)
-            {
-                case UserType.RemoteSSO:
-                case UserType.RemoteLDAP:
-                    //SSO users cannot authenticate locally
-                    await ThrowAuthFailedExceptionAsync();
-                    throw new InvalidOperationException();
-
-                case UserType.Local:
-                default:
-                    //local authentication
-                    if (!user.PasswordHash.Equals(user.GetPasswordHashFor(password), StringComparison.Ordinal))
-                        await ThrowAuthFailedExceptionAsync();
-
-                    //proceed to TOTP
-                    break;
-            }
-
-            if (user.TOTPEnabled)
-            {
-                if (string.IsNullOrEmpty(totp))
-                    throw new TwoFactorAuthRequiredWebServiceException("A time-based one-time password (TOTP) is required for user: " + username);
-
-                Authenticator authenticator = new Authenticator(user.TOTPKeyUri);
-
-                if (!authenticator.IsTOTPValid(totp))
-                    await ThrowAuthFailedExceptionAsync("Invalid time-based one-time password (TOTP) was attempted for user: " + username);
-            }
-
-            ResetFailedLoginAttempts(network);
-
-            if (user.Disabled)
-                throw new DnsWebServiceException("User account is disabled. Please contact your administrator.");
-
-            return user;
-
-            async Task ThrowAuthFailedExceptionAsync(string message = null)
-            {
-                MarkFailedLoginAttempt(network);
-
-                if (HasLoginAttemptExceedLimit(network, MAX_LOGIN_ATTEMPTS))
-                    BlockNetwork(network, BLOCK_NETWORK_INTERVAL);
-
-                await Task.Delay(1000);
-
-                throw new DnsWebServiceException(message ?? "Invalid username or password for user: " + username);
-            }
+                SignInOutcome.SignedIn => result.User,
+                SignInOutcome.LockedOut => throw new DnsWebServiceException("Max limit of " + MAX_LOGIN_ATTEMPTS + " attempts exceeded. Access blocked for " + (BLOCK_NETWORK_INTERVAL / 1000) + " seconds."),
+                SignInOutcome.TotpRequired => throw new TwoFactorAuthRequiredWebServiceException("A time-based one-time password (TOTP) is required for user: " + username),
+                SignInOutcome.InvalidTotp => throw new DnsWebServiceException("Invalid time-based one-time password (TOTP) was attempted for user: " + username),
+                SignInOutcome.Disabled => throw new DnsWebServiceException("User account is disabled. Please contact your administrator."),
+                _ => throw new DnsWebServiceException("Invalid username or password for user: " + username)
+            };
         }
 
         private static IPAddress GetClientNetwork(IPAddress address)
@@ -997,11 +951,12 @@ namespace DnsServerCore.Auth
             _users.TryRemove(oldUsername, out _);
         }
 
-        public async Task<User> ChangePasswordAsync(string username, string password, string totp, IPAddress remoteAddress, string newPassword, int iterations)
+        public async Task<User> ChangePasswordAsync(string username, string password, string totp, IPAddress remoteAddress, string newPassword, int iterations, UserSession currentSession)
         {
             User user = await AuthenticateUserAsync(username, password, totp, remoteAddress);
 
             user.ChangePassword(newPassword, iterations);
+            EndSignedInSessions(user, currentSession);
 
             return user;
         }
@@ -1163,7 +1118,7 @@ namespace DnsServerCore.Auth
 
             foreach (KeyValuePair<string, UserSession> session in _sessions)
             {
-                if (session.Value.User.Equals(user) && !session.Value.HasExpired())
+                if (session.Value.User.Equals(user) && !session.Value.HasExpired(_idleTimeoutSeconds))
                     userSessions.Add(session.Value);
             }
 

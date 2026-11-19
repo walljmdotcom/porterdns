@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -21,15 +22,23 @@ public sealed class PasswordChangeTests : IClassFixture<RunningWebService>
     }
 
     /// <summary>
-    /// Records current behavior: changing the password leaves the user's other sessions signed in, including
-    /// the one that made the change.
+    /// Changing the password signs out the user's other sessions, console ones included, and keeps the one that
+    /// made the change and the user's API tokens.
     /// </summary>
     [Fact]
-    public async Task ChangePassword_TheNewPasswordWorksTheOldOneNoLonger_AndSessionsStay_RecordsCurrentBehavior()
+    public async Task ChangePassword_TheNewPasswordWorksTheOldOneNoLonger_AndOtherSessionsEnd()
     {
         string user = await _web.CreateUserAsync("pw-change");
         string session = await _web.SignInAsync(user);
         string other = await _web.SignInAsync(user);
+        string console = await _web.ConsoleSignInAsync(user);
+        string token = (await _web.CallAsync(
+            "/api/user/createToken",
+            null,
+            ("user", user),
+            ("pass", WebServiceHarness.UserPassword),
+            ("tokenName", "pw-change-script")
+        )).EnsureOk().Token;
 
         (await ChangeAsync(session, WebServiceHarness.UserPassword, NewPassword)).EnsureOk();
 
@@ -37,7 +46,9 @@ public sealed class PasswordChangeTests : IClassFixture<RunningWebService>
         (await _web.LoginAsync(user, WebServiceHarness.UserPassword, client: Client(1)))
             .AssertError("Invalid username or password for user: " + user);
         (await _web.CallAsync("/api/user/session/get", session)).EnsureOk();
-        (await _web.CallAsync("/api/user/session/get", other)).EnsureOk();
+        Assert.Equal("invalid-token", (await _web.CallAsync("/api/user/session/get", other)).Status);
+        (await _web.V1Async(HttpMethod.Get, "me", session: console)).Expect(HttpStatusCode.Unauthorized);
+        (await _web.CallAsync("/api/user/session/get", token)).EnsureOk();
     }
 
     [Fact]

@@ -192,28 +192,61 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
     }
 
     /// <summary>
-    /// Signup for mapped users only is checked when the user is created. A returning user in no mapped
-    /// group still signs in, with only the Everyone group's permissions.
+    /// When signup is for mapped users only, a returning user in no mapped group is refused as a new one is,
+    /// rather than signed in with only the Everyone group. Their groups stay as the last sign-in left them.
     /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NextSignIn_OutsideMappedGroups_IsRefused_WhenSignupIsForMappedUsersOnly(bool allowSignup)
+    {
+        await ConfigureAsync(allowSignup: true, onlyMappedUsers: true);
+        string email = "lost-group-" + allowSignup.ToString().ToLowerInvariant() + "@example.test";
+        Claim subject = new("sub", "sub-" + email);
+        await _web.FinishSsoLoginAsync(subject, new Claim("email", email), new Claim("groups", "dns-admins"));
+        await ConfigureAsync(allowSignup, onlyMappedUsers: true);
+
+        SsoOutcome unmapped = await _web.FinishSsoLoginAsync(
+            subject,
+            new Claim("email", email),
+            new Claim("groups", "not-mapped")
+        );
+        SsoOutcome noGroups = await _web.FinishSsoLoginAsync(subject, new Claim("email", email));
+        SsoOutcome[] outcomes = [unmapped, noGroups];
+
+        foreach (SsoOutcome outcome in outcomes)
+        {
+            Assert.Equal(
+                "SSO authentication succeeded but sign in is restricted only to members of mapped groups. "
+                + "Please contact your administrator.",
+                outcome.Error
+            );
+            Assert.Null(outcome.Token);
+        }
+
+        Assert.Equal(["DNS Administrators"], Groups((await _web.GetUserAsync(email)).EnsureOk().Response));
+    }
+
     [Fact]
-    public async Task NextSignIn_OutsideMappedGroups_StillSignsIn_RecordsCurrentBehavior()
+    public async Task NextSignIn_OutsideMappedGroups_SignsInWithEveryone_WhenSignupIsOpenToAll()
     {
         await ConfigureAsync(allowSignup: true, onlyMappedUsers: true);
         await _web.FinishSsoLoginAsync(
-            new Claim("sub", "sub-lost-group"),
-            new Claim("email", "lost-group@example.test"),
+            new Claim("sub", "sub-open-lost-group"),
+            new Claim("email", "open-lost-group@example.test"),
             new Claim("groups", "dns-admins")
         );
+        await ConfigureAsync(allowSignup: true, onlyMappedUsers: false);
 
         SsoOutcome outcome = await _web.FinishSsoLoginAsync(
-            new Claim("sub", "sub-lost-group"),
-            new Claim("email", "lost-group@example.test"),
+            new Claim("sub", "sub-open-lost-group"),
+            new Claim("email", "open-lost-group@example.test"),
             new Claim("groups", "not-mapped")
         );
 
         Assert.Null(outcome.Error);
         Assert.NotNull(outcome.Token);
-        Assert.Empty(Groups((await _web.GetUserAsync("lost-group@example.test")).EnsureOk().Response));
+        Assert.Empty(Groups((await _web.GetUserAsync("open-lost-group@example.test")).EnsureOk().Response));
     }
 
     [Fact]

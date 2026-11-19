@@ -32,7 +32,15 @@ namespace DnsServerCore.Auth
         Unknown = 0,
         Standard = 1,
         ApiToken = 2,
-        SingleUse = 4
+        SingleUse = 4,
+        Console = 8
+    }
+
+    enum ConsoleSignInMethod : byte
+    {
+        Unknown = 0,
+        Local = 1,
+        Keycloak = 2
     }
 
     class UserSession : IComparable<UserSession>
@@ -46,6 +54,8 @@ namespace DnsServerCore.Auth
         DateTime _lastSeen;
         IPAddress _lastSeenRemoteAddress;
         string _lastSeenUserAgent;
+        readonly DateTime _createdAt;
+        readonly ConsoleSignInMethod _signInMethod;
 
         #endregion
 
@@ -87,11 +97,35 @@ namespace DnsServerCore.Auth
             _user = user;
         }
 
+#nullable enable
+        /// <summary>
+        /// A console session, keyed by the hash of the ID in its cookie so the stored key can't sign anyone in.
+        /// </summary>
+        public UserSession(
+            string tokenHash,
+            User user,
+            ConsoleSignInMethod signInMethod,
+            IPAddress remoteAddress,
+            string? userAgent
+        )
+            : this(UserSessionType.Console, null, user, remoteAddress, userAgent)
+        {
+            if (tokenHash.Length != 64)
+                throw new ArgumentException("A console session key must be 64 hex characters.", nameof(tokenHash));
+
+            _token = tokenHash;
+            _createdAt = _lastSeen;
+            _signInMethod = signInMethod;
+        }
+#nullable restore
+
         public UserSession(BinaryReader bR, IReadOnlyDictionary<string, User> users)
         {
-            switch (bR.ReadByte())
+            int version = bR.ReadByte();
+            switch (version)
             {
                 case 1:
+                case 2:
                     _token = bR.BaseStream.ReadShortString();
                     _type = (UserSessionType)bR.ReadByte();
 
@@ -107,6 +141,12 @@ namespace DnsServerCore.Auth
                     _lastSeenUserAgent = bR.BaseStream.ReadShortString();
                     if (_lastSeenUserAgent.Length == 0)
                         _lastSeenUserAgent = null;
+
+                    if (version >= 2)
+                    {
+                        _createdAt = bR.BaseStream.ReadDateTime();
+                        _signInMethod = (ConsoleSignInMethod)bR.ReadByte();
+                    }
 
                     break;
 
@@ -132,7 +172,10 @@ namespace DnsServerCore.Auth
                 _lastSeenUserAgent = _lastSeenUserAgent.Substring(0, 255);
         }
 
-        public bool HasExpired()
+        /// <param name="consoleIdleTimeoutSeconds">
+        /// The sign-in settings' idle timeout, which console sessions use in place of the user's own timeout.
+        /// </param>
+        public bool HasExpired(int consoleIdleTimeoutSeconds)
         {
             if (_user is null)
                 return true;
@@ -145,6 +188,9 @@ namespace DnsServerCore.Auth
 
                     return _lastSeen.AddSeconds(_user.SessionTimeoutSeconds) < DateTime.UtcNow;
 
+                case UserSessionType.Console:
+                    return _lastSeen.AddSeconds(consoleIdleTimeoutSeconds) < DateTime.UtcNow;
+
                 case UserSessionType.ApiToken:
                     return false;
 
@@ -155,7 +201,10 @@ namespace DnsServerCore.Auth
 
         public void WriteTo(BinaryWriter bW)
         {
-            bW.Write((byte)1);
+            // Only console sessions use version 2, so a config with none still reads in upstream's server.
+            bool isConsole = _type == UserSessionType.Console;
+
+            bW.Write(isConsole ? (byte)2 : (byte)1);
             bW.BaseStream.WriteShortString(_token);
             bW.Write((byte)_type);
 
@@ -172,6 +221,12 @@ namespace DnsServerCore.Auth
                 bW.Write((byte)0);
             else
                 bW.BaseStream.WriteShortString(_lastSeenUserAgent);
+
+            if (isConsole)
+            {
+                bW.BaseStream.WriteDateTime(_createdAt);
+                bW.Write((byte)_signInMethod);
+            }
         }
 
         public int CompareTo(UserSession other)
@@ -203,6 +258,13 @@ namespace DnsServerCore.Auth
 
         public string LastSeenUserAgent
         { get { return _lastSeenUserAgent; } }
+
+        /// <summary>When a console session signed in. Other sessions don't record it.</summary>
+        public DateTime CreatedAt
+        { get { return _createdAt; } }
+
+        public ConsoleSignInMethod SignInMethod
+        { get { return _signInMethod; } }
 
         #endregion
     }

@@ -17,6 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 */
 
+using DnsServerCore.Api;
 using DnsServerCore.Auth;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
@@ -464,7 +465,11 @@ namespace DnsServerCore
                 }
             }
 
-            public async Task SsoLoginFinalizeAsync(HttpContext context, ClaimsPrincipal principal)
+            /// <param name="consoleReturnPath">
+            /// The new console's path to return to, which also signs the user in with a console session. Null for
+            /// the old console, which gets its two-minute token cookie.
+            /// </param>
+            public async Task SsoLoginFinalizeAsync(HttpContext context, ClaimsPrincipal principal, string consoleReturnPath)
             {
                 try
                 {
@@ -478,7 +483,7 @@ namespace DnsServerCore
                     {
                         _dnsWebService._log.Write(remoteEP, "SSO provider did not return name identifier (received claims: " + GetUniqueClaimsList(principal.Claims) + ").");
 
-                        context.Response.Redirect("/#error=" + Uri.EscapeDataString("SSO provider did not return name identifier information. Please contact your administrator."));
+                        context.Response.Redirect(ConsoleSso.ErrorLocation(consoleReturnPath, "SSO provider did not return name identifier information. Please contact your administrator."));
                         return;
                     }
 
@@ -519,39 +524,17 @@ namespace DnsServerCore
                             string userInfo = GetUserInfoString(displayName, username, email);
                             _dnsWebService._log.Write(remoteEP, "SSO authentication succeeded but new user sign up is disabled" + (userInfo.Length == 0 ? "." : " (" + userInfo + ")."));
 
-                            context.Response.Redirect("/#error=" + Uri.EscapeDataString("SSO authentication succeeded but new user sign up is disabled. Please contact your administrator."));
+                            context.Response.Redirect(ConsoleSso.ErrorLocation(consoleReturnPath, "SSO authentication succeeded but new user sign up is disabled. Please contact your administrator."));
                             return;
                         }
 
-                        if (_dnsWebService._authManager.SsoAllowSignupOnlyForMappedUsers)
+                        if (_dnsWebService._authManager.SsoAllowSignupOnlyForMappedUsers && !IsInMappedGroup(remoteGroups))
                         {
-                            bool foundMappedLocalGroup = false;
+                            string userInfo = GetUserInfoString(displayName, username, email);
+                            _dnsWebService._log.Write(remoteEP, "SSO authentication succeeded but new user sign up is restricted only to members of mapped groups" + (userInfo.Length == 0 ? "." : " (" + userInfo + ")."));
 
-                            IReadOnlyDictionary<string, string> ssoGroupMap = _dnsWebService._authManager.SsoGroupMap;
-                            if (ssoGroupMap is not null)
-                            {
-                                foreach (string remoteGroup in remoteGroups)
-                                {
-                                    if (ssoGroupMap.TryGetValue(remoteGroup, out string localGroup))
-                                    {
-                                        Group group = _dnsWebService._authManager.GetGroup(localGroup);
-                                        if (group is not null)
-                                        {
-                                            foundMappedLocalGroup = true;
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (!foundMappedLocalGroup)
-                            {
-                                string userInfo = GetUserInfoString(displayName, username, email);
-                                _dnsWebService._log.Write(remoteEP, "SSO authentication succeeded but new user sign up is restricted only to members of mapped groups" + (userInfo.Length == 0 ? "." : " (" + userInfo + ")."));
-
-                                context.Response.Redirect("/#error=" + Uri.EscapeDataString("SSO authentication succeeded but new user sign up is restricted only to members of mapped groups. Please contact your administrator."));
-                                return;
-                            }
+                            context.Response.Redirect(ConsoleSso.ErrorLocation(consoleReturnPath, "SSO authentication succeeded but new user sign up is restricted only to members of mapped groups. Please contact your administrator."));
+                            return;
                         }
 
                         //find available local username
@@ -567,7 +550,7 @@ namespace DnsServerCore
                             string userInfo = GetUserInfoString(displayName, username, email);
                             _dnsWebService._log.Write(remoteEP, "SSO authentication succeeded but new user sign up failed due to unavailable username" + (userInfo.Length == 0 ? "." : " (" + userInfo + ")."));
 
-                            context.Response.Redirect("/#error=" + Uri.EscapeDataString("SSO authentication succeeded but new user sign up failed due to unavailable username. Please contact your administrator."));
+                            context.Response.Redirect(ConsoleSso.ErrorLocation(consoleReturnPath, "SSO authentication succeeded but new user sign up failed due to unavailable username. Please contact your administrator."));
                             return;
                         }
 
@@ -585,7 +568,16 @@ namespace DnsServerCore
                         {
                             _dnsWebService._log.Write(remoteEP, "[" + user.Username + "] SSO user failed to log in due to disabled local account.");
 
-                            context.Response.Redirect("/#error=" + Uri.EscapeDataString("User account is disabled. Please contact your administrator."));
+                            context.Response.Redirect(ConsoleSso.ErrorLocation(consoleReturnPath, "User account is disabled. Please contact your administrator."));
+                            return;
+                        }
+
+                        //a returning user who left every mapped group is refused like a new one, rather than kept with only Everyone
+                        if (_dnsWebService._authManager.SsoAllowSignupOnlyForMappedUsers && !IsInMappedGroup(remoteGroups))
+                        {
+                            _dnsWebService._log.Write(remoteEP, "[" + user.Username + "] SSO user failed to log in since sign in is restricted only to members of mapped groups.");
+
+                            context.Response.Redirect(ConsoleSso.ErrorLocation(consoleReturnPath, "SSO authentication succeeded but sign in is restricted only to members of mapped groups. Please contact your administrator."));
                             return;
                         }
 
@@ -637,6 +629,18 @@ namespace DnsServerCore
                         }
                     }
 
+                    if (consoleReturnPath is not null)
+                    {
+                        ConsoleSessions.Start(context, _dnsWebService._authManager, user, ConsoleSignInMethod.Keycloak, remoteEP.Address);
+
+                        _dnsWebService._log.Write(remoteEP, "[" + user.Username + "] SSO user signed in to the console.");
+
+                        _dnsWebService._authManager.SaveConfigFile();
+
+                        context.Response.Redirect(consoleReturnPath);
+                        return;
+                    }
+
                     //create session
                     UserSession session = _dnsWebService._authManager.CreateSession(UserSessionType.Standard, null, user, remoteEP.Address, context.Request.Headers.UserAgent);
 
@@ -651,8 +655,23 @@ namespace DnsServerCore
                 {
                     _dnsWebService._log.Write(ex);
 
-                    context.Response.Redirect("/#error=" + Uri.EscapeDataString("An error occurred while logging in with SSO user. Please contact your administrator."));
+                    context.Response.Redirect(ConsoleSso.ErrorLocation(consoleReturnPath, "An error occurred while logging in with SSO user. Please contact your administrator."));
                 }
+            }
+
+            private bool IsInMappedGroup(List<string> remoteGroups)
+            {
+                IReadOnlyDictionary<string, string> ssoGroupMap = _dnsWebService._authManager.SsoGroupMap;
+                if (ssoGroupMap is null)
+                    return false;
+
+                foreach (string remoteGroup in remoteGroups)
+                {
+                    if (ssoGroupMap.TryGetValue(remoteGroup, out string localGroup) && (_dnsWebService._authManager.GetGroup(localGroup) is not null))
+                        return true;
+                }
+
+                return false;
             }
 
             public async Task LoginAsync(HttpContext context, UserSessionType sessionType)
@@ -748,7 +767,7 @@ namespace DnsServerCore
                 string newPassword = request.GetQueryOrForm("newPass");
                 int iterations = request.GetQueryOrForm("iterations", int.Parse, User.DEFAULT_ITERATIONS);
 
-                sessionUser = await _dnsWebService._authManager.ChangePasswordAsync(sessionUser.Username, password, totp, remoteEP.Address, newPassword, iterations);
+                sessionUser = await _dnsWebService._authManager.ChangePasswordAsync(sessionUser.Username, password, totp, remoteEP.Address, newPassword, iterations, context.GetCurrentSession());
 
                 _dnsWebService._log.Write(remoteEP, "[" + sessionUser.Username + "] Password was changed successfully.");
 
@@ -863,7 +882,7 @@ namespace DnsServerCore
 
                 foreach (UserSession activeSession in sessions)
                 {
-                    if (!activeSession.HasExpired())
+                    if (!activeSession.HasExpired(_dnsWebService._authManager.IdleTimeoutSeconds))
                         WriteUserSessionDetails(jsonWriter, activeSession, session);
                 }
 

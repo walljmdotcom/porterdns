@@ -16,6 +16,9 @@ namespace DnsServerCore.Tests.Auth;
 /// </summary>
 public sealed class SessionExpiryTests
 {
+    // Only console sessions read it; these sessions use their user's timeout or none.
+    private const int ConsoleIdleTimeoutSeconds = 60;
+
     [Theory]
     [InlineData(60, 30, false)]
     [InlineData(60, 90, true)]
@@ -25,7 +28,7 @@ public sealed class SessionExpiryTests
     {
         UserSession session = LastSeen(UserSessionType.Standard, TimeSpan.FromSeconds(idleSeconds), timeoutSeconds);
 
-        Assert.Equal(expired, session.HasExpired());
+        Assert.Equal(expired, session.HasExpired(ConsoleIdleTimeoutSeconds));
     }
 
     [Fact]
@@ -33,18 +36,18 @@ public sealed class SessionExpiryTests
     {
         UserSession session = LastSeen(UserSessionType.Standard, TimeSpan.FromDays(3650), timeoutSeconds: 0);
 
-        Assert.False(session.HasExpired());
+        Assert.False(session.HasExpired(ConsoleIdleTimeoutSeconds));
     }
 
     [Fact]
     public void Standard_SeenAgain_IsNoLongerExpired()
     {
         UserSession session = LastSeen(UserSessionType.Standard, TimeSpan.FromSeconds(90), timeoutSeconds: 60);
-        Assert.True(session.HasExpired());
+        Assert.True(session.HasExpired(ConsoleIdleTimeoutSeconds));
 
         session.UpdateLastSeen(IPAddress.Loopback, "porter-tests");
 
-        Assert.False(session.HasExpired());
+        Assert.False(session.HasExpired(ConsoleIdleTimeoutSeconds));
     }
 
     [Fact]
@@ -52,7 +55,7 @@ public sealed class SessionExpiryTests
     {
         UserSession session = LastSeen(UserSessionType.ApiToken, TimeSpan.FromDays(3650), timeoutSeconds: 60);
 
-        Assert.False(session.HasExpired());
+        Assert.False(session.HasExpired(ConsoleIdleTimeoutSeconds));
     }
 
     /// <summary>The web service deletes a single-use token on first use, before it checks expiry.</summary>
@@ -61,7 +64,7 @@ public sealed class SessionExpiryTests
     {
         UserSession session = LastSeen(UserSessionType.SingleUse, TimeSpan.Zero, timeoutSeconds: 60);
 
-        Assert.True(session.HasExpired());
+        Assert.True(session.HasExpired(ConsoleIdleTimeoutSeconds));
     }
 
     [Fact]
@@ -70,7 +73,7 @@ public sealed class SessionExpiryTests
         UserSession session = Read(UserSessionType.ApiToken, "deleted-user", DateTime.UtcNow, []);
 
         Assert.Null(session.User);
-        Assert.True(session.HasExpired());
+        Assert.True(session.HasExpired(ConsoleIdleTimeoutSeconds));
     }
 
     private static UserSession LastSeen(UserSessionType type, TimeSpan idle, int timeoutSeconds)

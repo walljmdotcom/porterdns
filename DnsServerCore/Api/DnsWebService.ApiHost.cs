@@ -1,0 +1,40 @@
+#nullable enable
+
+using System;
+using System.Net;
+using DnsServerCore.Api;
+using DnsServerCore.Auth;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using TechnitiumLibrary.Net;
+
+namespace DnsServerCore;
+
+public sealed partial class DnsWebService : IApiHost
+{
+    /// <summary>
+    /// Adds endpoints to the /api/v1 group when the web service starts, after the API's own. Tests use it to add
+    /// endpoints that exercise the group's filters.
+    /// </summary>
+    internal Action<RouteGroupBuilder>? ConfigureApiV1 { get; set; }
+
+    AuthManager IApiHost.AuthManager => _authManager;
+
+    LogManager IApiHost.Log => _log;
+
+    bool IApiHost.SsoEnabled => _ssoEnabled;
+
+    IPEndPoint IApiHost.GetClientEndPoint(HttpContext context) => GetRemoteEndPoint(context);
+
+    /// <remarks>A Unix socket counts as trusted, as it does for the real-IP header.</remarks>
+    bool IApiHost.IsTrustedProxy(IPAddress? address)
+    {
+        if (address is null)
+            return true;
+
+        if (address.IsIPv4MappedToIPv6)
+            address = address.MapToIPv4();
+
+        return NetworkAccessControl.IsAddressAllowed(address, _webServiceReverseProxyAddresses);
+    }
+}

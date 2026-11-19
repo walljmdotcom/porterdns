@@ -1,0 +1,122 @@
+#nullable enable
+
+using System;
+using System.Threading.Tasks;
+using DnsServerCore.Auth;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+
+namespace DnsServerCore.Api;
+
+/// <summary>
+/// The section an endpoint belongs to, and the flag it needs there. A null flag follows the method: view for GET,
+/// modify for POST, PUT, and PATCH, delete for DELETE. Metadata on an endpoint overrides its group's.
+/// </summary>
+internal sealed record SectionPermission(PermissionSection Section, PermissionFlag? Flag);
+
+internal static class SectionPermissionExtensions
+{
+    /// <summary>Requires the flag the HTTP method implies on <paramref name="section"/>.</summary>
+    public static TBuilder RequireSection<TBuilder>(this TBuilder builder, PermissionSection section)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        _ = ApiSections.NameOf(section);
+        return builder.WithMetadata(new SectionPermission(section, null));
+    }
+
+    /// <summary>Requires <paramref name="flag"/> on <paramref name="section"/> whatever the HTTP method.</summary>
+    public static TBuilder RequirePermission<TBuilder>(
+        this TBuilder builder,
+        PermissionSection section,
+        PermissionFlag flag
+    )
+        where TBuilder : IEndpointConventionBuilder
+    {
+        _ = ApiSections.NameOf(section);
+        _ = ApiSections.NameOf(flag);
+        return builder.WithMetadata(new SectionPermission(section, flag));
+    }
+}
+
+/// <summary>The engine's permission sections and flags under their /api/v1 names.</summary>
+internal static class ApiSections
+{
+    /// <summary>The sections /api/v1 exposes, in the order /me lists them.</summary>
+    public static ReadOnlySpan<PermissionSection> All =>
+        [
+            PermissionSection.Administration,
+            PermissionSection.Apps,
+            PermissionSection.Cache,
+            PermissionSection.Dashboard,
+            PermissionSection.DhcpServer,
+            PermissionSection.DnsClient,
+            PermissionSection.Logs,
+            PermissionSection.Settings,
+            PermissionSection.Zones,
+        ];
+
+    /// <exception cref="ArgumentOutOfRangeException">The section has no /api/v1 name.</exception>
+    public static string NameOf(PermissionSection section) =>
+        section switch
+        {
+            PermissionSection.Administration => "administration",
+            PermissionSection.Apps => "apps",
+            PermissionSection.Cache => "cache",
+            PermissionSection.Dashboard => "dashboard",
+            PermissionSection.DhcpServer => "dhcp",
+            PermissionSection.DnsClient => "dnsClient",
+            PermissionSection.Logs => "logs",
+            PermissionSection.Settings => "settings",
+            PermissionSection.Zones => "zones",
+            _ => throw new ArgumentOutOfRangeException(nameof(section), section, "Not an /api/v1 section."),
+        };
+
+    /// <exception cref="ArgumentOutOfRangeException">Not exactly one of view, modify, and delete.</exception>
+    public static string NameOf(PermissionFlag flag) =>
+        flag switch
+        {
+            PermissionFlag.View => "view",
+            PermissionFlag.Modify => "modify",
+            PermissionFlag.Delete => "delete",
+            _ => throw new ArgumentOutOfRangeException(nameof(flag), flag, "Not a single permission flag."),
+        };
+
+    public static PermissionFlag FlagFor(string method)
+    {
+        if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method))
+            return PermissionFlag.View;
+
+        if (HttpMethods.IsDelete(method))
+            return PermissionFlag.Delete;
+
+        return PermissionFlag.Modify;
+    }
+}
+
+/// <summary>Refuses a request whose user lacks the flag the endpoint's <see cref="SectionPermission"/> names.</summary>
+internal sealed class SectionPermissionFilter : IEndpointFilter
+{
+    private readonly AuthManager _authManager;
+
+    public SectionPermissionFilter(AuthManager authManager)
+    {
+        _authManager = authManager;
+    }
+
+    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        HttpContext httpContext = context.HttpContext;
+        SectionPermission? required = httpContext.GetEndpoint()?.Metadata.GetMetadata<SectionPermission>();
+
+        if (required is not null)
+        {
+            PermissionFlag flag = required.Flag ?? ApiSections.FlagFor(httpContext.Request.Method);
+            UserSession? session = ConsoleSessions.Current(httpContext);
+
+            if ((session is null) || !_authManager.IsPermitted(required.Section, session.User, flag))
+                return ApiProblem.Forbidden(required.Section, flag);
+        }
+
+        return await next(context);
+    }
+}

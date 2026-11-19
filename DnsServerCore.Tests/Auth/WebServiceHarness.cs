@@ -15,6 +15,7 @@ using DnsServerCore.Dns;
 using DnsServerCore.Dns.Zones;
 using DnsServerCore.Tests.EndToEnd;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using TechnitiumLibrary.IO;
 using TechnitiumLibrary.Net;
 using Xunit;
@@ -33,6 +34,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
 {
     public const string AdminPassword = "admin-test-password";
     public const string UserPassword = "user-test-password";
+    public const string ConsoleCookie = "__Host-porter-session";
 
     private const string RealIpHeader = "X-Real-IP";
     private const int TlsPort = 53443;
@@ -46,12 +48,20 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     {
         _folder = folder;
         WebService = webService;
-        _http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{httpPort}/") };
+
+        // Cookies and redirects are handled by hand, so tests see each Set-Cookie and Location as sent.
+        _http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false })
+        {
+            BaseAddress = new Uri($"http://127.0.0.1:{httpPort}/"),
+        };
     }
 
     public DnsWebService WebService { get; }
 
     public Uri BaseAddress => _http.BaseAddress ?? throw new InvalidOperationException("No base address.");
+
+    /// <summary>The scheme, host, and port a browser on the console sends as its Origin.</summary>
+    public string Origin => BaseAddress.GetLeftPart(UriPartial.Authority);
 
     /// <summary>The web service's DNS server, which it keeps in a private field.</summary>
     public DnsServer DnsServer =>
@@ -60,10 +70,21 @@ internal sealed class WebServiceHarness : IAsyncDisposable
             ?.GetValue(WebService) as DnsServer
         ?? throw new InvalidOperationException("DnsWebService no longer has a _dnsServer field.");
 
+    /// <summary>The web service's users, groups, grants, and sessions, which it keeps in a private field.</summary>
+    public AuthManager AuthManager =>
+        typeof(DnsWebService)
+            .GetField("_authManager", BindingFlags.NonPublic | BindingFlags.Instance)
+            ?.GetValue(WebService) as AuthManager
+        ?? throw new InvalidOperationException("DnsWebService no longer has an _authManager field.");
+
     /// <param name="configureAuth">
     /// Changes the auth config before the web service reads it, such as its SSO settings.
     /// </param>
-    public static async Task<WebServiceHarness> StartAsync(Action<AuthManager>? configureAuth = null)
+    /// <param name="configureApi">Adds endpoints to the /api/v1 group, behind the group's filters.</param>
+    public static async Task<WebServiceHarness> StartAsync(
+        Action<AuthManager>? configureAuth = null,
+        Action<RouteGroupBuilder>? configureApi = null
+    )
     {
         for (int attempt = 1; ; attempt++)
         {
@@ -71,7 +92,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
             int httpPort = LoopbackPorts.Free();
             await WriteConfigAsync(folder, httpPort, LoopbackPorts.Free(), configureAuth);
 
-            DnsWebService webService = new(false, folder.Path);
+            DnsWebService webService = new(false, folder.Path) { ConfigureApiV1 = configureApi };
             try
             {
                 await webService.StartAsync(throwIfBindFails: true);
@@ -149,6 +170,23 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         return username;
     }
 
+    /// <summary>Turns on two-factor sign-in for a user and returns the shared secret.</summary>
+    public async Task<string> EnableTwoFactorAsync(string username)
+    {
+        string token = await SignInAsync(username);
+
+        ApiReply init = (await CallAsync("/api/user/2fa/init", token)).EnsureOk();
+        Assert.False(init.Response.GetProperty("totpEnabled").GetBoolean());
+        string secret = Secret(init);
+
+        (await CallAsync("/api/user/2fa/enable", token, ("totp", Totp.At(secret, DateTime.UtcNow)))).EnsureOk();
+        return secret;
+    }
+
+    /// <summary>The secret a 2FA init call handed out.</summary>
+    public static string Secret(ApiReply init) =>
+        init.Response.GetProperty("secret").GetString() ?? throw new InvalidOperationException("No secret.");
+
     public async Task<ApiReply> SetUserAsync(string username, params (string Name, string Value)[] parameters) =>
         await CallAsync("/api/admin/users/set", await AdminTokenAsync(), [("user", username), .. parameters]);
 
@@ -160,7 +198,62 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     /// given claims. That step is private to the web service and has no route of its own, so it is
     /// reached by reflection rather than through a real identity provider.
     /// </summary>
-    public async Task<SsoOutcome> FinishSsoLoginAsync(params Claim[] claims)
+    public Task<SsoOutcome> FinishSsoLoginAsync(params Claim[] claims) => FinishSsoLoginAsync(null, claims);
+
+    /// <summary>
+    /// <see cref="FinishSsoLoginAsync(Claim[])"/> for a sign-in the new console started, which returns to
+    /// <paramref name="returnPath"/> with a console session cookie.
+    /// </summary>
+    public Task<SsoOutcome> FinishConsoleSsoLoginAsync(string returnPath, params Claim[] claims) =>
+        FinishSsoLoginAsync(returnPath, claims);
+
+    /// <summary>
+    /// Signs a local user in to the console through /api/v1/auth/local and returns the session cookie's value.
+    /// </summary>
+    public async Task<string> ConsoleSignInAsync(string username, string password = UserPassword, string? totp = null)
+    {
+        V1Reply reply = await V1Async(HttpMethod.Post, "auth/local", new { username, password, totp });
+        Assert.True(reply.Status == HttpStatusCode.NoContent, reply.ToString());
+        return reply.SessionCookie ?? throw new InvalidOperationException("Sign-in set no session cookie.");
+    }
+
+    /// <summary>
+    /// Sends a request to /api/v1 as the console in a browser would: with the console's Origin, and the session
+    /// cookie when one is given. A body that isn't <see cref="HttpContent"/> is sent as JSON.
+    /// </summary>
+    /// <param name="configure">Changes the request last, such as its Origin, Host, or forwarded headers.</param>
+    public async Task<V1Reply> V1Async(
+        HttpMethod method,
+        string path,
+        object? body = null,
+        string? session = null,
+        IPAddress? client = null,
+        Action<HttpRequestMessage>? configure = null
+    )
+    {
+        using HttpRequestMessage request = new(method, "api/v1/" + path);
+        request.Headers.Add("Origin", Origin);
+
+        request.Content = body switch
+        {
+            null => null,
+            HttpContent content => content,
+            _ => new StringContent(JsonSerializer.Serialize(body, JsonSerializerOptions.Web), null, "application/json"),
+        };
+
+        if (session is not null)
+            request.Headers.Add("Cookie", ConsoleCookie + "=" + session);
+
+        if (client is not null)
+            request.Headers.Add(RealIpHeader, client.ToString());
+
+        configure?.Invoke(request);
+
+        using HttpResponseMessage response = await _http.SendAsync(request, TestContext.Current.CancellationToken);
+        return await V1Reply.ReadAsync(response);
+    }
+
+    private async Task<SsoOutcome> FinishSsoLoginAsync(string? consoleReturnPath, Claim[] claims)
     {
         DefaultHttpContext context = new();
         context.Connection.RemoteIpAddress = IPAddress.Loopback;
@@ -174,16 +267,17 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         MethodInfo finish = authApi.GetType().GetMethod("SsoLoginFinalizeAsync")
             ?? throw new InvalidOperationException("The auth API no longer has SsoLoginFinalizeAsync.");
 
-        if (finish.Invoke(authApi, [context, principal]) is not Task task)
+        if (finish.Invoke(authApi, [context, principal, consoleReturnPath]) is not Task task)
             throw new InvalidOperationException("SsoLoginFinalizeAsync no longer returns a task.");
 
         await task;
 
+        string cookieName = (consoleReturnPath is null ? "token" : ConsoleCookie) + "=";
         string? token = null;
         foreach (string? cookie in context.Response.Headers.SetCookie)
         {
-            if (cookie is not null && cookie.StartsWith("token=", StringComparison.Ordinal))
-                token = cookie[6..].Split(';')[0];
+            if (cookie is not null && cookie.StartsWith(cookieName, StringComparison.Ordinal))
+                token = cookie[cookieName.Length..].Split(';')[0];
         }
 
         return new SsoOutcome(context.Response.Headers.Location.ToString(), token);
@@ -279,15 +373,98 @@ internal readonly record struct ApiReply(JsonElement Root)
     public override string ToString() => Root.GetRawText();
 }
 
-/// <summary>Where an SSO sign-in redirected the browser, and the session token cookie it set, if any.</summary>
+/// <summary>
+/// Where an SSO sign-in redirected the browser, and the session cookie it set, if any: the old console's token, or
+/// the new console's session ID.
+/// </summary>
 internal readonly record struct SsoOutcome(string Location, string? Token)
 {
-    private const string ErrorPrefix = "/#error=";
+    private const string ErrorMarker = "#error=";
 
-    public string? Error =>
-        Location.StartsWith(ErrorPrefix, StringComparison.Ordinal)
-            ? Uri.UnescapeDataString(Location[ErrorPrefix.Length..])
-            : null;
+    public string? Error
+    {
+        get
+        {
+            int marker = Location.IndexOf(ErrorMarker, StringComparison.Ordinal);
+            return marker < 0 ? null : Uri.UnescapeDataString(Location[(marker + ErrorMarker.Length)..]);
+        }
+    }
+}
+
+/// <summary>An /api/v1 response: status, headers, Set-Cookie lines, and the JSON body when there is one.</summary>
+internal sealed record V1Reply(
+    HttpStatusCode Status,
+    string? ContentType,
+    IReadOnlyDictionary<string, string[]> Headers,
+    IReadOnlyList<string> SetCookies,
+    JsonElement? Body
+)
+{
+    public static async Task<V1Reply> ReadAsync(HttpResponseMessage response)
+    {
+        Dictionary<string, string[]> headers = new(StringComparer.OrdinalIgnoreCase);
+        foreach (KeyValuePair<string, IEnumerable<string>> header in response.Headers.Concat(response.Content.Headers))
+            headers[header.Key] = [.. header.Value];
+
+        string text = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        JsonElement? body = null;
+        if (text.Length > 0)
+        {
+            using JsonDocument document = JsonDocument.Parse(text);
+            body = document.RootElement.Clone();
+        }
+
+        return new V1Reply(
+            response.StatusCode,
+            response.Content.Headers.ContentType?.ToString(),
+            headers,
+            headers.TryGetValue("Set-Cookie", out string[]? cookies) ? cookies : [],
+            body
+        );
+    }
+
+    public JsonElement Json => Body ?? throw new InvalidOperationException("The response has no body.");
+
+    /// <summary>The problem code of an error response.</summary>
+    public string? Code => Json.GetProperty("code").GetString();
+
+    /// <summary>The Set-Cookie line for the console session cookie, if the response set or cleared it.</summary>
+    public string? SessionSetCookie =>
+        SetCookies.LastOrDefault(static cookie =>
+            cookie.StartsWith(WebServiceHarness.ConsoleCookie + "=", StringComparison.Ordinal)
+        );
+
+    /// <summary>The session cookie's new value, or null when the response didn't set one or cleared it.</summary>
+    public string? SessionCookie
+    {
+        get
+        {
+            string? line = SessionSetCookie;
+            if (line is null)
+                return null;
+
+            string value = line[(WebServiceHarness.ConsoleCookie.Length + 1)..].Split(';')[0];
+            return value.Length == 0 ? null : value;
+        }
+    }
+
+    public string? Header(string name) => Headers.TryGetValue(name, out string[]? values) ? values[0] : null;
+
+    /// <summary>Asserts the status and, for an error, the problem code and that its status field matches.</summary>
+    public V1Reply Expect(HttpStatusCode status, string? code = null)
+    {
+        Assert.True(Status == status, ToString());
+
+        if (code is not null)
+        {
+            Assert.Equal(code, Code);
+            Assert.Equal((int)status, Json.GetProperty("status").GetInt32());
+        }
+
+        return this;
+    }
+
+    public override string ToString() => $"{(int)Status} {Body?.GetRawText()}";
 }
 
 /// <summary>A running web service shared by the tests in one class.</summary>

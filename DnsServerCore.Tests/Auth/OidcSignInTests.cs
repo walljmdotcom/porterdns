@@ -151,7 +151,7 @@ public sealed class OidcSignInTests : IClassFixture<OidcSignInTests.Running>
         Assert.Equal("/#error=" + error, response.Headers.Location?.OriginalString);
     }
 
-    private static void Configure(AuthManager auth, Uri authority)
+    internal static void Configure(AuthManager auth, Uri authority)
     {
         auth.SsoEnabled = true;
         auth.SsoAuthority = authority;
@@ -161,7 +161,7 @@ public sealed class OidcSignInTests : IClassFixture<OidcSignInTests.Running>
         auth.SsoAllowSignupOnlyForMappedUsers = false;
     }
 
-    private readonly record struct Challenge(Uri Location, Dictionary<string, StringValues> Query)
+    internal readonly record struct Challenge(Uri Location, Dictionary<string, StringValues> Query)
     {
         public string State => Query["state"].ToString();
 
@@ -172,7 +172,7 @@ public sealed class OidcSignInTests : IClassFixture<OidcSignInTests.Running>
     /// An HTTP client that follows no redirects and keeps cookies itself. The OIDC cookies are marked Secure,
     /// which a cookie container would not send over plain HTTP.
     /// </summary>
-    private sealed class Browser : IDisposable
+    internal sealed class Browser : IDisposable
     {
         private readonly HttpClient _http;
         private readonly Dictionary<string, string> _cookies = new(StringComparer.Ordinal);
@@ -187,9 +187,10 @@ public sealed class OidcSignInTests : IClassFixture<OidcSignInTests.Running>
 
         public IEnumerable<string> CookieNames => _cookies.Keys;
 
-        public async Task<Challenge> StartAsync()
+        /// <param name="path">Where sign-in starts: the old console's /sso/login, or the new API's start.</param>
+        public async Task<Challenge> StartAsync(string path = "/sso/login")
         {
-            HttpResponseMessage response = await GetAsync("/sso/login");
+            HttpResponseMessage response = await GetAsync(path);
             Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
 
             Uri location = response.Headers.Location ?? throw new InvalidOperationException("No redirect.");

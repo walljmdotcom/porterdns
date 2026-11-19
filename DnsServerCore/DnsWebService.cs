@@ -17,6 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 */
 
+using DnsServerCore.Api;
 using DnsServerCore.Auth;
 using DnsServerCore.Dhcp;
 using DnsServerCore.Dns;
@@ -32,6 +33,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.ResponseCompression;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection;
@@ -660,6 +662,11 @@ namespace DnsServerCore
 
                     if (File.Exists(authConfigFile))
                         backupZip.CreateEntryFromFile(authConfigFile, "auth.config");
+
+                    string signInConfigFile = Path.Combine(_configFolder, "signin.config");
+
+                    if (File.Exists(signInConfigFile))
+                        backupZip.CreateEntryFromFile(signInConfigFile, "signin.config");
                 }
 
                 if (webServiceSettings)
@@ -888,6 +895,15 @@ namespace DnsServerCore
                             await using (Stream stream = entry.Open())
                             {
                                 _authManager.LoadConfig(stream, out _, implantSession);
+                            }
+                        }
+
+                        ZipArchiveEntry signInEntry = backupZip.GetEntry("signin.config");
+                        if (signInEntry is not null)
+                        {
+                            await using (Stream stream = signInEntry.Open())
+                            {
+                                _authManager.LoadSignInConfig(stream);
                             }
                         }
                     }
@@ -1465,21 +1481,29 @@ namespace DnsServerCore
 
                             context.Options.GetClaimsFromUserInfoEndpoint = !string.IsNullOrEmpty(configuration.UserInfoEndpoint);
                         },
+                        OnMessageReceived = delegate (Microsoft.AspNetCore.Authentication.OpenIdConnect.MessageReceivedContext context)
+                        {
+                            ConsoleSso.RememberReturnPath(context.HttpContext, context.Properties);
+
+                            return Task.CompletedTask;
+                        },
                         OnTicketReceived = async delegate (TicketReceivedContext context)
                         {
                             context.HandleResponse();
 
+                            string consoleReturnPath = ConsoleSso.ReturnPathOf(context.Properties);
+
                             if ((context.Principal is null) || (context.Principal.Identity is null) || !context.Principal.Identity.IsAuthenticated)
-                                context.Response.Redirect("/#error=" + Uri.EscapeDataString("SSO authentication failed. Please try again."));
+                                context.Response.Redirect(ConsoleSso.ErrorLocation(consoleReturnPath, "SSO authentication failed. Please try again."));
                             else
-                                await _authApi.SsoLoginFinalizeAsync(context.HttpContext, context.Principal);
+                                await _authApi.SsoLoginFinalizeAsync(context.HttpContext, context.Principal, consoleReturnPath);
                         },
                         OnAuthenticationFailed = delegate (AuthenticationFailedContext context)
                         {
                             _log.Write(GetRemoteEndPoint(context.HttpContext), context.Exception);
 
                             context.HandleResponse();
-                            context.Response.Redirect("/#error=" + Uri.EscapeDataString("SSO authentication failed. Please try again."));
+                            context.Response.Redirect(ConsoleSso.ErrorLocation(ConsoleSso.RememberedReturnPath(context.HttpContext), "SSO authentication failed. Please try again."));
 
                             return Task.CompletedTask;
                         },
@@ -1489,7 +1513,7 @@ namespace DnsServerCore
                                 _log.Write(GetRemoteEndPoint(context.HttpContext), context.Failure);
 
                             context.HandleResponse();
-                            context.Response.Redirect("/#error=" + Uri.EscapeDataString("SSO remote failure. Please contact your administrator."));
+                            context.Response.Redirect(ConsoleSso.ErrorLocation(ConsoleSso.ReturnPathOf(context.Properties) ?? ConsoleSso.RememberedReturnPath(context.HttpContext), "SSO remote failure. Please contact your administrator."));
 
                             return Task.CompletedTask;
                         }
@@ -1773,6 +1797,10 @@ namespace DnsServerCore
 
             _webService.UseRouting();
 
+            //new api
+            RouteGroupBuilder apiV1 = ApiV1.Map(_webService, this);
+            ConfigureApiV1?.Invoke(apiV1);
+
             //status
             _webService.MapGetAndPost("/api/status", _authApi.StatusAsync);
 
@@ -1944,6 +1972,13 @@ namespace DnsServerCore
         {
             HttpRequest request = context.Request;
 
+            //the new api does its own auth, errors, and json
+            if (ApiV1.IsApiV1Path(request.Path))
+            {
+                await next(context);
+                return;
+            }
+
             bool needsJsonResponseObject;
 
             switch (request.Path)
@@ -2080,7 +2115,11 @@ namespace DnsServerCore
             exceptionHandlerApp.Run(async delegate (HttpContext context)
             {
                 IExceptionHandlerPathFeature exceptionHandlerPathFeature = context.Features.Get<IExceptionHandlerPathFeature>();
-                if (exceptionHandlerPathFeature.Path.StartsWith("/api/", StringComparison.Ordinal))
+                if (ApiV1.IsApiV1Path(exceptionHandlerPathFeature.Path))
+                {
+                    await ApiV1.WriteUnhandledAsync(context, this, exceptionHandlerPathFeature.Error);
+                }
+                else if (exceptionHandlerPathFeature.Path.StartsWith("/api/", StringComparison.Ordinal))
                 {
                     Exception ex = exceptionHandlerPathFeature.Error;
 
@@ -2153,8 +2192,8 @@ namespace DnsServerCore
             HttpRequest request = context.Request;
 
             session = _authManager.GetSession(GetAuthorizationToken(request));
-            if ((session is null) || session.User.Disabled)
-                return false;
+            if ((session is null) || (session.Type == UserSessionType.Console) || session.User.Disabled)
+                return false; //console sessions are keyed by a hash that must not work as a token
 
             if (session.Type == UserSessionType.SingleUse)
             {
@@ -2163,7 +2202,7 @@ namespace DnsServerCore
             }
             else
             {
-                if (session.HasExpired())
+                if (session.HasExpired(_authManager.IdleTimeoutSeconds))
                 {
                     _authManager.DeleteSession(session.Token);
                     _authManager.SaveConfigFile();

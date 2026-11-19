@@ -1,0 +1,105 @@
+#nullable enable
+
+using System;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+
+namespace DnsServerCore.Api;
+
+/// <summary>
+/// The /api/v1 route group. Its filters run for every endpoint in it, in order: errors become problem responses,
+/// state-changing requests pass the CSRF Origin check, the console session is read and required unless the
+/// endpoint allows anonymous calls, and the endpoint's section permission is checked.
+/// </summary>
+internal static class ApiV1
+{
+    public const string Prefix = "/api/v1";
+
+    public static bool IsApiV1Path(PathString path) => path.StartsWithSegments(Prefix);
+
+    public static RouteGroupBuilder Map(IEndpointRouteBuilder routes, IApiHost host)
+    {
+        RouteGroupBuilder api = routes.MapGroup(Prefix);
+
+        api.AddEndpointFilter(new ApiErrorFilter(host));
+        api.AddEndpointFilter(new CsrfOriginFilter(host));
+        api.AddEndpointFilter(new ConsoleSessionFilter(host));
+        api.AddEndpointFilter(new SectionPermissionFilter(host.AuthManager));
+
+        AuthEndpoints.Map(api, host);
+        MeEndpoints.Map(api, host);
+
+        // Without the explicit catch-all, a path ending in a file name would reach the old API's fallback.
+        api.MapFallback("{*path}", static () => ApiProblem.NotFound()).AllowAnonymous();
+
+        return api;
+    }
+
+    /// <summary>
+    /// Writes the 500 for an exception nothing else handled, after logging it. The response says when it happened,
+    /// never what.
+    /// </summary>
+    public static Task WriteUnhandledAsync(HttpContext context, IApiHost host, Exception exception)
+    {
+        DateTime at = DateTime.UtcNow;
+        host.Log.Write(
+            host.GetClientEndPoint(context),
+            "Unhandled error at " + ApiJson.FormatTimestamp(at) + " in " + context.Request.Method + " "
+            + context.Request.Path,
+            exception
+        );
+
+        if (context.Response.HasStarted)
+        {
+            context.Abort();
+            return Task.CompletedTask;
+        }
+
+        // Drops whatever the failed request had set, such as a session cookie.
+        context.Response.Clear();
+        return ApiProblem.Internal(at).ExecuteAsync(context);
+    }
+}
+
+/// <summary>Turns what an endpoint throws into a problem response, and keeps every response out of caches.</summary>
+internal sealed class ApiErrorFilter : IEndpointFilter
+{
+    private readonly IApiHost _host;
+
+    public ApiErrorFilter(IApiHost host)
+    {
+        _host = host;
+    }
+
+    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        HttpContext httpContext = context.HttpContext;
+        httpContext.Response.Headers.CacheControl = "no-store";
+
+        try
+        {
+            return await next(context);
+        }
+        catch (ApiProblemException ex)
+        {
+            return ex.Problem;
+        }
+        catch (BadHttpRequestException ex)
+        {
+            return ex.StatusCode == StatusCodes.Status413PayloadTooLarge
+                ? ApiProblem.TooLarge()
+                : ApiProblem.BadRequest("The request couldn't be read.");
+        }
+        catch (OperationCanceledException) when (httpContext.RequestAborted.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            await ApiV1.WriteUnhandledAsync(httpContext, _host, ex);
+            return Results.Empty;
+        }
+    }
+}
