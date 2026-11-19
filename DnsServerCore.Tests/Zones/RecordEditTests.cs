@@ -265,9 +265,10 @@ public sealed class RecordEditTests
         zones.SetRecord(Zone, expiring);
         uint serial = SerialOf(server);
 
+        // The expiry timer removes the record first and bumps the serial after, so wait for both.
         await DnsRequest.WaitUntilAsync(
-            () => zones.GetRecords(Zone, Name, DnsResourceRecordType.A).Count == 0,
-            "the expiring record to be deleted"
+            () => zones.GetRecords(Zone, Name, DnsResourceRecordType.A).Count == 0 && SerialOf(server) != serial,
+            "the expiring record to be deleted and the serial to change"
         );
 
         Assert.Single(zones.GetRecords(Zone, "kept." + Zone, DnsResourceRecordType.A));
