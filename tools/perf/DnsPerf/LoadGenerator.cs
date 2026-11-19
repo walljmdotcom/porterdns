@@ -1,0 +1,290 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+
+namespace DnsPerf;
+
+internal sealed record LoadOptions(
+    IPEndPoint Server,
+    int QueriesPerSecond,
+    TimeSpan Duration,
+    double HitRatio,
+    int HotNames,
+    TimeSpan Timeout,
+    int Sockets
+);
+
+internal sealed record LoadResult(
+    long Sent,
+    long Answered,
+    long TimedOut,
+    long[] ResponseCodes,
+    double[] SortedLatenciesMs,
+    TimeSpan SendTime
+)
+{
+    public double Percentile(double fraction) =>
+        SortedLatenciesMs.Length == 0
+            ? double.NaN
+            : SortedLatenciesMs[Math.Min(SortedLatenciesMs.Length - 1, (int)(fraction * SortedLatenciesMs.Length))];
+}
+
+/// <summary>
+/// Sends UDP A queries at a fixed rate whether or not earlier ones were answered, so a slow server
+/// shows up as latency and timeouts rather than as a lower send rate. A hit is one of a small set of
+/// names asked for before the run starts; a miss is a name never asked for before.
+/// </summary>
+internal static class LoadGenerator
+{
+    public const string Zone = "perf.example";
+
+    private const int MaxPacket = 512;
+
+    /// <summary>Asks for each hot name once, so later queries for them are cache hits.</summary>
+    public static int Warm(IPEndPoint server, int hotNames, TimeSpan timeout)
+    {
+        using Socket socket = Connect(server);
+        socket.ReceiveTimeout = (int)timeout.TotalMilliseconds;
+        Span<byte> query = stackalloc byte[MaxPacket];
+        Span<byte> reply = stackalloc byte[MaxPacket];
+        int answered = 0;
+
+        for (int i = 0; i < hotNames; i++)
+        {
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                ushort id = (ushort)Random.Shared.Next(ushort.MaxValue + 1);
+                int length = WriteQuery(query, id, HotName(i));
+                socket.Send(query[..length]);
+
+                if (TryReceive(socket, reply, out int received) && received >= 12 && ReadId(reply) == id)
+                {
+                    answered++;
+                    break;
+                }
+            }
+        }
+
+        return answered;
+    }
+
+    /// <param name="options">What to send, where, and for how long.</param>
+    /// <param name="sendFinished">Called when the last query is sent, before waiting out the timeout.</param>
+    /// <param name="cancellationToken">Stops sending early.</param>
+    public static LoadResult Run(LoadOptions options, Action? sendFinished, CancellationToken cancellationToken)
+    {
+        string runTag = Convert.ToHexString(BitConverter.GetBytes(Random.Shared.Next())).ToLowerInvariant();
+        string[] hot = new string[options.HotNames];
+        for (int i = 0; i < hot.Length; i++)
+            hot[i] = HotName(i);
+
+        Lane[] lanes = new Lane[options.Sockets];
+        for (int i = 0; i < lanes.Length; i++)
+            lanes[i] = new Lane(Connect(options.Server));
+
+        using CancellationTokenSource stopReceiving = new();
+        Thread[] receivers = new Thread[lanes.Length];
+        for (int i = 0; i < lanes.Length; i++)
+        {
+            Lane lane = lanes[i];
+            receivers[i] = new Thread(() => lane.Receive(stopReceiving.Token)) { IsBackground = true };
+            receivers[i].Start();
+        }
+
+        Span<byte> query = stackalloc byte[MaxPacket];
+        Stopwatch clock = Stopwatch.StartNew();
+        long sent = 0;
+        long misses = 0;
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            TimeSpan elapsed = clock.Elapsed;
+            if (elapsed >= options.Duration)
+                break;
+
+            long due = (long)(elapsed.TotalSeconds * options.QueriesPerSecond);
+            for (; sent < due; sent++)
+            {
+                string name = Random.Shared.NextDouble() < options.HitRatio
+                    ? hot[Random.Shared.Next(hot.Length)]
+                    : $"m{misses++}-{runTag}.{Zone}";
+
+                lanes[sent % lanes.Length].Send(query, name);
+            }
+
+            Thread.Sleep(1);
+        }
+
+        TimeSpan sendTime = clock.Elapsed;
+        sendFinished?.Invoke();
+
+        // Replies still on their way get the full timeout before being counted as lost.
+        Thread.Sleep(options.Timeout);
+        stopReceiving.Cancel();
+        foreach (Thread receiver in receivers)
+            receiver.Join();
+
+        long answered = 0;
+        long timedOut = 0;
+        long[] codes = new long[16];
+        List<double> latencies = [];
+        long timeoutTicks = (long)(options.Timeout.TotalSeconds * Stopwatch.Frequency);
+
+        foreach (Lane lane in lanes)
+        {
+            timedOut += lane.Unanswered() + lane.Late(timeoutTicks);
+            foreach ((long ticks, int code) in lane.Replies)
+            {
+                if (ticks > timeoutTicks)
+                    continue;
+
+                answered++;
+                codes[code]++;
+                latencies.Add(ticks * 1000.0 / Stopwatch.Frequency);
+            }
+
+            lane.Dispose();
+        }
+
+        double[] sorted = [.. latencies];
+        Array.Sort(sorted);
+        return new LoadResult(sent, answered, timedOut, codes, sorted, sendTime);
+    }
+
+    private static string HotName(int index) => $"h{index}.{Zone}";
+
+    private static Socket Connect(IPEndPoint server)
+    {
+        Socket socket = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        socket.Connect(server);
+        return socket;
+    }
+
+    private static bool TryReceive(Socket socket, Span<byte> buffer, out int received)
+    {
+        try
+        {
+            received = socket.Receive(buffer);
+            return true;
+        }
+        catch (SocketException)
+        {
+            received = 0;
+            return false;
+        }
+    }
+
+    private static ushort ReadId(ReadOnlySpan<byte> packet) => BinaryPrimitives.ReadUInt16BigEndian(packet);
+
+    /// <summary>Writes a query with recursion desired and no EDNS, and returns its length.</summary>
+    private static int WriteQuery(Span<byte> buffer, ushort id, string name)
+    {
+        BinaryPrimitives.WriteUInt16BigEndian(buffer, id);
+        BinaryPrimitives.WriteUInt16BigEndian(buffer[2..], 0x0100);
+        BinaryPrimitives.WriteUInt16BigEndian(buffer[4..], 1);
+        buffer[6..12].Clear();
+
+        int offset = 12;
+        foreach (Range label in name.AsSpan().Split('.'))
+        {
+            int written = Encoding.ASCII.GetBytes(name.AsSpan()[label], buffer[(offset + 1)..]);
+            buffer[offset] = (byte)written;
+            offset += 1 + written;
+        }
+
+        buffer[offset++] = 0;
+        BinaryPrimitives.WriteUInt16BigEndian(buffer[offset..], 1);
+        BinaryPrimitives.WriteUInt16BigEndian(buffer[(offset + 2)..], 1);
+        return offset + 4;
+    }
+
+    /// <summary>
+    /// One client socket. Each query's send time sits in the slot for its ID until the reply clears it,
+    /// so a slot still set at the end is a query that was never answered.
+    /// </summary>
+    private sealed class Lane : IDisposable
+    {
+        private readonly Socket _socket;
+        private readonly long[] _sentAt = new long[ushort.MaxValue + 1];
+        private long _overwritten;
+        private ushort _nextId;
+
+        public Lane(Socket socket)
+        {
+            _socket = socket;
+        }
+
+        public List<(long Ticks, int Code)> Replies { get; } = [];
+
+        public void Send(Span<byte> buffer, string name)
+        {
+            ushort id = _nextId++;
+            int length = WriteQuery(buffer, id, name);
+
+            // A slot still set when its ID comes round again belongs to a query that was never answered.
+            if (Interlocked.Exchange(ref _sentAt[id], Stopwatch.GetTimestamp()) != 0)
+                _overwritten++;
+
+            try
+            {
+                _socket.Send(buffer[..length]);
+            }
+            catch (SocketException)
+            {
+                // Linux reports an earlier ICMP error on the next send. The slot stays set, so the
+                // query counts as unanswered.
+            }
+        }
+
+        public void Receive(CancellationToken cancellationToken)
+        {
+            _socket.ReceiveTimeout = 200;
+            byte[] buffer = new byte[MaxPacket];
+
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                if (!TryReceive(_socket, buffer, out int received) || received < 12)
+                    continue;
+
+                long now = Stopwatch.GetTimestamp();
+                long sentAt = Interlocked.Exchange(ref _sentAt[ReadId(buffer)], 0);
+                if (sentAt == 0)
+                    continue;
+
+                Replies.Add((now - sentAt, buffer[3] & 0x0F));
+            }
+        }
+
+        public long Unanswered()
+        {
+            long count = _overwritten;
+            foreach (long sentAt in _sentAt)
+            {
+                if (sentAt != 0)
+                    count++;
+            }
+
+            return count;
+        }
+
+        public long Late(long timeoutTicks)
+        {
+            long count = 0;
+            foreach ((long ticks, _) in Replies)
+            {
+                if (ticks > timeoutTicks)
+                    count++;
+            }
+
+            return count;
+        }
+
+        public void Dispose() => _socket.Dispose();
+    }
+}

@@ -1,0 +1,226 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Threading;
+using System.Threading.Tasks;
+using DnsServerCore;
+using DnsServerCore.Dns;
+using DnsServerCore.Tests.EndToEnd;
+using TechnitiumLibrary.Net.Dns;
+
+namespace DnsPerf;
+
+/// <summary>
+/// Starts DnsServerApp as its own process on a throwaway config folder, listening on loopback ports
+/// and forwarding to an in-process fake upstream, then measures it idle and under load.
+/// </summary>
+internal static class ServerRun
+{
+    private const string UpstreamAddress = "198.51.100.1";
+    private const uint UpstreamTtl = 300;
+
+    private static readonly TimeSpan Settle = TimeSpan.FromSeconds(2);
+
+    public static async Task<int> RunAsync(Options options, CancellationToken cancellationToken)
+    {
+        string app = Path.GetFullPath(options.String("app") ?? DefaultApp());
+        ushort perCore = (ushort)options.Int("resolutions-per-core", 100);
+        TimeSpan idle = options.Seconds("idle", 10);
+        bool printSamples = options.Flag("samples");
+
+        int dnsPort = LoopbackPorts.Free();
+        int webPort = LoopbackPorts.Free();
+        while (webPort == dnsPort)
+            webPort = LoopbackPorts.Free();
+
+        IPEndPoint dns = new(IPAddress.Loopback, dnsPort);
+        LoadOptions load = Program.LoadOptionsFrom(options, dns);
+        options.ThrowIfUnread();
+
+        if (!File.Exists(app))
+        {
+            Console.Error.WriteLine($"{app} not found. Build it first:");
+            Console.Error.WriteLine("  dotnet build DnsServerApp/DnsServerApp.csproj -c Release");
+            return 1;
+        }
+
+        await using FakeUpstream upstream = new();
+        upstream.AnswerEveryName(UpstreamAddress, UpstreamTtl);
+
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("porter-perf-");
+        try
+        {
+            await WriteConfigAsync(folder.FullName, dns, upstream.EndPoint, perCore);
+
+            using ServerProcess server =
+                await ServerProcess.StartAsync(app, folder.FullName, webPort, cancellationToken);
+            using ResourceSampler sampler = new(server.Id);
+
+            int warmed = LoadGenerator.Warm(dns, load.HotNames, load.Timeout);
+            if (warmed < load.HotNames)
+            {
+                Console.Error.WriteLine($"Only {warmed} of {load.HotNames} hot names were answered. Server output:");
+                Console.Error.WriteLine(server.Output);
+                return 1;
+            }
+
+            await Task.Delay(Settle, cancellationToken);
+            ResourceSample idleStart = sampler.Read();
+            await Task.Delay(idle, cancellationToken);
+            ResourceSample idleEnd = sampler.Read();
+
+            long upstreamBefore = upstream.TotalQueries;
+            TimeSpan toolCpuBefore = Process.GetCurrentProcess().TotalProcessorTime;
+            MachineSample machineBefore = MachineSample.Read();
+            using LoadSampling sampling = new(sampler, printSamples);
+
+            // The load window ends with the last query sent, not after the wait for late replies.
+            ResourceSample loadEnd = default;
+            TimeSpan toolCpu = default;
+            MachineSample machineAfter = default;
+            void SendFinished()
+            {
+                loadEnd = sampling.Stop();
+                toolCpu = Process.GetCurrentProcess().TotalProcessorTime - toolCpuBefore;
+                machineAfter = MachineSample.Read();
+            }
+
+            LoadResult result = await Task.Run(
+                () => LoadGenerator.Run(load, SendFinished, cancellationToken),
+                cancellationToken
+            );
+
+            Report.Load(load, result);
+            Report.Line($"server: pid {server.Id}, {Environment.ProcessorCount} cores, {perCore} resolutions per core");
+            double idleCpu = ResourceSample.CpuPercent(idleStart, idleEnd);
+            Report.Line($"  idle cpu {idleCpu:0.0}% of one core over {idle.TotalSeconds:0} s");
+            Report.Line($"  idle rss {idleEnd.RssMiB:0.0} MiB, threads {idleEnd.Threads}");
+            double loadCpu = ResourceSample.CpuPercent(sampling.Start, loadEnd);
+            Report.Line($"  load cpu {loadCpu:0.0}% of one core");
+            Report.Line($"  load rss end {loadEnd.RssMiB:0.0} MiB, max {sampling.MaxRssMiB:0.0} MiB");
+            Report.Line($"  load threads max {sampling.MaxThreads}");
+            Report.Line($"  upstream queries {upstream.TotalQueries - upstreamBefore}");
+            double toolSeconds = (loadEnd.Wall - sampling.Start.Wall).TotalSeconds;
+            double toolCpuPercent = toolCpu.TotalSeconds / toolSeconds * 100;
+            Report.Line($"tool: cpu {toolCpuPercent:0.0}% of one core during load");
+
+            // Other processes share the cores, so a busy machine makes the server look slower.
+            double machineCpu = MachineSample.CpuPercent(machineBefore, machineAfter);
+            Report.Line($"other processes: cpu {machineCpu - loadCpu - toolCpuPercent:0.0}% of one core during load");
+            return 0;
+        }
+        catch (OperationCanceledException)
+        {
+            return 130;
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>The Release build output, found by walking up from the current directory to the repo root.</summary>
+    private static string DefaultApp()
+    {
+        for (DirectoryInfo? dir = new(Environment.CurrentDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "DnsServer.sln")))
+                return Path.Combine(dir.FullName, "DnsServerApp", "bin", "Release", "DnsServerApp.dll");
+        }
+
+        throw new ArgumentException("Run from inside the repo, or pass --app <path to DnsServerApp.dll>.");
+    }
+
+    /// <summary>
+    /// Writes the config a first start would write, then points it at the fake upstream. DNSSEC
+    /// validation is off because the fake upstream's answers are unsigned.
+    /// </summary>
+    private static async Task WriteConfigAsync(string folder, IPEndPoint dns, IPEndPoint upstream, ushort perCore)
+    {
+        await using LogManager log = new(true, folder);
+
+        string dohwww = Path.Combine(folder, "dohwww");
+        Directory.CreateDirectory(dohwww);
+
+        await using DnsServer server = new(folder, dohwww, [dns], log);
+        server.LoadConfigFile();
+        server.Forwarders = [new NameServerAddress(upstream, DnsTransportProtocol.Udp)];
+        server.DnssecValidation = false;
+        server.MaxConcurrentResolutionsPerCore = perCore;
+        server.SaveConfigFile(immediately: true);
+    }
+
+    /// <summary>Samples the server once a second from construction until <see cref="Stop"/>.</summary>
+    private sealed class LoadSampling : IDisposable
+    {
+        private readonly ResourceSampler _sampler;
+        private readonly bool _print;
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Task _loop;
+        private long _maxRss;
+        private int _maxThreads;
+
+        public LoadSampling(ResourceSampler sampler, bool print)
+        {
+            _sampler = sampler;
+            _print = print;
+            Start = sampler.Read();
+            Track(Start);
+
+            if (print)
+                Console.WriteLine("seconds,cpu_percent_of_one_core,rss_mib,threads");
+
+            _loop = Task.Run(SampleAsync);
+        }
+
+        public ResourceSample Start { get; }
+
+        public double MaxRssMiB => Interlocked.Read(ref _maxRss) / (1024.0 * 1024.0);
+
+        public int MaxThreads => Volatile.Read(ref _maxThreads);
+
+        public ResourceSample Stop()
+        {
+            ResourceSample end = _sampler.Read();
+            _stop.Cancel();
+            _loop.Wait();
+            Track(end);
+            return end;
+        }
+
+        public void Dispose() => _stop.Dispose();
+
+        private async Task SampleAsync()
+        {
+            ResourceSample previous = Start;
+            while (!_stop.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1), _stop.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+
+                ResourceSample current = _sampler.Read();
+                Track(current);
+                if (_print)
+                    Report.SampleLine(previous, current);
+
+                previous = current;
+            }
+        }
+
+        private void Track(ResourceSample sample)
+        {
+            if (sample.RssBytes > Interlocked.Read(ref _maxRss))
+                Interlocked.Exchange(ref _maxRss, sample.RssBytes);
+
+            if (sample.Threads > Volatile.Read(ref _maxThreads))
+                Volatile.Write(ref _maxThreads, sample.Threads);
+        }
+    }
+}

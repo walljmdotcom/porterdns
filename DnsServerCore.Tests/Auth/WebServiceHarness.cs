@@ -56,8 +56,8 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         for (int attempt = 1; ; attempt++)
         {
             ConfigFolder folder = new();
-            int httpPort = LoopbackServer.FreePort();
-            await WriteConfigAsync(folder, httpPort, LoopbackServer.FreePort());
+            int httpPort = LoopbackPorts.Free();
+            await WriteConfigAsync(folder, httpPort, LoopbackPorts.Free());
 
             DnsWebService webService = new(false, folder.Path);
             try

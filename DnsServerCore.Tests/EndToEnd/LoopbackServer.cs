@@ -70,7 +70,7 @@ internal sealed class LoopbackServer : IAsyncDisposable
         {
             List<IPEndPoint> endPoints = [];
             for (int i = 0; i < endPointCount; i++)
-                endPoints.Add(new IPEndPoint(IPAddress.Loopback, FreePort()));
+                endPoints.Add(new IPEndPoint(IPAddress.Loopback, LoopbackPorts.Free()));
 
             DnsServer server = new(folder.Path, dohwww, endPoints, log, "porter-e2e");
             Configure(server, upstream);
@@ -199,26 +199,5 @@ internal sealed class LoopbackServer : IAsyncDisposable
         server.ClientTimeout = 10000;
         server.EnableEDnsClientSubnetSourceAddress = true;
         server.DnsReverseProxyNetworkACL = [NetworkAccessControl.Parse("127.0.0.0/8")];
-    }
-
-    /// <summary>A loopback port free on both UDP and TCP.</summary>
-    internal static int FreePort()
-    {
-        while (true)
-        {
-            using Socket udp = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-            udp.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-            int port = ((IPEndPoint)(udp.LocalEndPoint ?? throw new InvalidOperationException("Not bound."))).Port;
-
-            using Socket tcp = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            try
-            {
-                tcp.Bind(new IPEndPoint(IPAddress.Loopback, port));
-                return port;
-            }
-            catch (SocketException)
-            {
-            }
-        }
     }
 }
