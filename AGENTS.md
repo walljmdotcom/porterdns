@@ -23,7 +23,7 @@ PorterDNS is Boss's personal hard fork of Technitium DNS Server, for use on his 
 
 1. `git fetch upstream --tags` and `git fetch library-upstream`.
 2. Server fixes are ported by hand into wherever that code lives now. Library fixes apply one commit at a time: `git show <commit> | git apply -3 --directory=TechnitiumLibrary`.
-3. Move the "Checked through" table in `UPSTREAM.md` forward, in the same commit as the last fix, or alone if no fix applied.
+3. Move the "Checked through" table in `UPSTREAM.md` forward, and `UpstreamCheckedThrough` in `DnsServerCore/DnsServerCore.csproj` with it, in the same commit as the last fix, or alone if no fix applied.
 
 **Remove a feature.**
 

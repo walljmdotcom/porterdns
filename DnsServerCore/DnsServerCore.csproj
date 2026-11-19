@@ -16,6 +16,26 @@
 		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
 	</PropertyGroup>
 
+	<!-- What GET /api/v1/system reports. Version above is the upstream release the fork started from. Move
+	     UpstreamCheckedThrough with the "Checked through" table in UPSTREAM.md. -->
+	<PropertyGroup>
+		<PorterVersion>0.1</PorterVersion>
+		<UpstreamCheckedThrough>15.6.2</UpstreamCheckedThrough>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<AssemblyMetadata Include="PorterVersion" Value="$(PorterVersion)" />
+		<AssemblyMetadata Include="UpstreamVersion" Value="$(Version)" />
+		<AssemblyMetadata Include="UpstreamCheckedThrough" Value="$(UpstreamCheckedThrough)" />
+	</ItemGroup>
+
+	<!-- The commit comes from the SDK's source control query, which runs only inside a git checkout. -->
+	<Target Name="AddSourceRevisionMetadata" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="InitializeSourceControlInformation" Condition="'$(SourceControlInformationFeatureSupported)' == 'true'">
+		<ItemGroup>
+			<AssemblyMetadata Include="SourceRevisionId" Value="$(SourceRevisionId)" Condition="'$(SourceRevisionId)' != ''" />
+		</ItemGroup>
+	</Target>
+
 	<ItemGroup>
 		<FrameworkReference Include="Microsoft.AspNetCore.App" />
 	</ItemGroup>

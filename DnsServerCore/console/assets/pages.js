@@ -4,6 +4,7 @@
 // URL; a page without one shows a placeholder. `commands(me)`, when present, returns the page's own command palette
 // items.
 
+import { renderSystem, systemCommands } from "./system.js";
 import { renderUsers, usersCommands } from "./users.js";
 
 export const pages = [
@@ -38,6 +39,7 @@ export const pages = [
     {
         id: "system", path: "system", label: "System", key: "y", sections: [], secondary: true,
         title: "System", blurb: "Apps, who has access, the server's own log, and what's running.",
+        render: renderSystem, commands: systemCommands,
     },
     {
         id: "users", path: "users", label: "Users", key: "u", sections: ["administration"], secondary: true,

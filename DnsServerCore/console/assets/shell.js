@@ -25,7 +25,7 @@ export function startShell(root, me) {
             <aside class="rail">
                 <a class="brand" href="/console/" aria-label="Porter overview">${brandMark()}Porter</a>
                 <nav class="nav" aria-label="Main">${navHtml(visible)}</nav>
-                <div class="rail-foot"><strong>${esc(location.hostname)}</strong><br>PorterDNS</div>
+                <div class="rail-foot" id="rail-foot"><strong>${esc(location.hostname)}</strong><br>PorterDNS</div>
             </aside>
             <div class="main">
                 <header class="topbar">
@@ -86,6 +86,17 @@ export function startShell(root, me) {
 
     connectEvents();
     watchIdle(me.idleTimeoutSeconds);
+    showServer(root.querySelector("#rail-foot"));
+}
+
+/** Names the server and Porter's version in the rail, once /system answers. */
+async function showServer(foot) {
+    try {
+        const system = await api.get("/system");
+        foot.innerHTML = `<strong>${esc(system.serverName)}</strong><br>PorterDNS ${esc(system.version)}`;
+    } catch {
+        // The host name the page was loaded from stays.
+    }
 }
 
 function navHtml(visible) {

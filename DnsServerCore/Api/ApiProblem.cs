@@ -111,12 +111,8 @@ internal sealed class ApiProblem : IResult
     public static ApiProblem TooLarge() =>
         new(StatusCodes.Status413PayloadTooLarge, "too-large", "The request body is too large.");
 
-    public static ApiProblem UnsupportedMediaType() =>
-        new(
-            StatusCodes.Status415UnsupportedMediaType,
-            "unsupported-media-type",
-            "Send the body as application/json."
-        );
+    public static ApiProblem UnsupportedMediaType(string title = "Send the body as application/json.") =>
+        new(StatusCodes.Status415UnsupportedMediaType, "unsupported-media-type", title);
 
     public static ApiProblem ValidationFailed(IReadOnlyDictionary<string, string[]>? errors, string? title = null) =>
         new(

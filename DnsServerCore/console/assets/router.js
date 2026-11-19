@@ -52,6 +52,20 @@ export function currentLocation() {
     return location.pathname + location.search;
 }
 
+/** A query parameter of the current URL, or "" when it's absent. */
+export function param(name) {
+    return new URLSearchParams(location.search).get(name) ?? "";
+}
+
+/** The current URL with one query parameter set, or removed when `value` is empty. */
+export function withParam(name, value) {
+    const search = new URLSearchParams(location.search);
+    if (value) search.set(name, value);
+    else search.delete(name);
+    const qs = search.toString();
+    return location.pathname + (qs ? "?" + qs : "");
+}
+
 const listeners = new Set();
 
 /** Calls `handler` after every change of URL made here or by the browser's back and forward. */

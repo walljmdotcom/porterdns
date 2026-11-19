@@ -1346,7 +1346,7 @@ namespace DnsServerCore
             return GetCleanVersion(_currentVersion);
         }
 
-        private static string GetCleanVersion(Version version)
+        internal static string GetCleanVersion(Version version)
         {
             string strVersion = version.Major + "." + version.Minor;
 

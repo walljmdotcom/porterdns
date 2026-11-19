@@ -86,7 +86,7 @@ Every error uses one format, RFC 9457 problem details, as `application/problem+j
 }
 ```
 
-`code` is the stable, machine-readable part; `title` and `detail` are for people. `errors` maps request fields to messages and is `null` when no field is at fault. Some codes add fields, named in the endpoint that returns them. No response carries a stack trace or an engine exception message; a 500 says when it happened so the server log line can be found.
+`code` is the stable, machine-readable part; `title` and `detail` are for people. `errors` maps request fields to messages and is `null` when no field is at fault. Some codes add fields, named in the endpoint that returns them. No response carries a stack trace or an engine exception message; a 500 says when it happened so the server log line can be found. The one exception message a response carries is a DNS app's own, when it refuses a config (see [Apps](#apps)), since that is the app's validation speaking to the person editing it.
 
 | Status | Codes |
 |---|---|
@@ -265,13 +265,13 @@ There is no per-user session timeout, which upstream has; one idle timeout in th
 
 ### System and server log
 
-Section: `logs`, except `/system`, which needs only a session.
+Section: `logs`, except `/system`, which any caller may read, from a session or a token.
 
 | Method | Path | Purpose and notable fields | Phase | Engine |
 |---|---|---|---|---|
-| GET | `/system` | Server name, Porter version and commit, upstream base version and the version security fixes are checked through, runtime and OS, whether in a container, start time, config folder, queries today. For the rail footer and About. | 4 | today, with versions from build metadata |
-| GET | `/logs` | Log files: `date, sizeBytes`. | 4 | today |
-| GET | `/logs/{date}` | Keyset-paged lines in file order: `{ at, level, text }`. With no cursor it returns the last `limit` lines and pages backward. `q` filters text; `level=warning` keeps warnings and errors. | 4 | partial: log lines carry no level |
+| GET | `/system` | `serverName, version, commit, upstreamVersion, securityCheckedThrough, runtime, os, architecture, container, startedAt, configFolder`. For the rail footer and About. `version` is Porter's own; `commit` is null for a build made outside a git checkout; `container` is true in Microsoft's .NET container images, which set `DOTNET_RUNNING_IN_CONTAINER`. | 4 | today, with versions from build metadata in DnsServerCore.csproj |
+| GET | `/logs` | Log files, newest first: `date, sizeBytes`. Only files named by a date are listed. | 4 | today |
+| GET | `/logs/{date}` | Keyset-paged entries in file order: `{ items: [{ at, text }], nextCursor }`. An entry is a timestamped line plus the lines after it that have no timestamp, such as a stack trace, joined with `\n`; `at` is null for lines at the top of a file that no timestamp leads. With no cursor it returns the last `limit` entries and pages backward. `q` keeps entries holding that text, ignoring case, up to 200 characters; a filtered page reads at most 8 MiB of the file, so it may hold fewer than `limit` entries and still have a `nextCursor`. A bad `limit` or `cursor` is 400; a date that isn't one, or has no file, is 404. There is no `level` field or filter, since the server's log lines carry no level. | 4 | today |
 | GET | `/logs/{date}/file` | The raw file as a `text/plain` download. | 4 | today |
 | DELETE | `/logs/{date}` | Delete one day's file. | 4 | today |
 
@@ -431,16 +431,18 @@ Record `data` is an object per type, named for the type's fields: A `{ address }
 
 ### Apps
 
-Section: `apps`.
+Section: `apps`. Installing and updating need `apps: delete`, as upstream's do, since an app runs its own code inside the server.
 
 | Method | Path | Purpose and notable fields | Phase | Engine |
 |---|---|---|---|---|
 | GET | `/apps` | `name, version, description, recordClasses [{ class, description, dataTemplate }]`. The record classes feed the APP record form. | 4 | today |
-| POST | `/apps` | Multipart `name` and zip. Install. | 4 | today |
-| PUT | `/apps/{name}/package` | Multipart zip. Update. | 4 | today |
-| DELETE | `/apps/{name}` | Uninstall. | 4 | today |
-| GET | `/apps/{name}/config` | The config file verbatim as `text/plain`, so formatting survives. | 4 | today |
-| PUT | `/apps/{name}/config` | Text body. 422 when it isn't valid JSON. | 4 | today |
+| POST | `/apps` | Multipart `name` and the zip as `file`. Install. 201 with the app. A name that can't be a folder name is 422 under `errors.name`, and one in use is 409 `conflict`. `apps: delete`. | 4 | today |
+| PUT | `/apps/{name}/package` | Multipart zip as `file`. Update, keeping the app's config. 200 with the app. `apps: delete`. | 4 | today |
+| DELETE | `/apps/{name}` | Uninstall. 404 when it isn't installed. | 4 | today |
+| GET | `/apps/{name}/config` | The config file verbatim as `text/plain`, so formatting survives. An empty body when the app has none. | 4 | today |
+| PUT | `/apps/{name}/config` | `text/plain` body of at most 1 MiB; anything else is 415, and larger is 413. Empty text removes the config file. 422 `validation-failed` with the reason under `errors.config` when the text isn't JSON (comments and trailing commas are allowed), naming the line and position, or when the app throws on it, carrying the app's own message. A refused config isn't saved, and the app goes back to its saved one. | 4 | today |
+
+Both zip uploads are checked before the engine unpacks anything. The body may be at most 64 MiB of zip (413 `too-large`), and a body that isn't `multipart/form-data` is 415. The zip may hold at most 10,000 entries and 512 MiB unpacked, by the sizes its entries declare, must hold an assembly (`.dll`), and may hold no entry whose path leaves the app's folder: an absolute path, a drive, or a `..` segment under either separator. A zip that fails one of these is 422 with the reason under `errors.file`, and so is an install whose zip holds no DNS app, which is removed again.
 
 ### Settings
 
@@ -498,7 +500,9 @@ The console shows a page or control only when `/me` grants the flag it needs.
 - **Rule precedence.** The Blocking page says "An allowed domain is never blocked, for the devices it applies to." A device or group block beats an allow at a wider scope, so the line needs rewording.
 - **Query log domain filter.** The mockup matches any part of a name. The API matches a name and its subdomains, so `doubleclick` alone finds nothing.
 - **"My blocked domains" list.** The Blocking page lists it in the group matrix as if it were a downloaded list. The plan scopes rules to everyone, a group, or a device, so the API has no such list, and the matrix loses that row.
-- **In the mockup, not the plan:** device vendor (settled decision 7); the forwarder that answered a query; answer codes compared with the previous period; "Never block for these addresses" and the list update interval on the Blocking page; the cache browser; CSV export of queries; the server log's level filter; a 1-year Overview range. The API includes all of them. Vendor and log levels need data the engine doesn't keep.
+- **In the mockup, not the plan:** device vendor (settled decision 7); the forwarder that answered a query; answer codes compared with the previous period; "Never block for these addresses" and the list update interval on the Blocking page; the cache browser; CSV export of queries; a 1-year Overview range. The API includes all of them. Vendor needs data the engine doesn't keep.
+- **Server log level filter.** The System page's server log has an "Errors and warnings only" switch. The server's log lines carry no level, so the API and the page leave the filter out until the log records one.
+- **Local admin on the System page.** The mockup's Access tab has a Local admin panel with password and two-factor buttons. The page leaves it out: the account menu changes your own password and two-factor sign-in, and the Users and permissions page manages everyone else's.
 - **Zone types.** The plan keeps primary, secondary, and stub zones. The mockup also has forwarder zones and convert-to-forwarder, and phase 4's coverage list includes conditional forwarder zones, so the API keeps them. Catalog and secondary-forwarder zones appear nowhere in the mockup and the API leaves them out.
 - **Users and permissions.** The mockup has no page for local users, groups, section grants, or per-zone grants. The console needs one, and phase 4 adds it, covering the endpoints under [Users and permissions](#users-and-permissions). Phase 4 also closes the old group and permission endpoints' coverage gap first.
 - **Vendor registry.** No mockup page shows the registry's status or refresh. They stay API-only, like low-level tuning.

@@ -5,6 +5,7 @@ using System.Net;
 using DnsServerCore.Api;
 using DnsServerCore.Auth;
 using DnsServerCore.Dns;
+using DnsServerCore.Dns.Applications;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using TechnitiumLibrary.Net;
@@ -26,6 +27,10 @@ public sealed partial class DnsWebService : IApiHost
     ApiEvents IApiHost.Events => _apiEvents;
 
     StatsManager IApiHost.Stats => _dnsServer.StatsManager;
+
+    DnsApplicationManager IApiHost.Apps => _dnsServer.DnsApplicationManager;
+
+    string IApiHost.ConfigFolder => _configFolder;
 
     DateTime IApiHost.StartedAt => _uptimestamp;
 

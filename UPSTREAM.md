@@ -17,7 +17,7 @@ PorterDNS is a hard fork of two GPL-3.0 repos. Nothing is merged from either. On
 | [DnsServer](https://github.com/TechnitiumSoftware/DnsServer) | `upstream` | v15.6.2, plus the changelog commit after it (`c11fec68`) |
 | [TechnitiumLibrary](https://github.com/TechnitiumSoftware/TechnitiumLibrary) | `library-upstream` | `4a5a530a` (master, 2026-10-17), the build v15.6.2 shipped with |
 
-"Checked through" is the last upstream point whose changes have been reviewed for security fixes, with every fix that applies already ported. Move it forward once a release has been reviewed, in the same commit as the last fix, or alone if none applied.
+"Checked through" is the last upstream point whose changes have been reviewed for security fixes, with every fix that applies already ported. Move it forward once a release has been reviewed, in the same commit as the last fix, or alone if none applied. Move `UpstreamCheckedThrough` in `DnsServerCore/DnsServerCore.csproj` with it, since the console's About shows that value.
 
 The tag `fork-point` marks `c11fec68`, the last upstream DnsServer commit before PorterDNS diverged. It never moves: `git diff fork-point main` shows everything PorterDNS has changed, and `git log fork-point..upstream/master` lists every upstream commit since the fork.
 

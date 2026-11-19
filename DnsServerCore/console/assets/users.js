@@ -2,9 +2,9 @@
 // holds the rest: the user filter, the open user or group, the section, and the zone. Every change here needs
 // administration: delete on the server, except zone grants, which need modify and delete on the zone itself.
 
-import { api, ApiError } from "./api.js";
+import { api, ApiError, errorText as message } from "./api.js";
 import { confirmDialog, esc, formatAgo, setError, sheet, showModal } from "./dom.js";
-import { navigate, onNavigate, parseRoute } from "./router.js";
+import { navigate, onNavigate, param, parseRoute, withParam } from "./router.js";
 import { toast } from "./toast.js";
 
 const ROOT = "/console/users";
@@ -17,7 +17,8 @@ const TABS = [
     { id: "zones", path: "zones", label: "Zone access" },
 ];
 
-const SECTIONS = {
+/** Each permission section's label and what it covers. */
+export const SECTIONS = {
     administration: ["Administration", "Users, groups, access, sign-in settings, and other people's tokens and sessions."],
     apps: ["Apps", "Installing, updating, and configuring DNS apps."],
     cache: ["Cache", "Browsing and clearing the DNS cache."],
@@ -62,7 +63,8 @@ function fixedGroups(section) {
     return ["administrators"];
 }
 
-function sectionLabel(section) {
+/** A permission section's label, or its name for a section this console doesn't know yet. */
+export function sectionLabel(section) {
     return section in SECTIONS ? SECTIONS[section][0] : section;
 }
 
@@ -72,23 +74,6 @@ function tabUrl(id, query = {}) {
     for (const [key, value] of Object.entries(query)) if (value) search.set(key, value);
     const qs = search.toString();
     return ROOT + (tab.path ? "/" + tab.path : "") + (qs ? "?" + qs : "");
-}
-
-function param(name) {
-    return new URLSearchParams(location.search).get(name) ?? "";
-}
-
-/** The current URL with one query parameter set, or removed when `value` is empty. */
-function withParam(name, value) {
-    const search = new URLSearchParams(location.search);
-    if (value) search.set(name, value);
-    else search.delete(name);
-    const qs = search.toString();
-    return location.pathname + (qs ? "?" + qs : "");
-}
-
-function message(error) {
-    return error instanceof ApiError ? error.title : "That didn't work. Try again.";
 }
 
 function fail(error) {

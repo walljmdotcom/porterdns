@@ -4,6 +4,7 @@ using System;
 using System.Net;
 using DnsServerCore.Auth;
 using DnsServerCore.Dns;
+using DnsServerCore.Dns.Applications;
 using Microsoft.AspNetCore.Http;
 
 namespace DnsServerCore.Api;
@@ -20,6 +21,12 @@ internal interface IApiHost
 
     /// <summary>The DNS server's statistics.</summary>
     StatsManager Stats { get; }
+
+    /// <summary>The installed DNS apps.</summary>
+    DnsApplicationManager Apps { get; }
+
+    /// <summary>The absolute path of the folder the server keeps its config in.</summary>
+    string ConfigFolder { get; }
 
     /// <summary>When the server started, in UTC.</summary>
     DateTime StartedAt { get; }

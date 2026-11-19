@@ -74,16 +74,28 @@ export function lastActivity() {
     return lastRequestAt;
 }
 
+/** What to show for a failed call: the problem's title, or a general line for anything else. */
+export function errorText(error) {
+    return error instanceof ApiError ? error.title : "That didn't work. Try again.";
+}
+
 /**
- * Calls /api/v1. `path` is relative to the prefix. A `body` is sent as JSON. Resolves with the parsed JSON, the
- * text of a non-JSON answer, or null for 204; rejects with an ApiError.
+ * Calls /api/v1. `path` is relative to the prefix. A `body` is sent as JSON, `plain` as text/plain, and `form` (a
+ * FormData) as multipart/form-data. Resolves with the parsed JSON, the text of a non-JSON answer, or null for 204;
+ * rejects with an ApiError.
  */
-export async function request(method, path, { body, signal } = {}) {
+export async function request(method, path, { body, plain, form, signal } = {}) {
     const headers = { Accept: "application/json" };
     const init = { method, headers, credentials: "same-origin", signal };
     if (body !== undefined) {
         headers["Content-Type"] = "application/json";
         init.body = JSON.stringify(body);
+    } else if (plain !== undefined) {
+        headers["Content-Type"] = "text/plain; charset=utf-8";
+        init.body = plain;
+    } else if (form !== undefined) {
+        // The browser writes the multipart Content-Type with its boundary.
+        init.body = form;
     }
 
     lastRequestAt = Date.now();
@@ -115,6 +127,8 @@ export const api = {
     put: (path, body, options) => request("PUT", path, { ...options, body }),
     patch: (path, body, options) => request("PATCH", path, { ...options, body }),
     delete: (path, options) => request("DELETE", path, options),
+    putText: (path, plain, options) => request("PUT", path, { ...options, plain }),
+    upload: (method, path, form, options) => request(method, path, { ...options, form }),
 };
 
 /**

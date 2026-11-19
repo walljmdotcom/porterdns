@@ -39,6 +39,9 @@ internal static class ApiV1
         SignInSettingsEndpoints.Map(api, host);
         MetricsEndpoints.Map(api, host);
         EventEndpoints.Map(api, host);
+        AppEndpoints.Map(api, host);
+        ServerLogEndpoints.Map(api, host);
+        SystemEndpoints.Map(api, host);
 
         // Without the explicit catch-all, a path ending in a file name would reach the old API's fallback.
         api.MapFallback("{*path}", static () => ApiProblem.NotFound()).AllowAnonymous();

@@ -903,6 +903,84 @@ fieldset.field legend { font-weight: 600; font-size: 13px; padding: 0; margin-bo
     .toc .toc-label { display: none; }
 }
 
+/* ---------- System ---------- */
+
+.toolbar .toolbar-text { margin: 0; flex: 1; min-width: 240px; }
+
+.apps { display: grid; gap: 12px; }
+
+.app { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; padding: 16px 20px; align-items: center; }
+
+.app h3 { margin: 0; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+
+.app p { margin: 4px 0 0; color: var(--ink-2); font-size: 13px; max-width: 70ch; white-space: pre-line; }
+
+.app p.muted { color: var(--muted); }
+
+.app .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+
+.json { font-family: var(--mono); font-size: 12.5px; min-height: 380px; white-space: pre; tab-size: 2; }
+
+.json-state { font-size: 12.5px; }
+
+.json-state.ok { color: var(--good); }
+
+.json-state.err { color: var(--bad); }
+
+.section-title .btn { margin-left: auto; align-self: center; }
+
+.section-gap { margin-bottom: 28px; }
+
+tr.current td { background: var(--good-wash); }
+
+.matrix .name { font-weight: 600; }
+
+.logs { display: grid; grid-template-columns: 200px minmax(0, 1fr); overflow: hidden; margin-bottom: 12px; }
+
+.log-days { border-right: 1px solid var(--line); padding: 8px; display: grid; gap: 2px; align-content: start; max-height: 560px; overflow: auto; }
+
+.log-days a { display: flex; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 7px; text-decoration: none; font-size: 13.5px; }
+
+.log-days a:hover { background: var(--surface-2); }
+
+.log-days a[aria-current="true"] { background: var(--brass-wash); font-weight: 600; }
+
+.log-days a span { color: var(--muted); font-size: 12px; font-weight: 400; }
+
+.log-days p { margin: 6px 10px; font-size: 13px; }
+
+.log-main { min-width: 0; }
+
+.log-tools { display: flex; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); align-items: center; flex-wrap: wrap; }
+
+.log-tools .input[type="search"] { width: min(260px, 100%); }
+
+.log-tools .log-actions { margin-left: auto; display: flex; gap: 6px; }
+
+.log-body { font-family: var(--mono); font-size: 12px; line-height: 1.6; padding: 10px 14px; max-height: 520px; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.log-body .t { color: var(--muted); }
+
+.log-pager { display: flex; gap: 8px; padding: 0 14px; }
+
+.log-pager:not(:empty) { padding: 10px 14px; border-top: 1px solid var(--line); }
+
+.about dl { display: grid; grid-template-columns: 200px 1fr; gap: 8px 16px; margin: 0; padding: 18px 20px; }
+
+.about dt { color: var(--muted); }
+
+.about dd { margin: 0; overflow-wrap: anywhere; }
+
+code { font-family: var(--mono); font-size: .92em; }
+
+@media (max-width: 900px) {
+    .logs { grid-template-columns: 1fr; }
+    .log-days { border-right: 0; border-bottom: 1px solid var(--line); display: flex; overflow-x: auto; }
+    .about dl { grid-template-columns: 1fr; }
+    .app { grid-template-columns: 1fr; }
+    .app .acts { justify-content: flex-start; }
+}
+
 /* ---------- Sign in ---------- */
 
 .door { background: var(--rail); min-height: 100vh; display: grid; place-items: center; padding: 24px; }
