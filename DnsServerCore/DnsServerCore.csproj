@@ -258,4 +258,9 @@
 		</Content>
 	</ItemGroup>
 
+	<ItemGroup>
+		<None Remove="console\**" />
+		<Content Include="console\**" CopyToOutputDirectory="PreserveNewest" />
+	</ItemGroup>
+
 </Project>

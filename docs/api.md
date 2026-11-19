@@ -44,6 +44,7 @@ Boss settled these. The rest of the doc follows them.
 
 - Everything lives under `/api/v1/`. The old API's routes are `/api/<area>/<verb>`, so none collide, but the old `/api/` middleware and its fallback route must pass `/api/v1/` through until phase 9 deletes them.
 - The new console is served from `/console/` while the old console holds `/`. Phase 9 moves it to `/` and redirects `/console/`.
+- Under `/console/`, paths in `/console/assets/` are files, and a missing one is a 404. Any other `GET` gets the console's page, whose router reads the path, so `/console/zones/core.home` can be bookmarked. Console responses carry a Content-Security-Policy that allows only the console's own origin and no inline script or style, keeping the configured `frame-ancestors`.
 - v1 changes only by addition: new endpoints, new optional request fields, new response fields, new enum values. The console treats an unknown enum value as "other". A breaking change goes to `/api/v2/`, with v1 kept until nothing calls it.
 - Once v1 ships, each change to it gets a line in a Changelog section at the end of this file.
 

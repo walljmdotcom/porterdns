@@ -254,6 +254,14 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         return await V1Reply.ReadAsync(response);
     }
 
+    /// <summary>Sends a request outside /api/v1, such as for a console page, with no cookie or Origin.</summary>
+    public async Task<PageReply> PageAsync(HttpMethod method, string path)
+    {
+        using HttpRequestMessage request = new(method, path);
+        using HttpResponseMessage response = await _http.SendAsync(request, TestContext.Current.CancellationToken);
+        return await PageReply.ReadAsync(response);
+    }
+
     /// <summary>The admin's console session, signed in once per harness.</summary>
     public async Task<string> AdminSessionAsync()
     {
@@ -517,6 +525,24 @@ internal sealed record V1Reply(
     }
 
     public override string ToString() => $"{(int)Status} {Body?.GetRawText()}";
+}
+
+/// <summary>A response outside /api/v1: status, headers, and the body as text.</summary>
+internal sealed record PageReply(HttpStatusCode Status, IReadOnlyDictionary<string, string[]> Headers, string Body)
+{
+    public static async Task<PageReply> ReadAsync(HttpResponseMessage response)
+    {
+        Dictionary<string, string[]> headers = new(StringComparer.OrdinalIgnoreCase);
+        foreach (KeyValuePair<string, IEnumerable<string>> header in response.Headers.Concat(response.Content.Headers))
+            headers[header.Key] = [.. header.Value];
+
+        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        return new PageReply(response.StatusCode, headers, body);
+    }
+
+    public string? Header(string name) => Headers.TryGetValue(name, out string[]? values) ? values[0] : null;
+
+    public override string ToString() => $"{(int)Status} {Body}";
 }
 
 /// <summary>A running web service shared by the tests in one class.</summary>

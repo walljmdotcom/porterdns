@@ -1693,6 +1693,8 @@ namespace DnsServerCore
             if (!httpOnlyMode && _webServiceHttpToTlsRedirect && _webServiceEnableTls && (_webServiceSslServerAuthenticationOptions is not null))
                 app.Use(WebServiceHttpsRedirectionMiddleware);
 
+            ConsoleFiles.Map(app, _appFolder, () => _webServiceCspFrameAncestorsHeader);
+
             app.UseDefaultFiles();
             app.UseStaticFiles(new StaticFileOptions()
             {

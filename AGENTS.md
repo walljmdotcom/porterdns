@@ -1,6 +1,6 @@
 # PorterDNS
 
-PorterDNS is Boss's personal hard fork of Technitium DNS Server, for use on his home network and never shipped to anyone. `TechnitiumLibrary/` is a vendored copy of upstream's DNS protocol library, kept close to upstream so security fixes apply as a diff. Everything else is the server, its web console (`DnsServerCore/www/`), the DNS apps under `Apps/`, and the tests in `DnsServerCore.Tests/`. "PorterDNS" is the repo name and branding only: namespaces, project names, and assembly names stay upstream's.
+PorterDNS is Boss's personal hard fork of Technitium DNS Server, for use on his home network and never shipped to anyone. `TechnitiumLibrary/` is a vendored copy of upstream's DNS protocol library, kept close to upstream so security fixes apply as a diff. Everything else is the server, its old web console (`DnsServerCore/www/`) and the new one replacing it (`DnsServerCore/console/`), the DNS apps under `Apps/`, and the tests in `DnsServerCore.Tests/`. "PorterDNS" is the repo name and branding only: namespaces, project names, and assembly names stay upstream's.
 
 ## Common workflows
 
@@ -12,6 +12,12 @@ PorterDNS is Boss's personal hard fork of Technitium DNS Server, for use on his 
 4. `dotnet publish DnsServerApp/DnsServerApp.csproj -c Release` when the change touches project files, content files, or references. Duplicate output files only fail at publish (NETSDK1152), never at build.
 
 **Change a config file format.** The tests in `DnsServerCore.Tests/Config/` load config files that upstream Technitium 15.6.2 wrote and check that saving them writes the same content back. A failure there means the change breaks reading production's config. To rebuild the fixtures, run `tools/fixtures/generate-upstream.sh`, which needs Docker and network access.
+
+**Change the new console.**
+
+1. Edit `DnsServerCore/console/`: plain ES modules and hand-written CSS under `assets/`, with no build step and no packages. The csproj copies the folder by glob, so a new file needs no project change.
+2. Build and test as above. `ConsoleFilesTests` checks that every file the page loads and every relative import exists, and that no file uses inline script, a `style` attribute, or an `on…` attribute, which the console's Content-Security-Policy blocks.
+3. Check it in a browser: write a config folder whose DNS endpoint is on loopback (as `tools/perf/DnsPerf` does), run `DnsServerApp` from the Release build with `DNS_SERVER_WEB_SERVICE_LOCAL_ADDRESSES=127.0.0.1`, a free `DNS_SERVER_WEB_SERVICE_HTTP_PORT`, and `DNS_SERVER_ADMIN_PASSWORD`, then open `http://localhost:<port>/console/`. Use `localhost`, not `127.0.0.1`: the session cookie is `Secure`, and browsers accept that over plain HTTP only for `localhost`. There is no JS test runner, since the machine has no Node, so keep logic that needs testing small and check it there.
 
 **Port an upstream security fix.** Only security fixes are ported; everything else upstream does is ignored. The full procedure is in [UPSTREAM.md](UPSTREAM.md).
 
@@ -31,6 +37,7 @@ PorterDNS is Boss's personal hard fork of Technitium DNS Server, for use on his 
 |---|---|
 | A fix or feature in DNS handling, zones, blocking, the API, or the console | Server projects (`DnsServerCore*`, `DnsServerApp`) |
 | A bug in DNS message parsing, the resolver client, or a transport | Port upstream's library fix if there is one. Otherwise fix it in `TechnitiumLibrary/` and list it under "Local changes to TechnitiumLibrary" in `UPSTREAM.md`, because `git apply -3` will conflict with it on a later library fix |
+| A new console page | Its `render` on the page's entry in `DnsServerCore/console/assets/pages.js`, calling the server only through `assets/api.js`. Page state (tabs, filters, selection) lives in the URL; see `assets/router.js` |
 | A new project reference to the library | `ProjectReference` through `$(RepoRoot)`, as below |
 | New or rewritten code | Follow Boss's global C# rules. Upstream code you aren't otherwise changing keeps its style |
 
