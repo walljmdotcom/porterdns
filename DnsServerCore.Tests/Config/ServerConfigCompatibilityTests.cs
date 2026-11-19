@@ -5,7 +5,9 @@ using System.Net;
 using System.Threading.Tasks;
 using DnsServerCore.Dns;
 using DnsServerCore.Tests.Fixtures;
+using TechnitiumLibrary.Net;
 using TechnitiumLibrary.Net.Dns;
+using TechnitiumLibrary.Net.Dns.ClientConnection;
 using TechnitiumLibrary.Net.Proxy;
 using Xunit;
 
@@ -16,6 +18,7 @@ namespace DnsServerCore.Tests.Config;
 /// bytes mean every value was read into the field the writer reads it back from. The spot checks
 /// catch a value that was read into the wrong field and written back from that same wrong field.
 /// </summary>
+[Collection(nameof(ProcessWideStateCollection))]
 public sealed class ServerConfigCompatibilityTests
 {
     // Where the update check and app auto-update flags sit in the dns.config fixture: after the
@@ -27,6 +30,25 @@ public sealed class ServerConfigCompatibilityTests
 
     [Fact]
     public async Task DnsConfig_SavesTheBytesItLoaded()
+    {
+        // Loading dns.config sets these for the whole process.
+        IReadOnlyList<NetworkAddress> ipv4SourceAddresses = DnsClientConnection.IPv4SourceAddresses;
+        IReadOnlyList<NetworkAddress> ipv6SourceAddresses = DnsClientConnection.IPv6SourceAddresses;
+        ushort[] socketPoolExcludedPorts = UdpClientConnection.SocketPoolExcludedPorts;
+
+        try
+        {
+            await AssertDnsConfigRoundTripsAsync();
+        }
+        finally
+        {
+            DnsClientConnection.IPv4SourceAddresses = ipv4SourceAddresses;
+            DnsClientConnection.IPv6SourceAddresses = ipv6SourceAddresses;
+            UdpClientConnection.SocketPoolExcludedPorts = socketPoolExcludedPorts;
+        }
+    }
+
+    private static async Task AssertDnsConfigRoundTripsAsync()
     {
         using ConfigFolder folder = new();
         await using LogManager log = new(false, folder.Path);
