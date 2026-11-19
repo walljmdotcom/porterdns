@@ -484,7 +484,7 @@ Each Settings section in the mockup is one resource. `GET` returns it and `PUT` 
 | Zones | `/zones/*`, `/apps` for APP records, `/settings/tsig-keys` for key names | 4 |
 | Look up | `/lookup`, `/cache` | 4 |
 | System | `/apps`, `/tokens`, `/sessions`, `/me`, `/logs`, `/system` | 4 |
-| Users and permissions, not in the mockup | `/users`, `/groups`, `/permissions`, `/zones/{name}/permissions` | 4 |
+| Users and permissions, not in the mockup | `/users`, `/groups`, `/permissions`, `/zones/{name}/permissions`; `/settings/sign-in` to learn whether the group map owns Keycloak users' groups, and `/zones` for zone name suggestions | 4 |
 | Settings | `/settings/*`, `/backup` | 4; Logging in 7; Forwarders in 8 |
 
 The console shows a page or control only when `/me` grants the flag it needs.

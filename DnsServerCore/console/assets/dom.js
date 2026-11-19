@@ -50,3 +50,81 @@ export function showModal(dialog) {
     );
     dialog.showModal();
 }
+
+/**
+ * Builds a side sheet: a modal dialog holding a form, with a title, a body, and a footer of buttons. Any button with
+ * `data-close` closes it, and closing removes it. A sheet with the same id is replaced. Show it with showModal.
+ */
+export function sheet(id, title, body, footer) {
+    document.getElementById(id)?.remove();
+    const dialog = document.createElement("dialog");
+    dialog.className = "sheet";
+    dialog.id = id;
+    dialog.setAttribute("aria-labelledby", id + "-title");
+    dialog.innerHTML = `
+        <form method="dialog" novalidate>
+            <header><h2 id="${id}-title">${esc(title)}</h2><button class="btn small quiet" type="button" data-close>Close</button></header>
+            <div class="sheet-body">${body}</div>
+            <footer>${footer}</footer>
+        </form>`;
+    for (const button of dialog.querySelectorAll("[data-close]")) button.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => dialog.remove());
+    document.body.append(dialog);
+    return dialog;
+}
+
+/**
+ * Shows or clears the message in the element with id `id` inside `container`, and marks the input it describes
+ * (through aria-describedby) as invalid while there is one.
+ */
+export function setError(container, id, message) {
+    const element = container.querySelector("#" + id);
+    if (element === null) return;
+    element.textContent = message ?? "";
+    for (const input of container.querySelectorAll(`[aria-describedby~="${id}"]`)) {
+        if (message) input.setAttribute("aria-invalid", "true");
+        else input.removeAttribute("aria-invalid");
+    }
+}
+
+/**
+ * Asks before an action that can't be undone. Resolves true when the user confirms, false when they cancel or
+ * press Escape. `danger` colors the confirm button as destructive.
+ */
+export function confirmDialog({ title, text, confirmLabel, danger = true }) {
+    return new Promise(resolve => {
+        const dialog = document.createElement("dialog");
+        dialog.className = "confirm";
+        dialog.setAttribute("aria-labelledby", "confirm-title");
+        dialog.setAttribute("aria-describedby", "confirm-text");
+        dialog.innerHTML = `
+            <form method="dialog">
+                <h2 id="confirm-title">${esc(title)}</h2>
+                <p id="confirm-text">${esc(text)}</p>
+                <footer>
+                    <button class="btn quiet" type="submit" value="cancel">Cancel</button>
+                    <button class="btn ${danger ? "danger" : "primary"}" type="submit" value="confirm">${esc(confirmLabel)}</button>
+                </footer>
+            </form>`;
+        dialog.addEventListener("close", () => {
+            resolve(dialog.returnValue === "confirm");
+            dialog.remove();
+        });
+        document.body.append(dialog);
+        showModal(dialog);
+        dialog.querySelector("button[value=cancel]").focus();
+    });
+}
+
+/** A past time as people say it: "just now", "5 minutes ago", "3 days ago", or the date past a month. */
+export function formatAgo(iso, now = Date.now()) {
+    const at = Date.parse(iso);
+    if (Number.isNaN(at)) return "";
+    const seconds = Math.max(0, Math.round((now - at) / 1000));
+    const unit = (n, word) => `${n} ${word}${n === 1 ? "" : "s"} ago`;
+    if (seconds < 60) return "just now";
+    if (seconds < 3600) return unit(Math.floor(seconds / 60), "minute");
+    if (seconds < 86400) return unit(Math.floor(seconds / 3600), "hour");
+    if (seconds < 30 * 86400) return unit(Math.floor(seconds / 86400), "day");
+    return new Date(at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}

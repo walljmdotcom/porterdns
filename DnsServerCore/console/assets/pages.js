@@ -1,6 +1,10 @@
 // The console's pages, in rail order. `path` is the first segment after /console/, `key` the letter after G that
 // opens the page, and `sections` the permission sections whose view flag shows it; an empty list needs only a
-// session. `render`, when a page has one, draws it into the main area; a page without one shows a placeholder.
+// session. `render(main, { page, route, me })`, when a page has one, draws it into the main area on every change of
+// URL; a page without one shows a placeholder. `commands(me)`, when present, returns the page's own command palette
+// items.
+
+import { renderUsers, usersCommands } from "./users.js";
 
 export const pages = [
     {
@@ -38,6 +42,7 @@ export const pages = [
     {
         id: "users", path: "users", label: "Users", key: "u", sections: ["administration"], secondary: true,
         title: "Users and permissions", blurb: "Local users, groups and their members, and what each can see and change.",
+        render: renderUsers, commands: usersCommands,
     },
     {
         id: "settings", path: "settings", label: "Settings", key: "s", sections: ["settings", "administration"], secondary: true,

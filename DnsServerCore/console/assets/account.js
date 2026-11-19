@@ -2,41 +2,13 @@
 // Two-factor setup shows the secret and its otpauth:// link as text to copy or open, not as a QR code.
 
 import { api, ApiError } from "./api.js";
-import { esc, showModal } from "./dom.js";
+import { esc, setError, sheet, showModal } from "./dom.js";
 import { signInMessage } from "./login.js";
 import { toast } from "./toast.js";
 
 /** Splits a base32 secret into groups of four, the way authenticator apps show it for typing. */
 export function groupSecret(secret) {
     return (secret.match(/.{1,4}/g) ?? []).join(" ");
-}
-
-function sheet(id, title, body, footer) {
-    document.getElementById(id)?.remove();
-    const dialog = document.createElement("dialog");
-    dialog.className = "sheet";
-    dialog.id = id;
-    dialog.setAttribute("aria-labelledby", id + "-title");
-    dialog.innerHTML = `
-        <form method="dialog" novalidate>
-            <header><h2 id="${id}-title">${esc(title)}</h2><button class="btn small quiet" type="button" data-close>Close</button></header>
-            <div class="sheet-body">${body}</div>
-            <footer>${footer}</footer>
-        </form>`;
-    for (const button of dialog.querySelectorAll("[data-close]")) button.addEventListener("click", () => dialog.close());
-    dialog.addEventListener("close", () => dialog.remove());
-    document.body.append(dialog);
-    return dialog;
-}
-
-function setError(dialog, id, message) {
-    const element = dialog.querySelector("#" + id);
-    element.textContent = message ?? "";
-    const input = dialog.querySelector(`[aria-describedby~="${id}"]`);
-    if (input !== null) {
-        if (message) input.setAttribute("aria-invalid", "true");
-        else input.removeAttribute("aria-invalid");
-    }
 }
 
 /** Opens the change-password sheet for a local user. */

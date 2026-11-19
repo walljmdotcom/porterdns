@@ -72,9 +72,17 @@ export function startShell(root, me) {
     root.querySelector("#open-palette").addEventListener("click", () => palette.open());
     setupKeys(visible, palette);
 
-    const render = first => renderPage(root.querySelector("#main"), visible, first);
-    onNavigate(() => render(false));
-    render(true);
+    let shownPage;
+    const render = () => {
+        const main = root.querySelector("#main");
+        const page = renderPage(main, visible, state.me);
+        // Moving to another page puts focus on its heading, so a screen reader announces where the user landed. A
+        // change within a page, such as a tab or a filter, leaves focus where it is.
+        if (shownPage !== undefined && page !== shownPage) (main.querySelector("h1") ?? main).focus();
+        shownPage = page;
+    };
+    onNavigate(render);
+    render();
 
     connectEvents();
     watchIdle(me.idleTimeoutSeconds);
@@ -93,7 +101,8 @@ function initials(me) {
     return letters.toUpperCase();
 }
 
-function renderPage(main, visible, first) {
+/** Draws the page the URL names for the signed-in user `me`, and returns it, or null when no page is there. */
+function renderPage(main, visible, me) {
     const route = parseRoute(location.pathname) ?? { page: "", rest: [] };
     const page = pageAt(route.page);
 
@@ -111,7 +120,7 @@ function renderPage(main, visible, first) {
     } else {
         document.title = `${page.label} | Porter`;
         if (page.render) {
-            page.render(main, route);
+            page.render(main, { page, route, me });
         } else {
             main.innerHTML = `
                 <div class="page-head"><div><h1 tabindex="-1">${esc(page.title)}</h1><p>${esc(page.blurb)}</p></div></div>
@@ -119,8 +128,7 @@ function renderPage(main, visible, first) {
         }
     }
 
-    // A page change moves focus to the new heading, so a screen reader announces where the user landed.
-    if (!first) (main.querySelector("h1") ?? main).focus();
+    return page;
 }
 
 function stateHtml(title, text, linkLabel = null, href = null) {
@@ -223,6 +231,8 @@ function paletteItems(visible, me, actions) {
     const items = visible.map(p => ({ group: "Go to", label: p.label, kind: `G ${p.key.toUpperCase()}`, run: () => navigate(pageUrl(p)) }));
     items.push({ group: "Go to", label: "API tokens", hint: "System", kind: "Page", run: () => navigate("/console/system/tokens") });
     items.push({ group: "Go to", label: "Your sessions", hint: "System", kind: "Page", run: () => navigate("/console/system/sessions") });
+    const pageCommands = visible.flatMap(p => (p.commands ? p.commands(me) : []));
+    items.push(...pageCommands.filter(item => item.group === "Go to"));
 
     const dark = currentTheme() === "dark";
     items.push({ group: "Actions", label: dark ? "Switch to the light theme" : "Switch to the dark theme", kind: "Theme", run: actions.toggleTheme });
@@ -230,6 +240,7 @@ function paletteItems(visible, me, actions) {
         items.push({ group: "Actions", label: "Change your password", kind: "Account", run: actions.changePassword });
         items.push({ group: "Actions", label: me.totpEnabled ? "Two-factor sign-in" : "Set up two-factor sign-in", kind: "Account", run: actions.twoFactor });
     }
+    items.push(...pageCommands.filter(item => item.group !== "Go to"));
     items.push({ group: "Actions", label: "Sign out", kind: "Account", run: actions.signOut });
     return items;
 }
