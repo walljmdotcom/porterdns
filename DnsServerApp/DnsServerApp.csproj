@@ -24,6 +24,11 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<!-- A pool thread that runs out of work sleeps at once instead of spinning first. At low query rates the spinning was a large share of the server's CPU. -->
+		<RuntimeHostConfigurationOption Include="System.Threading.ThreadPool.UnfairSemaphoreSpinLimit" Value="0" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<None Update="openrc.service">
 		  <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</None>

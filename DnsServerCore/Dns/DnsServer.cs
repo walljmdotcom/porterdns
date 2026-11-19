@@ -270,11 +270,8 @@ namespace DnsServerCore.Dns
         const int QPM_LIMIT_SAMPLING_TIMER_INTERVAL = 10000;
         IReadOnlyDictionary<NetworkAddress, ValueTuple<long, long>> _qpmLimitClientSubnetStats;
 
-        readonly IndependentTaskScheduler _queryTaskScheduler = new IndependentTaskScheduler(threadName: "QueryThreadPool");
-
         ResolverWorkerPool _resolverWorkerPool;
         ushort _maxConcurrentResolutionsPerCore;
-        readonly IndependentTaskScheduler _resolverTaskScheduler = new IndependentTaskScheduler(priority: ThreadPriority.AboveNormal, threadName: "ResolverThreadPool");
         readonly ConcurrentDictionary<string, Task<RecursiveResolveResponse>> _resolverTasks = new ConcurrentDictionary<string, Task<RecursiveResolveResponse>>(-1, 1000);
 
         volatile ServiceState _state = ServiceState.Stopped;
@@ -287,24 +284,6 @@ namespace DnsServerCore.Dns
         #endregion
 
         #region constructor
-
-        static DnsServer()
-        {
-            //set min threads since the default value is too small
-            {
-                ThreadPool.GetMinThreads(out int minWorker, out int minIOC);
-
-                int minThreads = Environment.ProcessorCount * 16;
-
-                if (minWorker < minThreads)
-                    minWorker = minThreads;
-
-                if (minIOC < minThreads)
-                    minIOC = minThreads;
-
-                ThreadPool.SetMinThreads(minWorker, minIOC);
-            }
-        }
 
         public DnsServer(string configFolder, string dohwwwFolder, LogManager log, string serverDomain = null)
             : this(configFolder, dohwwwFolder, [new IPEndPoint(IPAddress.Any, 53), new IPEndPoint(IPAddress.IPv6Any, 53)], log, serverDomain)
@@ -407,9 +386,6 @@ namespace DnsServerCore.Dns
             _statsManager?.Dispose();
 
             _resolverWorkerPool?.Dispose();
-
-            _queryTaskScheduler?.Dispose();
-            _resolverTaskScheduler?.Dispose();
 
             lock (_saveLock)
             {
@@ -1782,7 +1758,7 @@ namespace DnsServerCore.Dns
                                                 _ = Task.Factory.StartNew(delegate ()
                                                 {
                                                     return ReadUdpRequestAsync(newUdpListener, protocol);
-                                                }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, _queryTaskScheduler);
+                                                }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
                                             }
                                         }
                                     }
@@ -6050,7 +6026,7 @@ namespace DnsServerCore.Dns
             int resolverQueueSize = maxConcurrentResolutions * 5 * 10; //assuming 5 qps average resolution rate for 10 sec
 
             if (_resolverWorkerPool is null)
-                _resolverWorkerPool = new ResolverWorkerPool(maxConcurrentResolutions, resolverQueueSize, _resolverTaskScheduler, delegate (Exception ex) { _log?.Write(ex); });
+                _resolverWorkerPool = new ResolverWorkerPool(maxConcurrentResolutions, resolverQueueSize, TaskScheduler.Default, delegate (Exception ex) { _log?.Write(ex); });
             else
                 _resolverWorkerPool.Reconfigure(maxConcurrentResolutions, resolverQueueSize);
 
@@ -6531,7 +6507,7 @@ namespace DnsServerCore.Dns
                     _ = Task.Factory.StartNew(delegate ()
                     {
                         return ReadUdpRequestAsync(udpListener, DnsTransportProtocol.Udp);
-                    }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, _queryTaskScheduler);
+                    }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
                 }
             }
 
@@ -6542,7 +6518,7 @@ namespace DnsServerCore.Dns
                     _ = Task.Factory.StartNew(delegate ()
                     {
                         return ReadUdpRequestAsync(udpProxyListener, DnsTransportProtocol.UdpProxy);
-                    }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, _queryTaskScheduler);
+                    }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
                 }
             }
 
@@ -6553,7 +6529,7 @@ namespace DnsServerCore.Dns
                     _ = Task.Factory.StartNew(delegate ()
                     {
                         return AcceptConnectionAsync(tcpListener, DnsTransportProtocol.Tcp);
-                    }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, _queryTaskScheduler);
+                    }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
                 }
             }
 
@@ -6564,7 +6540,7 @@ namespace DnsServerCore.Dns
                     _ = Task.Factory.StartNew(delegate ()
                     {
                         return AcceptConnectionAsync(tcpProxyListener, DnsTransportProtocol.TcpProxy);
-                    }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, _queryTaskScheduler);
+                    }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
                 }
             }
 
@@ -6575,7 +6551,7 @@ namespace DnsServerCore.Dns
                     _ = Task.Factory.StartNew(delegate ()
                     {
                         return AcceptConnectionAsync(tlsListener, DnsTransportProtocol.Tls);
-                    }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, _queryTaskScheduler);
+                    }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
                 }
             }
 
@@ -6586,7 +6562,7 @@ namespace DnsServerCore.Dns
                     _ = Task.Factory.StartNew(delegate ()
                     {
                         return AcceptQuicConnectionAsync(quicListener);
-                    }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, _queryTaskScheduler);
+                    }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
                 }
             }
 
