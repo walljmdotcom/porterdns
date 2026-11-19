@@ -255,6 +255,28 @@ namespace DnsServerCore.Auth
             return _subItemPermissions.TryRemove(subItemName, out _);
         }
 
+        /// <summary>
+        /// Files every grant again under its user's and group's current names. Users and groups hash by name, so a
+        /// grant to one that was renamed can't be found until it is.
+        /// </summary>
+        public void RekeyGrants()
+        {
+            KeyValuePair<User, PermissionFlag>[] userPermissions = _userPermissions.ToArray();
+            _userPermissions.Clear();
+
+            foreach (KeyValuePair<User, PermissionFlag> userPermission in userPermissions)
+                _userPermissions[userPermission.Key] = userPermission.Value;
+
+            KeyValuePair<Group, PermissionFlag>[] groupPermissions = _groupPermissions.ToArray();
+            _groupPermissions.Clear();
+
+            foreach (KeyValuePair<Group, PermissionFlag> groupPermission in groupPermissions)
+                _groupPermissions[groupPermission.Key] = groupPermission.Value;
+
+            foreach (KeyValuePair<string, Permission> subItemPermission in _subItemPermissions)
+                subItemPermission.Value.RekeyGrants();
+        }
+
         public Permission GetSubItemPermission(string subItemName)
         {
             if (_subItemPermissions.TryGetValue(subItemName.ToLowerInvariant(), out Permission subItemPermission))

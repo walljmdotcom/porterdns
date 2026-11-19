@@ -130,6 +130,48 @@ public sealed class GroupAndPermissionAdminTests : IClassFixture<RunningWebServi
         (await _web.CallAsync("/api/settings/set", session, ("cacheMaximumEntries", "1000"))).AssertError(Denied);
     }
 
+    /// <summary>Users hash by name, so a grant has to follow a renamed user without a restart.</summary>
+    [Fact]
+    public async Task RenamingAUser_KeepsTheirOwnGrant()
+    {
+        string admin = await _web.AdminTokenAsync();
+        string user = await _web.CreateUserAsync("grp-renamed-user");
+        (await _web.CallAsync(
+            "/api/admin/permissions/set",
+            admin,
+            ("section", "Logs"),
+            ("userPermissions", user + "|true|true|true")
+        )).EnsureOk();
+
+        (await _web.SetUserAsync(user, ("newUser", "grp-renamed-user-2"))).EnsureOk();
+
+        string session = await _web.SignInAsync("grp-renamed-user-2");
+        (await _web.CallAsync("/api/logs/deleteAll", session)).EnsureOk();
+    }
+
+    /// <summary>Groups hash by name, so a grant has to follow a renamed group without a restart.</summary>
+    [Fact]
+    public async Task RenamingAGroup_KeepsItsGrant()
+    {
+        string admin = await _web.AdminTokenAsync();
+        string user = await _web.CreateUserAsync("grp-renamed-member");
+        (await _web.CallAsync("/api/admin/groups/create", admin, ("group", "Log Cleaners"))).EnsureOk();
+        (await _web.CallAsync("/api/admin/groups/set", admin, ("group", "Log Cleaners"), ("members", user)))
+            .EnsureOk();
+        (await _web.CallAsync(
+            "/api/admin/permissions/set",
+            admin,
+            ("section", "Logs"),
+            ("groupPermissions", "Administrators|true|true|true|Everyone|true|false|false|Log Cleaners|true|true|true")
+        )).EnsureOk();
+
+        (await _web.CallAsync("/api/admin/groups/set", admin, ("group", "Log Cleaners"), ("newGroup", "Log Sweepers")))
+            .EnsureOk();
+
+        string session = await _web.SignInAsync(user);
+        (await _web.CallAsync("/api/logs/deleteAll", session)).EnsureOk();
+    }
+
     [Fact]
     public async Task SettingGroupPermissions_AlwaysKeepsAdministratorsAndDnsAdministratorsFullOnZones()
     {

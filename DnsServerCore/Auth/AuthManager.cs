@@ -949,6 +949,7 @@ namespace DnsServerCore.Auth
             }
 
             _users.TryRemove(oldUsername, out _);
+            RekeyGrants();
         }
 
         public async Task<User> ChangePasswordAsync(string username, string password, string totp, IPAddress remoteAddress, string newPassword, int iterations, UserSession currentSession)
@@ -1063,6 +1064,15 @@ namespace DnsServerCore.Auth
             //update users
             foreach (KeyValuePair<string, User> user in _users)
                 user.Value.RenameGroup(oldGroupName);
+
+            RekeyGrants();
+        }
+
+        /// <summary>Files every grant again under its user's and group's current names, after a rename.</summary>
+        private void RekeyGrants()
+        {
+            foreach (KeyValuePair<PermissionSection, Permission> permission in _permissions)
+                permission.Value.RekeyGrants();
         }
 
         public bool DeleteGroup(string name)
