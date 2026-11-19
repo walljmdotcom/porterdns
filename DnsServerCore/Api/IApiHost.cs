@@ -55,4 +55,16 @@ internal interface IApiHost
     /// Restarts the web service shortly after the current response is sent, so new sign-in settings take effect.
     /// </summary>
     void RestartWebService();
+
+    /// <summary>
+    /// Stops and starts the DNS server's listeners on a worker thread, so new end points, ports, and protocols take
+    /// effect. Returns before the restart finishes.
+    /// </summary>
+    void RestartDnsService();
+
+    /// <summary>
+    /// Brings the web service in line with changed DNS settings: a self-signed certificate is made again for a new
+    /// server name, and single sign-on's HTTP client follows the IPv6 mode.
+    /// </summary>
+    void DnsSettingsChanged(bool serverNameChanged);
 }

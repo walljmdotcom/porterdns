@@ -9,6 +9,7 @@ using DnsServerCore.Dns.Applications;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using TechnitiumLibrary.Net;
+using TechnitiumLibrary.Net.Http.Client;
 
 namespace DnsServerCore;
 
@@ -43,6 +44,17 @@ public sealed partial class DnsWebService : IApiHost
     bool IApiHost.SsoEnabled => _ssoEnabled;
 
     void IApiHost.RestartWebService() => RestartService(false, true);
+
+    void IApiHost.RestartDnsService() => RestartService(true, false);
+
+    void IApiHost.DnsSettingsChanged(bool serverNameChanged)
+    {
+        if (serverNameChanged)
+            CheckAndLoadSelfSignedCertificate(true, false);
+
+        if (_ssoHttpHandler is HttpClientNetworkHandler handler)
+            handler.NetworkType = HttpClientNetworkHandler.GetNetworkType(_dnsServer.IPv6Mode);
+    }
 
     IPEndPoint IApiHost.GetClientEndPoint(HttpContext context) => GetRemoteEndPoint(context);
 

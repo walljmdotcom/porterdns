@@ -89,13 +89,16 @@ internal sealed class LoopbackServer : IAsyncDisposable
     }
 
     /// <summary>Creates a primary zone holding one A record.</summary>
-    public void AddZone(string zone, string name, string address)
+    public void AddZone(string zone, string name, string address) => AddZone(Server, zone, name, address);
+
+    /// <summary>Creates a primary zone holding one A record on any server.</summary>
+    public static void AddZone(DnsServer server, string zone, string name, string address)
     {
         DnsARecordData data = new(IPAddress.Parse(address));
         DnsResourceRecord record = new(name, DnsResourceRecordType.A, DnsClass.IN, 300, data);
 
-        Server.AuthZoneManager.CreatePrimaryZone(zone);
-        Server.AuthZoneManager.SetRecord(zone, record);
+        server.AuthZoneManager.CreatePrimaryZone(zone);
+        server.AuthZoneManager.SetRecord(zone, record);
     }
 
     public DnsClient ClientFor(
@@ -122,9 +125,19 @@ internal sealed class LoopbackServer : IAsyncDisposable
     /// Sends one UDP packet and waits for one reply. Unlike <see cref="DnsClient"/>, this neither
     /// retries nor follows a truncated answer over TCP, so it shows a dropped or truncated reply.
     /// </summary>
-    public Task<DnsDatagram?> SendUdpAsync(string name, IPAddress client, TimeSpan timeout)
-    {
-        DnsDatagram request = new(
+    public Task<DnsDatagram?> SendUdpAsync(string name, IPAddress client, TimeSpan timeout) =>
+        SendUdpAsync(EndPoints[0], Question(name, client), timeout);
+
+    /// <inheritdoc cref="SendUdpAsync(string, IPAddress, TimeSpan)"/>
+    public Task<DnsDatagram?> SendUdpAsync(DnsDatagram request, TimeSpan timeout) =>
+        SendUdpAsync(EndPoints[0], request, timeout);
+
+    /// <summary>
+    /// A recursive A query for <paramref name="name"/> whose EDNS client subnet option names
+    /// <paramref name="client"/> as a /32, so a server that believes the option takes it as the client.
+    /// </summary>
+    public static DnsDatagram Question(string name, IPAddress client) =>
+        new(
             (ushort)Random.Shared.Next(1, ushort.MaxValue),
             false,
             DnsOpcode.StandardQuery,
@@ -144,11 +157,11 @@ internal sealed class LoopbackServer : IAsyncDisposable
             EDnsClientSubnetOptionData.GetEDnsClientSubnetOption(32, 0, client)
         );
 
-        return SendUdpAsync(request, timeout);
-    }
-
-    /// <inheritdoc cref="SendUdpAsync(string, IPAddress, TimeSpan)"/>
-    public async Task<DnsDatagram?> SendUdpAsync(DnsDatagram request, TimeSpan timeout)
+    /// <summary>
+    /// Sends one UDP packet to <paramref name="server"/> and waits for one reply, or returns null when none comes
+    /// within <paramref name="timeout"/>.
+    /// </summary>
+    public static async Task<DnsDatagram?> SendUdpAsync(IPEndPoint server, DnsDatagram request, TimeSpan timeout)
     {
         byte[] bytes;
         using (MemoryStream stream = new())
@@ -159,7 +172,7 @@ internal sealed class LoopbackServer : IAsyncDisposable
 
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         using UdpClient udp = new(new IPEndPoint(IPAddress.Loopback, 0));
-        await udp.SendAsync(bytes, EndPoints[0], cancellationToken);
+        await udp.SendAsync(bytes, server, cancellationToken);
 
         using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         wait.CancelAfter(timeout);

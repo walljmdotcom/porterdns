@@ -214,6 +214,19 @@ internal sealed class MergePatch
 [JsonSerializable(typeof(LookupResponse))]
 [JsonSerializable(typeof(CachePageResponse))]
 [JsonSerializable(typeof(CacheFlushResponse))]
+[JsonSerializable(typeof(RecursionSettingsRequest))]
+[JsonSerializable(typeof(RecursionSettingsResponse))]
+[JsonSerializable(typeof(CacheSettingsRequest))]
+[JsonSerializable(typeof(CacheSettingsResponse))]
+[JsonSerializable(typeof(ServerSettingsRequest))]
+[JsonSerializable(typeof(ServerSettingsResponse))]
+[JsonSerializable(typeof(EncryptedDnsSettingsRequest))]
+[JsonSerializable(typeof(EncryptedDnsSettingsResponse))]
+[JsonSerializable(typeof(RateLimitSettingsRequest))]
+[JsonSerializable(typeof(RateLimitSettingsResponse))]
+[JsonSerializable(typeof(TsigKeysRequest))]
+[JsonSerializable(typeof(TsigKeysResponse))]
+[JsonSerializable(typeof(TsigKeysReplacedResponse))]
 internal sealed partial class ApiJsonContext : JsonSerializerContext;
 
 /// <summary>A small collection, returned whole.</summary>

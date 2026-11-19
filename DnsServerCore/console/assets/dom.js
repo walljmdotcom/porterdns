@@ -87,6 +87,18 @@ export function setError(container, id, message) {
     }
 }
 
+/** Makes a button copy an input's value, selecting the text instead when the clipboard is unavailable. */
+export function wireCopy(button, input) {
+    button.addEventListener("click", async () => {
+        try {
+            await navigator.clipboard.writeText(input.value);
+            button.textContent = "Copied";
+        } catch {
+            input.select();
+        }
+    });
+}
+
 /**
  * Asks before an action that can't be undone. Resolves true when the user confirms, false when they cancel or
  * press Escape. `danger` colors the confirm button as destructive.

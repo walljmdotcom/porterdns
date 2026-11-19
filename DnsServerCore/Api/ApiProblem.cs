@@ -100,6 +100,10 @@ internal sealed class ApiProblem : IResult
 
     public static ApiProblem Conflict(string title) => new(StatusCodes.Status409Conflict, "conflict", title);
 
+    /// <summary>A port or address the change needs can't be bound. <paramref name="errors"/> names the field.</summary>
+    public static ApiProblem PortInUse(string title, IReadOnlyDictionary<string, string[]>? errors = null) =>
+        new(StatusCodes.Status409Conflict, "port-in-use", title, errors);
+
     public static ApiProblem CsrfRejected() =>
         new(StatusCodes.Status403Forbidden, "csrf-rejected", "The request didn't come from this console.");
 

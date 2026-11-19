@@ -3,7 +3,7 @@
 // day in the path, the text filter (`q`) and the page of older lines (`cursor`).
 
 import { api, ApiError, apiUrl, errorText } from "./api.js";
-import { confirmDialog, esc, formatAgo, setError, sheet, showModal } from "./dom.js";
+import { confirmDialog, esc, formatAgo, setError, sheet, showModal, wireCopy } from "./dom.js";
 import { LOGIN, currentLocation, navigate, onNavigate, param, parseRoute, withParam } from "./router.js";
 import { toast } from "./toast.js";
 import { SECTIONS, sectionLabel } from "./users.js";
@@ -141,17 +141,6 @@ function closeSheet() {
 }
 
 /** Copies the text of an input to the clipboard, or selects it for the user to copy. */
-function wireCopy(button, input) {
-    button.addEventListener("click", async () => {
-        try {
-            await navigator.clipboard.writeText(input.value);
-            button.textContent = "Copied";
-        } catch {
-            input.select();
-        }
-    });
-}
-
 // Apps
 
 const appsView = {

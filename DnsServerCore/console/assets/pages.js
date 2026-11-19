@@ -5,6 +5,7 @@
 // items.
 
 import { lookupCommands, renderLookup } from "./lookup.js";
+import { renderSettings, settingsCommands } from "./settings.js";
 import { renderSystem, systemCommands } from "./system.js";
 import { renderUsers, usersCommands } from "./users.js";
 
@@ -51,6 +52,7 @@ export const pages = [
     {
         id: "settings", path: "settings", label: "Settings", key: "s", sections: ["settings", "administration"], secondary: true,
         title: "Settings", blurb: "Each section saves on its own, so a half-finished change in one never rides along with another.",
+        render: renderSettings, commands: settingsCommands,
     },
 ];
 

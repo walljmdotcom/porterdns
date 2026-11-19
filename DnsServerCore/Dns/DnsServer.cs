@@ -7463,6 +7463,10 @@ namespace DnsServerCore.Dns
         public string DnsTlsCertificatePassword
         { get { return _dnsTlsCertificatePassword; } }
 
+        /// <summary>The certificate DNS over TLS, HTTPS, and QUIC present, or null when none is loaded.</summary>
+        internal X509Certificate2 DnsTlsCertificate
+        { get { return _dotSslServerAuthenticationOptions?.ServerCertificateContext?.TargetCertificate; } }
+
         public string DnsOverHttpRealIpHeader
         {
             get { return _dnsOverHttpRealIpHeader; }
