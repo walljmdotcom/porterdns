@@ -57,7 +57,7 @@ Settled by Boss.
 
 ## Open questions
 
-- **Deploying the remaining apps.** With the store gone, the three kept apps need another way onto the server: bundle them in the image and install them on first start, or keep manual zip upload.
+- **Deploying the remaining apps.** With the store gone, the three kept apps need another way onto the server: bundle them in the image and install them on first start, or keep manual zip upload. Upload works from the System page or by script with a `pt_` token holding `apps: delete`. A zip holding only the app's `.dll` installs as "no DNS app": it also needs the app's `.deps.json` and `TechnitiumLibrary.IO.dll`, which matters if the image bundles them. Updating an app keeps its `dnsApp.config`.
 - **Unbuilt apps under `Apps/`.** The 22 projects outside the solution don't build. Delete them, or keep them as reference.
 - **Where Porter runs on the network.** ARP only sees devices on the same network segment, so a container needs host networking for MAC discovery, and devices behind another router show up by IP only. If Porter takes over DHCP, leases cover this instead.
 - **Replacing production.** Whether PorterDNS eventually replaces the Technitium container on core.home, and how its config moves over. PorterDNS reads only the split config format that Technitium v14 and later write, which production on v15.6.2 already uses.
