@@ -140,6 +140,13 @@ internal sealed class ApiProblem : IResult
             extensions: new JsonObject { ["at"] = ApiJson.FormatTimestamp(at) }
         );
 
+    /// <summary>
+    /// The DNS server a lookup asked gave no usable answer: it timed out, refused the connection, failed TLS, or sent
+    /// something that isn't a DNS message. The title says which, in words of our own.
+    /// </summary>
+    public static ApiProblem LookupFailed(string title) =>
+        new(StatusCodes.Status502BadGateway, "lookup-failed", title);
+
     public static ApiProblem Unavailable(string title) =>
         new(StatusCodes.Status503ServiceUnavailable, "unavailable", title);
 

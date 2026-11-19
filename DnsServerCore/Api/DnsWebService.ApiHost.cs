@@ -30,6 +30,10 @@ public sealed partial class DnsWebService : IApiHost
 
     DnsApplicationManager IApiHost.Apps => _dnsServer.DnsApplicationManager;
 
+    DnsServer IApiHost.DnsServer => _dnsServer;
+
+    bool IApiHost.IsWebServicePort(int port) => IsWebServicePort(port);
+
     string IApiHost.ConfigFolder => _configFolder;
 
     DateTime IApiHost.StartedAt => _uptimestamp;

@@ -211,6 +211,9 @@ internal sealed class MergePatch
 [JsonSerializable(typeof(ItemsResponse<ServerLogFileResponse>))]
 [JsonSerializable(typeof(ServerLogPageResponse))]
 [JsonSerializable(typeof(SystemResponse))]
+[JsonSerializable(typeof(LookupResponse))]
+[JsonSerializable(typeof(CachePageResponse))]
+[JsonSerializable(typeof(CacheFlushResponse))]
 internal sealed partial class ApiJsonContext : JsonSerializerContext;
 
 /// <summary>A small collection, returned whole.</summary>

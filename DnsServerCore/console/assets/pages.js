@@ -4,6 +4,7 @@
 // URL; a page without one shows a placeholder. `commands(me)`, when present, returns the page's own command palette
 // items.
 
+import { lookupCommands, renderLookup } from "./lookup.js";
 import { renderSystem, systemCommands } from "./system.js";
 import { renderUsers, usersCommands } from "./users.js";
 
@@ -35,6 +36,7 @@ export const pages = [
     {
         id: "lookup", path: "lookup", label: "Look up", key: "l", sections: ["dnsClient", "cache"], secondary: true,
         title: "Look up", blurb: "Ask this server or any other for a record, the way a device would, and see what's cached for a name.",
+        render: renderLookup, commands: lookupCommands,
     },
     {
         id: "system", path: "system", label: "System", key: "y", sections: [], secondary: true,

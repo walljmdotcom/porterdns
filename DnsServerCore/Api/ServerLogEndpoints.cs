@@ -10,7 +10,6 @@ using DnsServerCore.Auth;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.Primitives;
 using Microsoft.Win32.SafeHandles;
 
 namespace DnsServerCore.Api;
@@ -30,8 +29,6 @@ internal sealed record ServerLogPageResponse(IReadOnlyList<ServerLogLineResponse
 internal sealed class ServerLogEndpoints
 {
     private const string DateFormat = "yyyy-MM-dd";
-    private const int DefaultLimit = 100;
-    private const int MaxLimit = 1000;
     private const int MaxFilterChars = 200;
 
     private readonly IApiHost _host;
@@ -80,24 +77,16 @@ internal sealed class ServerLogEndpoints
     {
         IQueryCollection query = context.Request.Query;
 
-        int limit = DefaultLimit;
-        if (Single(query, "limit") is string limitText)
-        {
-            if (!int.TryParse(limitText, NumberStyles.None, CultureInfo.InvariantCulture, out limit)
-                || (limit < 1) || (limit > MaxLimit))
-            {
-                return ApiProblem.BadRequest("limit must be a whole number from 1 to " + MaxLimit + ".");
-            }
-        }
+        int limit = ApiQuery.Limit(query);
 
         long before = long.MaxValue;
-        if (Single(query, "cursor") is string cursor)
+        if (ApiQuery.Single(query, "cursor") is string cursor)
         {
             if (!ServerLogReader.TryDecodeCursor(cursor, out before))
                 return ApiProblem.BadRequest("The cursor isn't one this endpoint gave out.");
         }
 
-        string? filter = Single(query, "q");
+        string? filter = ApiQuery.Single(query, "q");
         if (filter is not null)
         {
             filter = filter.Trim();
@@ -186,16 +175,4 @@ internal sealed class ServerLogEndpoints
 
     private static bool IsDate(string name) =>
         DateTime.TryParseExact(name, DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
-
-    /// <summary>A query parameter given once, or null when absent. Given twice is a 400.</summary>
-    private static string? Single(IQueryCollection query, string name)
-    {
-        if (!query.TryGetValue(name, out StringValues values) || (values.Count == 0))
-            return null;
-
-        if (values.Count > 1)
-            throw new ApiProblemException(ApiProblem.BadRequest(name + " was given more than once."));
-
-        return values[0];
-    }
 }

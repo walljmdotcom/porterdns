@@ -80,7 +80,7 @@ namespace DnsServerCore.Dns
         CustomAddress = 2
     }
 
-    public sealed class DnsServer : IAsyncDisposable, IDisposable, IDnsClient
+    public sealed partial class DnsServer : IAsyncDisposable, IDisposable, IDnsClient
     {
         #region enum
 
@@ -4350,6 +4350,9 @@ namespace DnsServerCore.Dns
 
         private async Task<bool> IsAllowedAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol)
         {
+            if (LookupBypassesBlocking)
+                return true;
+
             if (request.Question.Count > 0)
             {
                 DnsQuestionRecord question = request.Question[0];

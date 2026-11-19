@@ -90,7 +90,7 @@ public sealed partial class DnsWebService
             return;
         }
 
-        FormerWebService formerWebService = new(app, new CancellationTokenSource());
+        FormerWebService formerWebService = new(app, new CancellationTokenSource(), former);
 
         if (Interlocked.Exchange(ref _formerWebService, formerWebService) is FormerWebService replaced)
             await CloseAsync(replaced);
@@ -158,7 +158,32 @@ public sealed partial class DnsWebService
         return endPoints;
     }
 
-    private sealed record FormerWebService(WebApplication App, CancellationTokenSource Closing);
+    /// <summary>
+    /// Whether the web service listens on <paramref name="port"/>: its HTTP and HTTPS ports, and while the window
+    /// lasts, the ports it left. The HTTPS port counts even with TLS off, so turning TLS on changes nothing here.
+    /// </summary>
+    internal bool IsWebServicePort(int port)
+    {
+        if ((port == _webServiceHttpPort) || (port == _webServiceTlsPort))
+            return true;
+
+        if (Volatile.Read(ref _formerWebService) is not FormerWebService former)
+            return false;
+
+        foreach (WebServiceEndPoint endPoint in former.EndPoints)
+        {
+            if (endPoint.Port == port)
+                return true;
+        }
+
+        return false;
+    }
+
+    private sealed record FormerWebService(
+        WebApplication App,
+        CancellationTokenSource Closing,
+        IReadOnlyList<WebServiceEndPoint> EndPoints
+    );
 
     private readonly record struct WebServiceEndPoint(IPAddress Address, int Port, bool Tls)
     {

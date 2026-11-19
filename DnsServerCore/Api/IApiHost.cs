@@ -25,6 +25,9 @@ internal interface IApiHost
     /// <summary>The installed DNS apps.</summary>
     DnsApplicationManager Apps { get; }
 
+    /// <summary>The DNS server the web service runs, for lookups and its cache.</summary>
+    DnsServer DnsServer { get; }
+
     /// <summary>The absolute path of the folder the server keeps its config in.</summary>
     string ConfigFolder { get; }
 
@@ -39,6 +42,11 @@ internal interface IApiHost
 
     /// <summary>The client's address, taken from the real-IP header when a trusted proxy sent the request.</summary>
     IPEndPoint GetClientEndPoint(HttpContext context);
+
+    /// <summary>
+    /// Whether the web service listens on this port, now or at the address it left within the last few minutes.
+    /// </summary>
+    bool IsWebServicePort(int port);
 
     /// <summary>Whether forwarded headers from this peer are believed. A null address is a Unix socket.</summary>
     bool IsTrustedProxy(IPAddress? address);
