@@ -4,9 +4,7 @@ using System;
 using System.Buffers.Text;
 using System.Net;
 using System.Security.Cryptography;
-using System.Threading.Tasks;
 using DnsServerCore.Auth;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 
 namespace DnsServerCore.Api;
@@ -24,8 +22,6 @@ internal static class ConsoleSessions
 
     private const int IdBytes = 32;
     private const int IdChars = 43;
-
-    private static readonly object SessionKey = new();
 
     /// <summary>
     /// Always Secure, so the console needs HTTPS (browsers treat localhost as secure). Lax rather than Strict,
@@ -54,7 +50,7 @@ internal static class ConsoleSessions
         RandomNumberGenerator.Fill(id);
 
         UserSession session = authManager.CreateConsoleSession(
-            Hash(id),
+            ApiKeys.Hash(id),
             user,
             signInMethod,
             clientAddress,
@@ -67,14 +63,11 @@ internal static class ConsoleSessions
 
     public static void ClearCookie(HttpContext context) => context.Response.Cookies.Delete(CookieName, CookieOptions());
 
-    /// <summary>The session <see cref="ConsoleSessionFilter"/> found for this request, if any.</summary>
-    public static UserSession? Current(HttpContext context) => context.Items[SessionKey] as UserSession;
-
     /// <summary>
-    /// Finds the live console session the request's cookie names and marks it seen, which resets its idle timer.
-    /// A session idle past the timeout is deleted and its cookie cleared.
+    /// Finds the live console session the request's cookie names and, when <paramref name="markSeen"/> is set, marks
+    /// it seen, which resets its idle timer. A session idle past the timeout is deleted and its cookie cleared.
     /// </summary>
-    public static UserSession? Authenticate(HttpContext context, IApiHost host)
+    public static UserSession? Authenticate(HttpContext context, IApiHost host, bool markSeen)
     {
         string? cookie = context.Request.Cookies[CookieName];
         if (cookie is null)
@@ -89,7 +82,7 @@ internal static class ConsoleSessions
         }
 
         AuthManager authManager = host.AuthManager;
-        string key = Hash(id);
+        string key = ApiKeys.Hash(id);
         UserSession? session = authManager.GetSession(key);
 
         if ((session is null) || (session.Type != UserSessionType.Console) || (session.User is null))
@@ -109,42 +102,12 @@ internal static class ConsoleSessions
         if (session.User.Disabled)
             return null;
 
-        session.UpdateLastSeen(host.GetClientEndPoint(context).Address, context.Request.Headers.UserAgent);
-        authManager.LazySaveConfigFile();
+        if (markSeen)
+        {
+            session.UpdateLastSeen(host.GetClientEndPoint(context).Address, context.Request.Headers.UserAgent);
+            authManager.LazySaveConfigFile();
+        }
 
-        context.Items[SessionKey] = session;
         return session;
-    }
-
-    private static string Hash(ReadOnlySpan<byte> id)
-    {
-        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
-        SHA256.HashData(id, hash);
-        return Convert.ToHexStringLower(hash);
-    }
-}
-
-/// <summary>
-/// Reads the console session from the cookie, and answers 401 for an endpoint that needs one when there is none.
-/// Endpoints marked AllowAnonymous run without one.
-/// </summary>
-internal sealed class ConsoleSessionFilter : IEndpointFilter
-{
-    private readonly IApiHost _host;
-
-    public ConsoleSessionFilter(IApiHost host)
-    {
-        _host = host;
-    }
-
-    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-    {
-        HttpContext httpContext = context.HttpContext;
-        UserSession? session = ConsoleSessions.Authenticate(httpContext, _host);
-
-        if ((session is null) && (httpContext.GetEndpoint()?.Metadata.GetMetadata<IAllowAnonymous>() is null))
-            return ApiProblem.Unauthenticated();
-
-        return await next(context);
     }
 }

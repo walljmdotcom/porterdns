@@ -77,7 +77,8 @@ internal static class ConsoleOrigin
 
 /// <summary>
 /// Answers 403 csrf-rejected to a POST, PUT, PATCH, or DELETE whose Origin isn't the console's, signed in or not,
-/// so a page on another host can't sign the browser in either. GETs change nothing and pass.
+/// so a page on another host can't sign the browser in either. GETs change nothing and pass, and so does a request
+/// with an Authorization header, which a browser never adds by itself and which makes the cookie go unread.
 /// </summary>
 internal sealed class CsrfOriginFilter : IEndpointFilter
 {
@@ -91,9 +92,13 @@ internal sealed class CsrfOriginFilter : IEndpointFilter
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         HttpContext httpContext = context.HttpContext;
+        HttpRequest request = httpContext.Request;
 
-        if (ConsoleOrigin.IsStateChanging(httpContext.Request.Method) && !ConsoleOrigin.Matches(httpContext, _host))
+        if (ConsoleOrigin.IsStateChanging(request.Method) && !ApiTokens.CarriesToken(request)
+            && !ConsoleOrigin.Matches(httpContext, _host))
+        {
             return ApiProblem.CsrfRejected();
+        }
 
         return await next(context);
     }

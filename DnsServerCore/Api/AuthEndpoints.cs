@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,9 +18,16 @@ namespace DnsServerCore.Api;
 
 internal sealed record LocalSignInRequest(string? Username, string? Password, string? Totp);
 
+internal sealed record OidcMethod(bool Enabled, string Label);
+
+internal sealed record AuthMethodsResponse(OidcMethod Oidc, bool Local);
+
 /// <summary>Console sign-in and sign-out under /api/v1/auth.</summary>
 internal sealed class AuthEndpoints
 {
+    /// <summary>What the login page's single sign-on button says. The server keeps no name for its provider.</summary>
+    private const string OidcLabel = "Keycloak";
+
     private readonly IApiHost _host;
 
     private AuthEndpoints(IApiHost host)
@@ -32,10 +40,20 @@ internal sealed class AuthEndpoints
         AuthEndpoints endpoints = new(host);
         RouteGroupBuilder auth = api.MapGroup("/auth");
 
+        auth.MapGet("/methods", endpoints.Methods).AllowAnonymous();
         auth.MapPost("/local", endpoints.SignInLocalAsync).AllowAnonymous();
-        auth.MapPost("/sign-out", endpoints.SignOut);
+        auth.MapPost("/sign-out", endpoints.SignOut).RequireConsoleSession();
         // Typed as a Func so it isn't bound as a RequestDelegate, which would drop the result it returns.
         auth.MapGet("/oidc/start", (Func<HttpContext, Task<IResult>>)endpoints.StartOidcAsync).AllowAnonymous();
+    }
+
+    /// <summary>
+    /// The sign-in methods the login page offers. Local sign-in is offered while any local user is enabled.
+    /// </summary>
+    private IResult Methods()
+    {
+        bool local = _host.AuthManager.Users.Any(static user => (user.Type == UserType.Local) && !user.Disabled);
+        return ApiJson.Ok(new AuthMethodsResponse(new OidcMethod(_host.SsoEnabled, OidcLabel), local));
     }
 
     /// <summary>
@@ -76,7 +94,7 @@ internal sealed class AuthEndpoints
         switch (result.Outcome)
         {
             case SignInOutcome.SignedIn when result.User is User user:
-                if (ConsoleSessions.Current(context) is UserSession previous)
+                if (ApiCaller.Current(context) is { Type: UserSessionType.Console } previous)
                     authManager.DeleteSession(previous.Token);
 
                 ConsoleSessions.Start(context, authManager, user, ConsoleSignInMethod.Local, client.Address);
@@ -109,7 +127,7 @@ internal sealed class AuthEndpoints
     {
         AuthManager authManager = _host.AuthManager;
 
-        if (ConsoleSessions.Current(context) is UserSession session)
+        if (ApiCaller.Current(context) is UserSession session)
         {
             authManager.DeleteSession(session.Token);
             authManager.SaveConfigFile();

@@ -81,6 +81,7 @@ namespace DnsServerCore
 
         readonly LogManager _log;
         readonly AuthManager _authManager;
+        readonly ApiEvents _apiEvents;
 
         readonly WebServiceApi _api;
         readonly WebServiceDashboardApi _dashboardApi;
@@ -171,6 +172,7 @@ namespace DnsServerCore
 
             _log = new LogManager(isPortableApp, _configFolder);
             _authManager = new AuthManager(_configFolder, _log);
+            _apiEvents = new ApiEvents(_authManager);
 
             _api = new WebServiceApi(this);
             _dashboardApi = new WebServiceDashboardApi(this);
@@ -1297,8 +1299,11 @@ namespace DnsServerCore
 
                         try
                         {
-                            await StopWebServiceAsync();
-                            await TryStartWebServiceAsync(oldWebServiceLocalAddresses, oldWebServiceHttpPort, oldWebServiceTlsPort);
+                            await RestartWebServiceAsync(
+                                oldWebServiceLocalAddresses,
+                                oldWebServiceHttpPort,
+                                oldWebServiceTlsPort
+                            );
 
                             _log.Write("Web service was restarted successfully.");
                         }
@@ -1417,9 +1422,31 @@ namespace DnsServerCore
 
         private async Task StartWebServiceAsync(bool httpOnlyMode)
         {
+            try
+            {
+                _webService = await StartWebApplicationAsync(httpOnlyMode, null);
+            }
+            catch
+            {
+                await StopWebServiceAsync();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Builds and starts the web service. With <paramref name="formerEndPoints"/> set, it is the console kept at
+        /// the addresses it just left: it listens only there, without Unix sockets or single sign-on.
+        /// </summary>
+        private async Task<WebApplication> StartWebApplicationAsync(
+            bool httpOnlyMode,
+            IReadOnlyList<WebServiceEndPoint> formerEndPoints
+        )
+        {
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
 
-            bool ssoEnabled = _authManager.SsoEnabled && (_authManager.SsoAuthority is not null) && (_authManager.SsoClientId is not null) && (_authManager.SsoClientSecret is not null);
+            bool ssoEnabled = (formerEndPoints is null) && _authManager.SsoEnabled
+                && (_authManager.SsoAuthority is not null) && (_authManager.SsoClientId is not null)
+                && (_authManager.SsoClientSecret is not null);
             if (ssoEnabled)
             {
                 builder.Services.AddAuthentication(delegate (AuthenticationOptions options)
@@ -1553,6 +1580,22 @@ namespace DnsServerCore
 
             builder.WebHost.ConfigureKestrel(delegate (WebHostBuilderContext context, KestrelServerOptions serverOptions)
             {
+                serverOptions.AddServerHeader = false;
+                serverOptions.Limits.MaxRequestBodySize = int.MaxValue;
+
+                if (formerEndPoints is not null)
+                {
+                    foreach (WebServiceEndPoint endPoint in formerEndPoints)
+                    {
+                        if (endPoint.Tls)
+                            serverOptions.Listen(endPoint.Address, endPoint.Port, ConfigureHttpsListener);
+                        else
+                            serverOptions.Listen(endPoint.Address, endPoint.Port);
+                    }
+
+                    return;
+                }
+
                 //http
                 foreach (IPAddress webServiceLocalAddress in _webServiceLocalAddresses)
                     serverOptions.Listen(webServiceLocalAddress, _webServiceHttpPort);
@@ -1604,26 +1647,8 @@ namespace DnsServerCore
                 if (!httpOnlyMode && _webServiceEnableTls && (_webServiceSslServerAuthenticationOptions is not null))
                 {
                     foreach (IPAddress webServiceLocalAddress in _webServiceLocalAddresses)
-                    {
-                        serverOptions.Listen(webServiceLocalAddress, _webServiceTlsPort, delegate (ListenOptions listenOptions)
-                        {
-                            if (_webServiceEnableHttp3)
-                                listenOptions.Protocols = HttpProtocols.Http1AndHttp2AndHttp3;
-                            else if (IsHttp2Supported())
-                                listenOptions.Protocols = HttpProtocols.Http1AndHttp2;
-                            else
-                                listenOptions.Protocols = HttpProtocols.Http1;
-
-                            listenOptions.UseHttps(delegate (SslStream stream, SslClientHelloInfo clientHelloInfo, object state, CancellationToken cancellationToken)
-                            {
-                                return ValueTask.FromResult(_webServiceSslServerAuthenticationOptions);
-                            }, null);
-                        });
-                    }
+                        serverOptions.Listen(webServiceLocalAddress, _webServiceTlsPort, ConfigureHttpsListener);
                 }
-
-                serverOptions.AddServerHeader = false;
-                serverOptions.Limits.MaxRequestBodySize = int.MaxValue;
             });
 
             builder.Services.Configure(delegate (FormOptions options)
@@ -1633,11 +1658,11 @@ namespace DnsServerCore
 
             builder.Logging.ClearProviders();
 
-            _webService = builder.Build();
+            WebApplication app = builder.Build();
 
             if (ssoEnabled)
             {
-                _webService.Use(delegate (HttpContext context, Func<Task> next)
+                app.Use(delegate (HttpContext context, Func<Task> next)
                 {
                     //to allow OIDC to generate correct redirect URI for the callback
                     IPAddress remoteIP = context.Connection.RemoteIpAddress;
@@ -1659,17 +1684,17 @@ namespace DnsServerCore
                     return next();
                 });
 
-                _webService.UseAuthentication();
-                _webService.UseAuthorization();
+                app.UseAuthentication();
+                app.UseAuthorization();
             }
 
-            _webService.UseResponseCompression();
+            app.UseResponseCompression();
 
             if (!httpOnlyMode && _webServiceHttpToTlsRedirect && _webServiceEnableTls && (_webServiceSslServerAuthenticationOptions is not null))
-                _webService.Use(WebServiceHttpsRedirectionMiddleware);
+                app.Use(WebServiceHttpsRedirectionMiddleware);
 
-            _webService.UseDefaultFiles();
-            _webService.UseStaticFiles(new StaticFileOptions()
+            app.UseDefaultFiles();
+            app.UseStaticFiles(new StaticFileOptions()
             {
                 OnPrepareResponse = delegate (StaticFileResponseContext ctx)
                 {
@@ -1690,11 +1715,35 @@ namespace DnsServerCore
                 ServeUnknownFileTypes = true
             });
 
-            ConfigureWebServiceRoutes();
+            ConfigureWebServiceRoutes(app);
+
+            if (formerEndPoints is not null)
+            {
+                try
+                {
+                    await app.StartAsync();
+                }
+                catch
+                {
+                    await app.DisposeAsync();
+                    throw;
+                }
+
+                foreach (WebServiceEndPoint endPoint in formerEndPoints)
+                {
+                    _log.Write(
+                        new IPEndPoint(endPoint.Address, endPoint.Port),
+                        endPoint.Tls ? "Https" : "Http",
+                        "Web Service keeps answering at its former address for " + FormerAddressWindow + "."
+                    );
+                }
+
+                return app;
+            }
 
             try
             {
-                await _webService.StartAsync();
+                await app.StartAsync();
 
                 foreach (IPAddress webServiceLocalAddress in _webServiceLocalAddresses)
                 {
@@ -1712,7 +1761,7 @@ namespace DnsServerCore
             }
             catch
             {
-                await StopWebServiceAsync();
+                await app.DisposeAsync();
 
                 foreach (IPAddress webServiceLocalAddress in _webServiceLocalAddresses)
                 {
@@ -1732,10 +1781,29 @@ namespace DnsServerCore
             }
 
             _ssoEnabled = ssoEnabled;
+            return app;
+        }
+
+        private void ConfigureHttpsListener(ListenOptions listenOptions)
+        {
+            if (_webServiceEnableHttp3)
+                listenOptions.Protocols = HttpProtocols.Http1AndHttp2AndHttp3;
+            else if (IsHttp2Supported())
+                listenOptions.Protocols = HttpProtocols.Http1AndHttp2;
+            else
+                listenOptions.Protocols = HttpProtocols.Http1;
+
+            listenOptions.UseHttps(
+                (stream, clientHelloInfo, state, cancellationToken) =>
+                    ValueTask.FromResult(_webServiceSslServerAuthenticationOptions),
+                null
+            );
         }
 
         private async Task StopWebServiceAsync()
         {
+            await CloseFormerWebServiceAsync();
+
             if (_webService is not null)
             {
                 await _webService.DisposeAsync();
@@ -1789,170 +1857,170 @@ namespace DnsServerCore
             return IPENDPOINT_ANY_0;
         }
 
-        private void ConfigureWebServiceRoutes()
+        private void ConfigureWebServiceRoutes(WebApplication app)
         {
-            _webService.UseExceptionHandler(WebServiceExceptionHandler);
+            app.UseExceptionHandler(WebServiceExceptionHandler);
 
-            _webService.Use(WebServiceApiMiddleware);
+            app.Use(WebServiceApiMiddleware);
 
-            _webService.UseRouting();
+            app.UseRouting();
 
             //new api
-            RouteGroupBuilder apiV1 = ApiV1.Map(_webService, this);
+            RouteGroupBuilder apiV1 = ApiV1.Map(app, this);
             ConfigureApiV1?.Invoke(apiV1);
 
             //status
-            _webService.MapGetAndPost("/api/status", _authApi.StatusAsync);
+            app.MapGetAndPost("/api/status", _authApi.StatusAsync);
 
             //sso
-            _webService.MapGetAndPost("/sso/login", _authApi.SsoLoginAsync);
-            _webService.MapGetAndPost("/api/sso/status", _authApi.StatusAsync); //depricated
+            app.MapGetAndPost("/sso/login", _authApi.SsoLoginAsync);
+            app.MapGetAndPost("/api/sso/status", _authApi.StatusAsync); //depricated
 
             //user auth
-            _webService.MapGetAndPost("/api/user/login", delegate (HttpContext context) { return _authApi.LoginAsync(context, UserSessionType.Standard); });
-            _webService.MapGetAndPost("/api/user/createToken", _authApi.CreateToken);
-            _webService.MapGetAndPost("/api/user/logout", _authApi.Logout);
+            app.MapGetAndPost("/api/user/login", delegate (HttpContext context) { return _authApi.LoginAsync(context, UserSessionType.Standard); });
+            app.MapGetAndPost("/api/user/createToken", _authApi.CreateToken);
+            app.MapGetAndPost("/api/user/logout", _authApi.Logout);
 
             //user
-            _webService.MapGetAndPost("/api/user/createSingleUseToken", _authApi.CreateSingleUseToken);
-            _webService.MapGetAndPost("/api/user/session/get", _authApi.GetCurrentSessionDetails);
-            _webService.MapGetAndPost("/api/user/session/delete", delegate (HttpContext context) { _authApi.DeleteSession(context, false); });
-            _webService.MapGetAndPost("/api/user/changePassword", _authApi.ChangePasswordAsync);
-            _webService.MapGetAndPost("/api/user/2fa/init", _authApi.Initialize2FA);
-            _webService.MapGetAndPost("/api/user/2fa/enable", _authApi.Enable2FA);
-            _webService.MapGetAndPost("/api/user/2fa/disable", _authApi.Disable2FA);
-            _webService.MapGetAndPost("/api/user/profile/get", _authApi.GetProfile);
-            _webService.MapGetAndPost("/api/user/profile/set", _authApi.SetProfile);
+            app.MapGetAndPost("/api/user/createSingleUseToken", _authApi.CreateSingleUseToken);
+            app.MapGetAndPost("/api/user/session/get", _authApi.GetCurrentSessionDetails);
+            app.MapGetAndPost("/api/user/session/delete", delegate (HttpContext context) { _authApi.DeleteSession(context, false); });
+            app.MapGetAndPost("/api/user/changePassword", _authApi.ChangePasswordAsync);
+            app.MapGetAndPost("/api/user/2fa/init", _authApi.Initialize2FA);
+            app.MapGetAndPost("/api/user/2fa/enable", _authApi.Enable2FA);
+            app.MapGetAndPost("/api/user/2fa/disable", _authApi.Disable2FA);
+            app.MapGetAndPost("/api/user/profile/get", _authApi.GetProfile);
+            app.MapGetAndPost("/api/user/profile/set", _authApi.SetProfile);
 
             //dashboard
-            _webService.MapGetAndPost("/api/dashboard/metrics/json", _dashboardApi.GetMetricsJson);
-            _webService.MapGetAndPost("/api/dashboard/metrics/text", _dashboardApi.GetMetricsText);
-            _webService.MapGetAndPost("/api/dashboard/stats/get", _dashboardApi.GetStatsAsync);
-            _webService.MapGetAndPost("/api/dashboard/stats/getTop", _dashboardApi.GetTopStatsAsync);
-            _webService.MapGetAndPost("/api/dashboard/stats/deleteAll", _logsApi.DeleteAllStats);
+            app.MapGetAndPost("/api/dashboard/metrics/json", _dashboardApi.GetMetricsJson);
+            app.MapGetAndPost("/api/dashboard/metrics/text", _dashboardApi.GetMetricsText);
+            app.MapGetAndPost("/api/dashboard/stats/get", _dashboardApi.GetStatsAsync);
+            app.MapGetAndPost("/api/dashboard/stats/getTop", _dashboardApi.GetTopStatsAsync);
+            app.MapGetAndPost("/api/dashboard/stats/deleteAll", _logsApi.DeleteAllStats);
 
             //zones
-            _webService.MapGetAndPost("/api/zones/list", _zonesApi.ListZones);
-            _webService.MapGetAndPost("/api/zones/create", _zonesApi.CreateZoneAsync);
-            _webService.MapGetAndPost("/api/zones/import", _zonesApi.ImportZoneAsync);
-            _webService.MapGetAndPost("/api/zones/export", _zonesApi.ExportZoneAsync);
-            _webService.MapGetAndPost("/api/zones/clone", _zonesApi.CloneZone);
-            _webService.MapGetAndPost("/api/zones/convert", _zonesApi.ConvertZone);
-            _webService.MapGetAndPost("/api/zones/enable", _zonesApi.EnableZone);
-            _webService.MapGetAndPost("/api/zones/disable", _zonesApi.DisableZone);
-            _webService.MapGetAndPost("/api/zones/delete", _zonesApi.DeleteZone);
-            _webService.MapGetAndPost("/api/zones/resync", _zonesApi.ResyncZone);
-            _webService.MapGetAndPost("/api/zones/options/get", _zonesApi.GetZoneOptions);
-            _webService.MapGetAndPost("/api/zones/options/set", _zonesApi.SetZoneOptions);
-            _webService.MapGetAndPost("/api/zones/permissions/get", delegate (HttpContext context) { _authApi.GetPermissionDetails(context, PermissionSection.Zones); });
-            _webService.MapGetAndPost("/api/zones/permissions/set", delegate (HttpContext context) { _authApi.SetPermissionsDetails(context, PermissionSection.Zones); });
-            _webService.MapGetAndPost("/api/zones/dnssec/sign", _zonesApi.SignPrimaryZone);
-            _webService.MapGetAndPost("/api/zones/dnssec/unsign", _zonesApi.UnsignPrimaryZone);
-            _webService.MapGetAndPost("/api/zones/dnssec/viewDS", _zonesApi.GetPrimaryZoneDsInfo);
-            _webService.MapGetAndPost("/api/zones/dnssec/properties/get", _zonesApi.GetPrimaryZoneDnssecProperties);
-            _webService.MapGetAndPost("/api/zones/dnssec/properties/convertToNSEC", _zonesApi.ConvertPrimaryZoneToNSEC);
-            _webService.MapGetAndPost("/api/zones/dnssec/properties/convertToNSEC3", _zonesApi.ConvertPrimaryZoneToNSEC3);
-            _webService.MapGetAndPost("/api/zones/dnssec/properties/updateNSEC3Params", _zonesApi.UpdatePrimaryZoneNSEC3Parameters);
-            _webService.MapGetAndPost("/api/zones/dnssec/properties/updateDnsKeyTtl", _zonesApi.UpdatePrimaryZoneDnssecDnsKeyTtl);
-            _webService.MapGetAndPost("/api/zones/dnssec/properties/generatePrivateKey", _zonesApi.AddPrimaryZoneDnssecPrivateKey);
-            _webService.MapGetAndPost("/api/zones/dnssec/properties/addPrivateKey", _zonesApi.AddPrimaryZoneDnssecPrivateKey);
-            _webService.MapGetAndPost("/api/zones/dnssec/properties/updatePrivateKey", _zonesApi.UpdatePrimaryZoneDnssecPrivateKey);
-            _webService.MapGetAndPost("/api/zones/dnssec/properties/deletePrivateKey", _zonesApi.DeletePrimaryZoneDnssecPrivateKey);
-            _webService.MapGetAndPost("/api/zones/dnssec/properties/publishAllPrivateKeys", _zonesApi.PublishAllGeneratedPrimaryZoneDnssecPrivateKeys);
-            _webService.MapGetAndPost("/api/zones/dnssec/properties/activateKskDnsKey", _zonesApi.ActivatePrimaryZoneKskDnsKey);
-            _webService.MapGetAndPost("/api/zones/dnssec/properties/rolloverDnsKey", _zonesApi.RolloverPrimaryZoneDnsKey);
-            _webService.MapGetAndPost("/api/zones/dnssec/properties/retireDnsKey", _zonesApi.RetirePrimaryZoneDnsKeyAsync);
-            _webService.MapGetAndPost("/api/zones/records/add", _zonesApi.AddRecord);
-            _webService.MapGetAndPost("/api/zones/records/get", _zonesApi.GetRecords);
-            _webService.MapGetAndPost("/api/zones/records/update", _zonesApi.UpdateRecord);
-            _webService.MapGetAndPost("/api/zones/records/delete", _zonesApi.DeleteRecord);
+            app.MapGetAndPost("/api/zones/list", _zonesApi.ListZones);
+            app.MapGetAndPost("/api/zones/create", _zonesApi.CreateZoneAsync);
+            app.MapGetAndPost("/api/zones/import", _zonesApi.ImportZoneAsync);
+            app.MapGetAndPost("/api/zones/export", _zonesApi.ExportZoneAsync);
+            app.MapGetAndPost("/api/zones/clone", _zonesApi.CloneZone);
+            app.MapGetAndPost("/api/zones/convert", _zonesApi.ConvertZone);
+            app.MapGetAndPost("/api/zones/enable", _zonesApi.EnableZone);
+            app.MapGetAndPost("/api/zones/disable", _zonesApi.DisableZone);
+            app.MapGetAndPost("/api/zones/delete", _zonesApi.DeleteZone);
+            app.MapGetAndPost("/api/zones/resync", _zonesApi.ResyncZone);
+            app.MapGetAndPost("/api/zones/options/get", _zonesApi.GetZoneOptions);
+            app.MapGetAndPost("/api/zones/options/set", _zonesApi.SetZoneOptions);
+            app.MapGetAndPost("/api/zones/permissions/get", delegate (HttpContext context) { _authApi.GetPermissionDetails(context, PermissionSection.Zones); });
+            app.MapGetAndPost("/api/zones/permissions/set", delegate (HttpContext context) { _authApi.SetPermissionsDetails(context, PermissionSection.Zones); });
+            app.MapGetAndPost("/api/zones/dnssec/sign", _zonesApi.SignPrimaryZone);
+            app.MapGetAndPost("/api/zones/dnssec/unsign", _zonesApi.UnsignPrimaryZone);
+            app.MapGetAndPost("/api/zones/dnssec/viewDS", _zonesApi.GetPrimaryZoneDsInfo);
+            app.MapGetAndPost("/api/zones/dnssec/properties/get", _zonesApi.GetPrimaryZoneDnssecProperties);
+            app.MapGetAndPost("/api/zones/dnssec/properties/convertToNSEC", _zonesApi.ConvertPrimaryZoneToNSEC);
+            app.MapGetAndPost("/api/zones/dnssec/properties/convertToNSEC3", _zonesApi.ConvertPrimaryZoneToNSEC3);
+            app.MapGetAndPost("/api/zones/dnssec/properties/updateNSEC3Params", _zonesApi.UpdatePrimaryZoneNSEC3Parameters);
+            app.MapGetAndPost("/api/zones/dnssec/properties/updateDnsKeyTtl", _zonesApi.UpdatePrimaryZoneDnssecDnsKeyTtl);
+            app.MapGetAndPost("/api/zones/dnssec/properties/generatePrivateKey", _zonesApi.AddPrimaryZoneDnssecPrivateKey);
+            app.MapGetAndPost("/api/zones/dnssec/properties/addPrivateKey", _zonesApi.AddPrimaryZoneDnssecPrivateKey);
+            app.MapGetAndPost("/api/zones/dnssec/properties/updatePrivateKey", _zonesApi.UpdatePrimaryZoneDnssecPrivateKey);
+            app.MapGetAndPost("/api/zones/dnssec/properties/deletePrivateKey", _zonesApi.DeletePrimaryZoneDnssecPrivateKey);
+            app.MapGetAndPost("/api/zones/dnssec/properties/publishAllPrivateKeys", _zonesApi.PublishAllGeneratedPrimaryZoneDnssecPrivateKeys);
+            app.MapGetAndPost("/api/zones/dnssec/properties/activateKskDnsKey", _zonesApi.ActivatePrimaryZoneKskDnsKey);
+            app.MapGetAndPost("/api/zones/dnssec/properties/rolloverDnsKey", _zonesApi.RolloverPrimaryZoneDnsKey);
+            app.MapGetAndPost("/api/zones/dnssec/properties/retireDnsKey", _zonesApi.RetirePrimaryZoneDnsKeyAsync);
+            app.MapGetAndPost("/api/zones/records/add", _zonesApi.AddRecord);
+            app.MapGetAndPost("/api/zones/records/get", _zonesApi.GetRecords);
+            app.MapGetAndPost("/api/zones/records/update", _zonesApi.UpdateRecord);
+            app.MapGetAndPost("/api/zones/records/delete", _zonesApi.DeleteRecord);
 
             //cache
-            _webService.MapGetAndPost("/api/cache/list", _otherZonesApi.ListCachedZones);
-            _webService.MapGetAndPost("/api/cache/delete", _otherZonesApi.DeleteCachedZone);
-            _webService.MapGetAndPost("/api/cache/flush", _otherZonesApi.FlushCache);
+            app.MapGetAndPost("/api/cache/list", _otherZonesApi.ListCachedZones);
+            app.MapGetAndPost("/api/cache/delete", _otherZonesApi.DeleteCachedZone);
+            app.MapGetAndPost("/api/cache/flush", _otherZonesApi.FlushCache);
 
             //allowed
-            _webService.MapGetAndPost("/api/allowed/list", _otherZonesApi.ListAllowedZones);
-            _webService.MapGetAndPost("/api/allowed/add", _otherZonesApi.AllowZone);
-            _webService.MapGetAndPost("/api/allowed/delete", _otherZonesApi.DeleteAllowedZone);
-            _webService.MapGetAndPost("/api/allowed/flush", _otherZonesApi.FlushAllowedZone);
-            _webService.MapGetAndPost("/api/allowed/import", _otherZonesApi.ImportAllowedZones);
-            _webService.MapGetAndPost("/api/allowed/export", _otherZonesApi.ExportAllowedZonesAsync);
+            app.MapGetAndPost("/api/allowed/list", _otherZonesApi.ListAllowedZones);
+            app.MapGetAndPost("/api/allowed/add", _otherZonesApi.AllowZone);
+            app.MapGetAndPost("/api/allowed/delete", _otherZonesApi.DeleteAllowedZone);
+            app.MapGetAndPost("/api/allowed/flush", _otherZonesApi.FlushAllowedZone);
+            app.MapGetAndPost("/api/allowed/import", _otherZonesApi.ImportAllowedZones);
+            app.MapGetAndPost("/api/allowed/export", _otherZonesApi.ExportAllowedZonesAsync);
 
             //blocked
-            _webService.MapGetAndPost("/api/blocked/list", _otherZonesApi.ListBlockedZones);
-            _webService.MapGetAndPost("/api/blocked/add", _otherZonesApi.BlockZone);
-            _webService.MapGetAndPost("/api/blocked/delete", _otherZonesApi.DeleteBlockedZone);
-            _webService.MapGetAndPost("/api/blocked/flush", _otherZonesApi.FlushBlockedZone);
-            _webService.MapGetAndPost("/api/blocked/import", _otherZonesApi.ImportBlockedZones);
-            _webService.MapGetAndPost("/api/blocked/export", _otherZonesApi.ExportBlockedZonesAsync);
+            app.MapGetAndPost("/api/blocked/list", _otherZonesApi.ListBlockedZones);
+            app.MapGetAndPost("/api/blocked/add", _otherZonesApi.BlockZone);
+            app.MapGetAndPost("/api/blocked/delete", _otherZonesApi.DeleteBlockedZone);
+            app.MapGetAndPost("/api/blocked/flush", _otherZonesApi.FlushBlockedZone);
+            app.MapGetAndPost("/api/blocked/import", _otherZonesApi.ImportBlockedZones);
+            app.MapGetAndPost("/api/blocked/export", _otherZonesApi.ExportBlockedZonesAsync);
 
             //apps
-            _webService.MapGetAndPost("/api/apps/list", _appsApi.ListInstalledApps);
-            _webService.MapPost("/api/apps/install", _appsApi.InstallAppAsync);
-            _webService.MapPost("/api/apps/update", _appsApi.UpdateAppAsync);
-            _webService.MapGetAndPost("/api/apps/uninstall", _appsApi.UninstallAppAsync);
-            _webService.MapGetAndPost("/api/apps/config/get", _appsApi.GetAppConfigAsync);
-            _webService.MapGetAndPost("/api/apps/config/set", _appsApi.SetAppConfigAsync);
+            app.MapGetAndPost("/api/apps/list", _appsApi.ListInstalledApps);
+            app.MapPost("/api/apps/install", _appsApi.InstallAppAsync);
+            app.MapPost("/api/apps/update", _appsApi.UpdateAppAsync);
+            app.MapGetAndPost("/api/apps/uninstall", _appsApi.UninstallAppAsync);
+            app.MapGetAndPost("/api/apps/config/get", _appsApi.GetAppConfigAsync);
+            app.MapGetAndPost("/api/apps/config/set", _appsApi.SetAppConfigAsync);
 
             //dns client
-            _webService.MapGetAndPost("/api/dnsClient/resolve", _api.ResolveQueryAsync);
-            _webService.MapGetAndPost("/api/dnsClient/healthCheck", _api.HealthCheckAsync);
+            app.MapGetAndPost("/api/dnsClient/resolve", _api.ResolveQueryAsync);
+            app.MapGetAndPost("/api/dnsClient/healthCheck", _api.HealthCheckAsync);
 
             //settings
-            _webService.MapGetAndPost("/api/settings/get", _settingsApi.GetDnsSettings);
-            _webService.MapGetAndPost("/api/settings/set", _settingsApi.SetDnsSettingsAsync);
-            _webService.MapGetAndPost("/api/settings/getTsigKeyNames", _settingsApi.GetTsigKeyNames);
-            _webService.MapGetAndPost("/api/settings/forceUpdateBlockLists", _settingsApi.ForceUpdateBlockLists);
-            _webService.MapGetAndPost("/api/settings/temporaryDisableBlocking", _settingsApi.TemporaryDisableBlocking);
-            _webService.MapGetAndPost("/api/settings/backup", _settingsApi.BackupSettingsAsync);
-            _webService.MapPost("/api/settings/restore", _settingsApi.RestoreSettingsAsync);
+            app.MapGetAndPost("/api/settings/get", _settingsApi.GetDnsSettings);
+            app.MapGetAndPost("/api/settings/set", _settingsApi.SetDnsSettingsAsync);
+            app.MapGetAndPost("/api/settings/getTsigKeyNames", _settingsApi.GetTsigKeyNames);
+            app.MapGetAndPost("/api/settings/forceUpdateBlockLists", _settingsApi.ForceUpdateBlockLists);
+            app.MapGetAndPost("/api/settings/temporaryDisableBlocking", _settingsApi.TemporaryDisableBlocking);
+            app.MapGetAndPost("/api/settings/backup", _settingsApi.BackupSettingsAsync);
+            app.MapPost("/api/settings/restore", _settingsApi.RestoreSettingsAsync);
 
             //dhcp
-            _webService.MapGetAndPost("/api/dhcp/leases/list", _dhcpApi.ListDhcpLeases);
-            _webService.MapGetAndPost("/api/dhcp/leases/remove", _dhcpApi.RemoveDhcpLease);
-            _webService.MapGetAndPost("/api/dhcp/leases/convertToReserved", _dhcpApi.ConvertToReservedLease);
-            _webService.MapGetAndPost("/api/dhcp/leases/convertToDynamic", _dhcpApi.ConvertToDynamicLease);
-            _webService.MapGetAndPost("/api/dhcp/scopes/list", _dhcpApi.ListDhcpScopes);
-            _webService.MapGetAndPost("/api/dhcp/scopes/get", _dhcpApi.GetDhcpScope);
-            _webService.MapGetAndPost("/api/dhcp/scopes/set", _dhcpApi.SetDhcpScopeAsync);
-            _webService.MapGetAndPost("/api/dhcp/scopes/addReservedLease", _dhcpApi.AddReservedLease);
-            _webService.MapGetAndPost("/api/dhcp/scopes/removeReservedLease", _dhcpApi.RemoveReservedLease);
-            _webService.MapGetAndPost("/api/dhcp/scopes/enable", _dhcpApi.EnableDhcpScopeAsync);
-            _webService.MapGetAndPost("/api/dhcp/scopes/disable", _dhcpApi.DisableDhcpScope);
-            _webService.MapGetAndPost("/api/dhcp/scopes/delete", _dhcpApi.DeleteDhcpScope);
+            app.MapGetAndPost("/api/dhcp/leases/list", _dhcpApi.ListDhcpLeases);
+            app.MapGetAndPost("/api/dhcp/leases/remove", _dhcpApi.RemoveDhcpLease);
+            app.MapGetAndPost("/api/dhcp/leases/convertToReserved", _dhcpApi.ConvertToReservedLease);
+            app.MapGetAndPost("/api/dhcp/leases/convertToDynamic", _dhcpApi.ConvertToDynamicLease);
+            app.MapGetAndPost("/api/dhcp/scopes/list", _dhcpApi.ListDhcpScopes);
+            app.MapGetAndPost("/api/dhcp/scopes/get", _dhcpApi.GetDhcpScope);
+            app.MapGetAndPost("/api/dhcp/scopes/set", _dhcpApi.SetDhcpScopeAsync);
+            app.MapGetAndPost("/api/dhcp/scopes/addReservedLease", _dhcpApi.AddReservedLease);
+            app.MapGetAndPost("/api/dhcp/scopes/removeReservedLease", _dhcpApi.RemoveReservedLease);
+            app.MapGetAndPost("/api/dhcp/scopes/enable", _dhcpApi.EnableDhcpScopeAsync);
+            app.MapGetAndPost("/api/dhcp/scopes/disable", _dhcpApi.DisableDhcpScope);
+            app.MapGetAndPost("/api/dhcp/scopes/delete", _dhcpApi.DeleteDhcpScope);
 
             //administration
-            _webService.MapGetAndPost("/api/admin/sessions/list", _authApi.ListSessions);
-            _webService.MapGetAndPost("/api/admin/sessions/createToken", _authApi.CreateApiToken);
-            _webService.MapGetAndPost("/api/admin/sessions/delete", delegate (HttpContext context) { _authApi.DeleteSession(context, true); });
-            _webService.MapGetAndPost("/api/admin/users/list", _authApi.ListUsers);
-            _webService.MapGetAndPost("/api/admin/users/create", _authApi.CreateUser);
-            _webService.MapGetAndPost("/api/admin/users/get", _authApi.GetUserDetails);
-            _webService.MapGetAndPost("/api/admin/users/set", _authApi.SetUserDetails);
-            _webService.MapGetAndPost("/api/admin/users/delete", _authApi.DeleteUser);
-            _webService.MapGetAndPost("/api/admin/groups/list", _authApi.ListGroups);
-            _webService.MapGetAndPost("/api/admin/groups/create", _authApi.CreateGroup);
-            _webService.MapGetAndPost("/api/admin/groups/get", _authApi.GetGroupDetails);
-            _webService.MapGetAndPost("/api/admin/groups/set", _authApi.SetGroupDetails);
-            _webService.MapGetAndPost("/api/admin/groups/delete", _authApi.DeleteGroup);
-            _webService.MapGetAndPost("/api/admin/permissions/list", _authApi.ListPermissions);
-            _webService.MapGetAndPost("/api/admin/permissions/get", delegate (HttpContext context) { _authApi.GetPermissionDetails(context, PermissionSection.Unknown); });
-            _webService.MapGetAndPost("/api/admin/permissions/set", delegate (HttpContext context) { _authApi.SetPermissionsDetails(context, PermissionSection.Unknown); });
-            _webService.MapGetAndPost("/api/admin/sso/get", _authApi.GetSsoConfig);
-            _webService.MapGetAndPost("/api/admin/sso/set", _authApi.SetSsoConfig);
+            app.MapGetAndPost("/api/admin/sessions/list", _authApi.ListSessions);
+            app.MapGetAndPost("/api/admin/sessions/createToken", _authApi.CreateApiToken);
+            app.MapGetAndPost("/api/admin/sessions/delete", delegate (HttpContext context) { _authApi.DeleteSession(context, true); });
+            app.MapGetAndPost("/api/admin/users/list", _authApi.ListUsers);
+            app.MapGetAndPost("/api/admin/users/create", _authApi.CreateUser);
+            app.MapGetAndPost("/api/admin/users/get", _authApi.GetUserDetails);
+            app.MapGetAndPost("/api/admin/users/set", _authApi.SetUserDetails);
+            app.MapGetAndPost("/api/admin/users/delete", _authApi.DeleteUser);
+            app.MapGetAndPost("/api/admin/groups/list", _authApi.ListGroups);
+            app.MapGetAndPost("/api/admin/groups/create", _authApi.CreateGroup);
+            app.MapGetAndPost("/api/admin/groups/get", _authApi.GetGroupDetails);
+            app.MapGetAndPost("/api/admin/groups/set", _authApi.SetGroupDetails);
+            app.MapGetAndPost("/api/admin/groups/delete", _authApi.DeleteGroup);
+            app.MapGetAndPost("/api/admin/permissions/list", _authApi.ListPermissions);
+            app.MapGetAndPost("/api/admin/permissions/get", delegate (HttpContext context) { _authApi.GetPermissionDetails(context, PermissionSection.Unknown); });
+            app.MapGetAndPost("/api/admin/permissions/set", delegate (HttpContext context) { _authApi.SetPermissionsDetails(context, PermissionSection.Unknown); });
+            app.MapGetAndPost("/api/admin/sso/get", _authApi.GetSsoConfig);
+            app.MapGetAndPost("/api/admin/sso/set", _authApi.SetSsoConfig);
 
             //logs
-            _webService.MapGetAndPost("/api/logs/list", _logsApi.ListLogs);
-            _webService.MapGetAndPost("/api/logs/download", _logsApi.DownloadLogAsync);
-            _webService.MapGetAndPost("/api/logs/delete", _logsApi.DeleteLog);
-            _webService.MapGetAndPost("/api/logs/deleteAll", _logsApi.DeleteAllLogs);
-            _webService.MapGetAndPost("/api/logs/query", _logsApi.QueryLogsAsync);
-            _webService.MapGetAndPost("/api/logs/export", _logsApi.ExportLogsAsync);
+            app.MapGetAndPost("/api/logs/list", _logsApi.ListLogs);
+            app.MapGetAndPost("/api/logs/download", _logsApi.DownloadLogAsync);
+            app.MapGetAndPost("/api/logs/delete", _logsApi.DeleteLog);
+            app.MapGetAndPost("/api/logs/deleteAll", _logsApi.DeleteAllLogs);
+            app.MapGetAndPost("/api/logs/query", _logsApi.QueryLogsAsync);
+            app.MapGetAndPost("/api/logs/export", _logsApi.ExportLogsAsync);
 
             //fallback
-            _webService.MapFallback("/api/{*path}", delegate (HttpContext context)
+            app.MapFallback("/api/{*path}", delegate (HttpContext context)
             {
                 //mark api fallback
                 context.Items["apiFallback"] = string.Empty;
@@ -2192,8 +2260,20 @@ namespace DnsServerCore
             HttpRequest request = context.Request;
 
             session = _authManager.GetSession(GetAuthorizationToken(request));
-            if ((session is null) || (session.Type == UserSessionType.Console) || session.User.Disabled)
-                return false; //console sessions are keyed by a hash that must not work as a token
+            if ((session is null) || session.User.Disabled)
+                return false;
+
+            switch (session.Type)
+            {
+                case UserSessionType.Standard:
+                case UserSessionType.ApiToken:
+                case UserSessionType.SingleUse:
+                    break;
+
+                default:
+                    //console sessions and /api/v1 tokens are keyed by a hash that must not work as a token
+                    return false;
+            }
 
             if (session.Type == UserSessionType.SingleUse)
             {

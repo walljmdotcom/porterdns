@@ -33,7 +33,8 @@ namespace DnsServerCore.Auth
         Standard = 1,
         ApiToken = 2,
         SingleUse = 4,
-        Console = 8
+        Console = 8,
+        ScopedToken = 16
     }
 
     enum ConsoleSignInMethod : byte
@@ -56,6 +57,8 @@ namespace DnsServerCore.Auth
         string _lastSeenUserAgent;
         readonly DateTime _createdAt;
         readonly ConsoleSignInMethod _signInMethod;
+        readonly DateTime? _expiresAt;
+        readonly IReadOnlyDictionary<PermissionSection, PermissionFlag> _tokenPermissions;
 
         #endregion
 
@@ -117,6 +120,35 @@ namespace DnsServerCore.Auth
             _createdAt = _lastSeen;
             _signInMethod = signInMethod;
         }
+
+        /// <summary>
+        /// An /api/v1 token, keyed by the hash of its secret. It holds at most <paramref name="permissions"/>, and
+        /// never more than its maker holds at the time of use. It reads as unused until <see cref="UpdateLastSeen"/>.
+        /// </summary>
+        public UserSession(
+            string tokenHash,
+            string name,
+            User maker,
+            IReadOnlyDictionary<PermissionSection, PermissionFlag> permissions,
+            DateTime? expiresAt
+        )
+        {
+            if (tokenHash.Length != 64)
+                throw new ArgumentException("A token key must be 64 hex characters.", nameof(tokenHash));
+
+            if (name.Length is 0 or > 255)
+                throw new ArgumentOutOfRangeException(nameof(name), "A token name must be 1 to 255 characters.");
+
+            _token = tokenHash;
+            _type = UserSessionType.ScopedToken;
+            _tokenName = name;
+            _user = maker;
+            _createdAt = DateTime.UtcNow;
+            _lastSeen = DateTime.UnixEpoch;
+            _lastSeenRemoteAddress = IPAddress.Any;
+            _expiresAt = expiresAt?.ToUniversalTime();
+            _tokenPermissions = new Dictionary<PermissionSection, PermissionFlag>(permissions);
+        }
 #nullable restore
 
         public UserSession(BinaryReader bR, IReadOnlyDictionary<string, User> users)
@@ -126,6 +158,7 @@ namespace DnsServerCore.Auth
             {
                 case 1:
                 case 2:
+                case 3:
                     _token = bR.BaseStream.ReadShortString();
                     _type = (UserSessionType)bR.ReadByte();
 
@@ -142,10 +175,25 @@ namespace DnsServerCore.Auth
                     if (_lastSeenUserAgent.Length == 0)
                         _lastSeenUserAgent = null;
 
-                    if (version >= 2)
+                    if (version == 2)
                     {
                         _createdAt = bR.BaseStream.ReadDateTime();
                         _signInMethod = (ConsoleSignInMethod)bR.ReadByte();
+                    }
+                    else if (version == 3)
+                    {
+                        _createdAt = bR.BaseStream.ReadDateTime();
+
+                        if (bR.ReadBoolean())
+                            _expiresAt = bR.BaseStream.ReadDateTime();
+
+                        int count = bR.ReadByte();
+                        Dictionary<PermissionSection, PermissionFlag> permissions = new(count);
+
+                        for (int i = 0; i < count; i++)
+                            permissions[(PermissionSection)bR.ReadByte()] = (PermissionFlag)bR.ReadByte();
+
+                        _tokenPermissions = permissions;
                     }
 
                     break;
@@ -194,6 +242,9 @@ namespace DnsServerCore.Auth
                 case UserSessionType.ApiToken:
                     return false;
 
+                case UserSessionType.ScopedToken:
+                    return (_expiresAt is DateTime expiresAt) && (expiresAt <= DateTime.UtcNow);
+
                 default:
                     return true;
             }
@@ -201,10 +252,12 @@ namespace DnsServerCore.Auth
 
         public void WriteTo(BinaryWriter bW)
         {
-            // Only console sessions use version 2, so a config with none still reads in upstream's server.
+            // Only console sessions use version 2 and only /api/v1 tokens version 3, so a config with neither still
+            // reads in upstream's server.
             bool isConsole = _type == UserSessionType.Console;
+            bool isScopedToken = _type == UserSessionType.ScopedToken;
 
-            bW.Write(isConsole ? (byte)2 : (byte)1);
+            bW.Write(isConsole ? (byte)2 : isScopedToken ? (byte)3 : (byte)1);
             bW.BaseStream.WriteShortString(_token);
             bW.Write((byte)_type);
 
@@ -227,6 +280,34 @@ namespace DnsServerCore.Auth
                 bW.BaseStream.WriteDateTime(_createdAt);
                 bW.Write((byte)_signInMethod);
             }
+            else if (isScopedToken)
+            {
+                bW.BaseStream.WriteDateTime(_createdAt);
+                bW.Write(_expiresAt is not null);
+
+                if (_expiresAt is DateTime expiresAt)
+                    bW.BaseStream.WriteDateTime(expiresAt);
+
+                bW.Write(Convert.ToByte(_tokenPermissions.Count));
+
+                foreach (KeyValuePair<PermissionSection, PermissionFlag> permission in _tokenPermissions)
+                {
+                    bW.Write((byte)permission.Key);
+                    bW.Write((byte)permission.Value);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether an /api/v1 token's own set holds <paramref name="flag"/> on <paramref name="section"/>. Every other
+        /// kind of session holds whatever its user holds.
+        /// </summary>
+        public bool TokenAllows(PermissionSection section, PermissionFlag flag)
+        {
+            if (_type != UserSessionType.ScopedToken)
+                return true;
+
+            return _tokenPermissions.TryGetValue(section, out PermissionFlag flags) && flags.HasFlag(flag);
         }
 
         public int CompareTo(UserSession other)
@@ -265,6 +346,18 @@ namespace DnsServerCore.Auth
 
         public ConsoleSignInMethod SignInMethod
         { get { return _signInMethod; } }
+
+        /// <summary>When an /api/v1 token stops working, or null when it doesn't expire.</summary>
+        public DateTime? ExpiresAt
+        { get { return _expiresAt; } }
+
+        /// <summary>An /api/v1 token's own permission set.</summary>
+        public IReadOnlyDictionary<PermissionSection, PermissionFlag> TokenPermissions
+        { get { return _tokenPermissions; } }
+
+        /// <summary>Whether an /api/v1 token has been used since it was made.</summary>
+        public bool HasBeenUsed
+        { get { return _lastSeen > DateTime.UnixEpoch; } }
 
         #endregion
     }

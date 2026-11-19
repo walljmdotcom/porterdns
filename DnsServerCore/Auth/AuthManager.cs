@@ -1176,7 +1176,10 @@ namespace DnsServerCore.Auth
         public UserSession DeleteSession(string token)
         {
             if (_sessions.TryRemove(token, out UserSession session))
+            {
+                SessionEnded?.Invoke(session);
                 return session;
+            }
 
             return null;
         }

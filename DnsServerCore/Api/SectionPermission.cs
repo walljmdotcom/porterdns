@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
 using Microsoft.AspNetCore.Builder;
@@ -71,6 +72,52 @@ internal static class ApiSections
             _ => throw new ArgumentOutOfRangeException(nameof(section), section, "Not an /api/v1 section."),
         };
 
+    /// <summary>The section an /api/v1 name stands for, matched exactly.</summary>
+    public static bool TryParse(string name, out PermissionSection section)
+    {
+        foreach (PermissionSection candidate in All)
+        {
+            if (string.Equals(NameOf(candidate), name, StringComparison.Ordinal))
+            {
+                section = candidate;
+                return true;
+            }
+        }
+
+        section = PermissionSection.Unknown;
+        return false;
+    }
+
+    /// <summary>Every section's flags, in the shape /me and tokens write them.</summary>
+    public static Dictionary<string, SectionFlags> Map(Func<PermissionSection, PermissionFlag, bool> holds)
+    {
+        Dictionary<string, SectionFlags> permissions = new(All.Length, StringComparer.Ordinal);
+
+        foreach (PermissionSection section in All)
+        {
+            permissions[NameOf(section)] = new SectionFlags(
+                holds(section, PermissionFlag.View),
+                holds(section, PermissionFlag.Modify),
+                holds(section, PermissionFlag.Delete)
+            );
+        }
+
+        return permissions;
+    }
+
+    /// <summary>The three flags as the /me shape writes them.</summary>
+    public static SectionFlags FlagsOf(PermissionFlag flags) =>
+        new(
+            flags.HasFlag(PermissionFlag.View),
+            flags.HasFlag(PermissionFlag.Modify),
+            flags.HasFlag(PermissionFlag.Delete)
+        );
+
+    public static PermissionFlag ToFlags(SectionFlags flags) =>
+        (flags.View ? PermissionFlag.View : PermissionFlag.None)
+        | (flags.Modify ? PermissionFlag.Modify : PermissionFlag.None)
+        | (flags.Delete ? PermissionFlag.Delete : PermissionFlag.None);
+
     /// <exception cref="ArgumentOutOfRangeException">Not exactly one of view, modify, and delete.</exception>
     public static string NameOf(PermissionFlag flag) =>
         flag switch
@@ -111,9 +158,9 @@ internal sealed class SectionPermissionFilter : IEndpointFilter
         if (required is not null)
         {
             PermissionFlag flag = required.Flag ?? ApiSections.FlagFor(httpContext.Request.Method);
-            UserSession? session = ConsoleSessions.Current(httpContext);
+            UserSession? caller = ApiCaller.Current(httpContext);
 
-            if ((session is null) || !_authManager.IsPermitted(required.Section, session.User, flag))
+            if ((caller is null) || !_authManager.IsPermitted(required.Section, caller, flag))
                 return ApiProblem.Forbidden(required.Section, flag);
         }
 

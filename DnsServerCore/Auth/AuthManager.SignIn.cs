@@ -29,6 +29,13 @@ enum SignInOutcome : byte
 /// <param name="RetryAfterSeconds">How long a locked-out address waits.</param>
 readonly record struct SignInResult(SignInOutcome Outcome, User? User, int AttemptsLeft, int RetryAfterSeconds);
 
+enum TotpSetupResult : byte
+{
+    Enabled,
+    NotStarted,
+    WrongCode
+}
+
 sealed partial class AuthManager
 {
     public const int DefaultIdleTimeoutSeconds = 30 * 60;
@@ -41,6 +48,7 @@ sealed partial class AuthManager
     const int TotpStepsAccepted = 1;
 
     readonly ConditionalWeakTable<User, StrongBox<long>> _lastTotpSteps = new();
+    readonly ConditionalWeakTable<User, AuthenticatorKeyUri> _pendingTotp = new();
     readonly Lock _totpLock = new();
 
     int _idleTimeoutSeconds = DefaultIdleTimeoutSeconds;
@@ -94,7 +102,7 @@ sealed partial class AuthManager
             if (string.IsNullOrEmpty(totp))
                 return new SignInResult(SignInOutcome.TotpRequired, null, 0, 0);
 
-            if (!TryUseTotp(user, totp))
+            if (!TryUseTotp(user, user.TOTPKeyUri, totp))
                 return await FailSignInAsync(network, SignInOutcome.InvalidTotp, cancellationToken);
         }
 
@@ -128,12 +136,24 @@ sealed partial class AuthManager
         );
 
         if (result is { Outcome: SignInOutcome.SignedIn, User: User user })
-        {
-            user.ChangePassword(newPassword);
-            EndSignedInSessions(user, session);
-        }
+            SetPassword(user, newPassword, session);
 
         return result;
+    }
+
+    /// <summary>
+    /// Gives a local user a new password and ends every session they signed in to, except <paramref name="keep"/>,
+    /// as for a compromised account. Their API tokens keep working.
+    /// </summary>
+    public void SetPassword(
+        User user,
+        string newPassword,
+        UserSession? keep,
+        int iterations = User.DEFAULT_ITERATIONS
+    )
+    {
+        user.ChangePassword(newPassword, iterations);
+        EndSignedInSessions(user, keep);
     }
 
     /// <summary>Ends every session the user signed in to, except <paramref name="keep"/>. API tokens stay.</summary>
@@ -143,11 +163,14 @@ sealed partial class AuthManager
         {
             UserSession session = entry.Value;
 
-            if ((session.Type == UserSessionType.ApiToken) || ReferenceEquals(session, keep))
+            if (session.Type is UserSessionType.ApiToken or UserSessionType.ScopedToken)
                 continue;
 
-            if (user.Equals(session.User))
-                _sessions.TryRemove(entry.Key, out _);
+            if (ReferenceEquals(session, keep) || !user.Equals(session.User))
+                continue;
+
+            if (_sessions.TryRemove(entry.Key, out UserSession? removed))
+                SessionEnded?.Invoke(removed);
         }
     }
 
@@ -200,12 +223,52 @@ sealed partial class AuthManager
     }
 
     /// <summary>
+    /// Starts setting up two-factor sign-in for a local user with a new secret. A secret already in use keeps
+    /// working until <see cref="ConfirmTotpSetup"/> accepts a code from the new one.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The user isn't a local user.</exception>
+    public AuthenticatorKeyUri BeginTotpSetup(User user, string issuer)
+    {
+        if (user.Type != UserType.Local)
+            throw new InvalidOperationException("Only local users have two-factor sign-in.");
+
+        AuthenticatorKeyUri keyUri = AuthenticatorKeyUri.Generate(issuer, user.Username);
+        _pendingTotp.AddOrUpdate(user, keyUri);
+        return keyUri;
+    }
+
+    /// <summary>
+    /// Switches the user to the secret <see cref="BeginTotpSetup"/> made, when <paramref name="code"/> comes from it.
+    /// The code counts as used, so it can't also sign in.
+    /// </summary>
+    public TotpSetupResult ConfirmTotpSetup(User user, string code)
+    {
+        if (!_pendingTotp.TryGetValue(user, out AuthenticatorKeyUri? keyUri))
+            return TotpSetupResult.NotStarted;
+
+        if (!TryUseTotp(user, keyUri, code))
+            return TotpSetupResult.WrongCode;
+
+        user.ReplaceTOTP(keyUri);
+        _pendingTotp.Remove(user);
+        return TotpSetupResult.Enabled;
+    }
+
+    /// <summary>Turns two-factor sign-in off and drops any setup in progress.</summary>
+    public void DisableTotp(User user)
+    {
+        _pendingTotp.Remove(user);
+
+        if (user.TOTPEnabled)
+            user.DisableTOTP();
+    }
+
+    /// <summary>
     /// Accepts a code from the step before now, now, or the step after, once. A code from a step no later than the
     /// last one used is refused, so a used code can't be replayed and an older one can't follow a newer one.
     /// </summary>
-    private bool TryUseTotp(User user, string totp)
+    private bool TryUseTotp(User user, AuthenticatorKeyUri keyUri, string totp)
     {
-        AuthenticatorKeyUri keyUri = user.TOTPKeyUri;
         Authenticator authenticator = new(keyUri);
 
         DateTime now = DateTime.UtcNow;

@@ -1,8 +1,10 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading;
@@ -48,6 +50,33 @@ internal static class ApiJson
         return body ?? throw new ApiProblemException(ApiProblem.BadRequest("The body must be a JSON object."));
     }
 
+    /// <summary>
+    /// Reads an RFC 7396 merge patch, keeping which fields are absent and which are null. Ends the request with 415
+    /// or 400 when the body isn't a JSON object.
+    /// </summary>
+    public static async Task<MergePatch> ReadMergePatchAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        if (!request.HasJsonContentType())
+            throw new ApiProblemException(ApiProblem.UnsupportedMediaType());
+
+        JsonNode? body;
+        try
+        {
+            body = await JsonNode.ParseAsync(request.Body, cancellationToken: cancellationToken);
+        }
+        catch (JsonException)
+        {
+            throw new ApiProblemException(ApiProblem.BadRequest("The body isn't valid JSON."));
+        }
+
+        return body is JsonObject patch
+            ? new MergePatch(patch)
+            : throw new ApiProblemException(ApiProblem.BadRequest("The body must be a JSON object."));
+    }
+
+    public static IResult Created<T>(T value) =>
+        TypedResults.Json(value, TypeInfo<T>(), statusCode: StatusCodes.Status201Created);
+
     private static JsonSerializerOptions CreateOptions()
     {
         JsonSerializerOptions options = new(JsonSerializerDefaults.Web)
@@ -65,10 +94,122 @@ internal static class ApiJson
     }
 }
 
+/// <summary>
+/// A merge patch body. Each getter reports a field that is present but of the wrong type in
+/// <see cref="Errors"/>, and an absent field as not present.
+/// </summary>
+internal sealed class MergePatch
+{
+    private readonly JsonObject _body;
+
+    public MergePatch(JsonObject body)
+    {
+        _body = body;
+    }
+
+    /// <summary>Messages per field, ready for a 422.</summary>
+    public Dictionary<string, string[]> Errors { get; } = new(StringComparer.Ordinal);
+
+    public bool Has(string name) => _body.ContainsKey(name);
+
+    /// <summary>Reads a string field. Null is a value only when <paramref name="nullable"/> is set.</summary>
+    /// <returns>Whether the field is present and valid.</returns>
+    public bool TryGetString(string name, bool nullable, out string? value)
+    {
+        value = null;
+        if (!_body.TryGetPropertyValue(name, out JsonNode? node))
+            return false;
+
+        if (node is null)
+        {
+            if (!nullable)
+                Errors[name] = ["Can't be null."];
+
+            return nullable;
+        }
+
+        if ((node.GetValueKind() != JsonValueKind.String) || (node.GetValue<string>() is not string text))
+        {
+            Errors[name] = ["Must be a string."];
+            return false;
+        }
+
+        value = text;
+        return true;
+    }
+
+    /// <returns>Whether the field is present and a boolean.</returns>
+    public bool TryGetBoolean(string name, out bool value)
+    {
+        value = false;
+        if (!_body.TryGetPropertyValue(name, out JsonNode? node))
+            return false;
+
+        if (node?.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            Errors[name] = ["Must be true or false."];
+            return false;
+        }
+
+        value = node.GetValue<bool>();
+        return true;
+    }
+
+    /// <returns>Whether the field is present and an array of strings.</returns>
+    public bool TryGetStrings(string name, out List<string> values)
+    {
+        values = [];
+        if (!_body.TryGetPropertyValue(name, out JsonNode? node))
+            return false;
+
+        if (node is not JsonArray array)
+        {
+            Errors[name] = ["Must be an array of strings."];
+            return false;
+        }
+
+        foreach (JsonNode? item in array)
+        {
+            if ((item?.GetValueKind() != JsonValueKind.String) || (item.GetValue<string>() is not string text))
+            {
+                Errors[name] = ["Must be an array of strings."];
+                return false;
+            }
+
+            values.Add(text);
+        }
+
+        return true;
+    }
+}
+
 [JsonSerializable(typeof(LocalSignInRequest))]
 [JsonSerializable(typeof(PasswordChangeRequest))]
 [JsonSerializable(typeof(MeResponse))]
+[JsonSerializable(typeof(AuthMethodsResponse))]
+[JsonSerializable(typeof(TotpSetupResponse))]
+[JsonSerializable(typeof(TotpConfirmRequest))]
+[JsonSerializable(typeof(CreateTokenRequest))]
+[JsonSerializable(typeof(TokenResponse))]
+[JsonSerializable(typeof(CreatedTokenResponse))]
+[JsonSerializable(typeof(ItemsResponse<TokenResponse>))]
+[JsonSerializable(typeof(ItemsResponse<SessionResponse>))]
+[JsonSerializable(typeof(CreateUserRequest))]
+[JsonSerializable(typeof(UserDetailResponse))]
+[JsonSerializable(typeof(ItemsResponse<UserResponse>))]
+[JsonSerializable(typeof(CreateGroupRequest))]
+[JsonSerializable(typeof(GroupDetailResponse))]
+[JsonSerializable(typeof(ItemsResponse<GroupResponse>))]
+[JsonSerializable(typeof(GrantsRequest))]
+[JsonSerializable(typeof(GrantsResponse))]
+[JsonSerializable(typeof(ItemsResponse<GrantsResponse>))]
+[JsonSerializable(typeof(SignInSettingsRequest))]
+[JsonSerializable(typeof(SignInSettingsResponse))]
+[JsonSerializable(typeof(NoticeEvent))]
 internal sealed partial class ApiJsonContext : JsonSerializerContext;
+
+/// <summary>A small collection, returned whole.</summary>
+internal sealed record ItemsResponse<T>(IReadOnlyList<T> Items);
 
 /// <summary>Writes UTC with millisecond precision; reads any RFC 3339 time and converts it to UTC.</summary>
 internal sealed class Rfc3339DateTimeConverter : JsonConverter<DateTime>

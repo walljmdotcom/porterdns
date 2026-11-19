@@ -365,6 +365,21 @@ namespace DnsServerCore.Auth
             }
         }
 
+        /// <summary>Switches two-factor sign-in to a secret the user has already confirmed with a code.</summary>
+        public void ReplaceTOTP(AuthenticatorKeyUri keyUri)
+        {
+            switch (_type)
+            {
+                case UserType.Local:
+                    _totpKeyUri = keyUri;
+                    _totpEnabled = true;
+                    break;
+
+                default:
+                    throw new InvalidOperationException("Only local users have two-factor sign-in.");
+            }
+        }
+
         public void DisableTOTP()
         {
             switch (_type)

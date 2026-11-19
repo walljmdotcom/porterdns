@@ -17,6 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 */
 
+using DnsServerCore.Api;
 using DnsServerCore.Auth;
 using DnsServerCore.Dns;
 using DnsServerCore.HttpApi.Models;
@@ -175,52 +176,8 @@ namespace DnsServerCore
                 if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Dashboard, sessionUser, PermissionFlag.View))
                     throw new DnsWebServiceException("Access was denied.");
 
-                StringBuilder sb = new StringBuilder(512);
-
-                sb.Append("# HELP uptime_seconds Uptime of the DNS Server in seconds\n");
-                sb.Append("# TYPE uptime_seconds gauge\n");
-                sb.Append($"uptime_seconds {Convert.ToUInt64((DateTime.UtcNow - _dnsWebService._uptimestamp).TotalSeconds)}\n");
-
-                sb.Append("# HELP start_time Start time of the DNS Server since epoch (milliseconds)\n");
-                sb.Append("# TYPE start_time gauge\n");
-                sb.Append($"start_time {Convert.ToUInt64((_dnsWebService._uptimestamp - DateTime.UnixEpoch).TotalMilliseconds)}\n");
-
-                sb.Append("# TYPE queries_total counter\n");
-                sb.Append($"queries_total {_dnsWebService._dnsServer.StatsManager.TotalQueries}\n");
-
-                sb.Append("# TYPE no_error_total counter\n");
-                sb.Append($"no_error_total {_dnsWebService._dnsServer.StatsManager.TotalNoError}\n");
-
-                sb.Append("# TYPE server_failure_total counter\n");
-                sb.Append($"server_failure_total {_dnsWebService._dnsServer.StatsManager.TotalServerFailure}\n");
-
-                sb.Append("# TYPE nx_domain_total counter\n");
-                sb.Append($"nx_domain_total {_dnsWebService._dnsServer.StatsManager.TotalNxDomain}\n");
-
-                sb.Append("# TYPE refused_total counter\n");
-                sb.Append($"refused_total {_dnsWebService._dnsServer.StatsManager.TotalRefused}\n");
-
-
-                sb.Append("# TYPE authoritative_total counter\n");
-                sb.Append($"authoritative_total {_dnsWebService._dnsServer.StatsManager.TotalAuthoritative}\n");
-
-                sb.Append("# TYPE recursive_total counter\n");
-                sb.Append($"recursive_total {_dnsWebService._dnsServer.StatsManager.TotalRecursive}\n");
-
-                sb.Append("# TYPE cached_total counter\n");
-                sb.Append($"cached_total {_dnsWebService._dnsServer.StatsManager.TotalCached}\n");
-
-                sb.Append("# TYPE blocked_total counter\n");
-                sb.Append($"blocked_total {_dnsWebService._dnsServer.StatsManager.TotalBlocked}\n");
-
-                sb.Append("# TYPE dropped_total counter\n");
-                sb.Append($"dropped_total {_dnsWebService._dnsServer.StatsManager.TotalDropped}\n");
-
-
-                sb.Append("# TYPE clients_total counter\n");
-                sb.Append($"clients_total {_dnsWebService._dnsServer.StatsManager.TotalClients}\n");
-
-                byte[] data = Encoding.UTF8.GetBytes(sb.ToString());
+                string text = PrometheusMetrics.Write(_dnsWebService._uptimestamp, _dnsWebService._dnsServer.StatsManager);
+                byte[] data = Encoding.UTF8.GetBytes(text);
 
                 HttpResponse response = context.Response;
 
@@ -228,7 +185,7 @@ namespace DnsServerCore
                 response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
                 response.Headers.Pragma = "no-cache";
                 response.Headers.Expires = "0";
-                response.ContentType = "text/plain; version=0.0.4";
+                response.ContentType = PrometheusMetrics.ContentType;
                 response.ContentLength = data.Length;
 
                 return response.Body.WriteAsync(data);

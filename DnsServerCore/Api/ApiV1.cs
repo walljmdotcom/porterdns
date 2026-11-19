@@ -10,8 +10,9 @@ namespace DnsServerCore.Api;
 
 /// <summary>
 /// The /api/v1 route group. Its filters run for every endpoint in it, in order: errors become problem responses,
-/// state-changing requests pass the CSRF Origin check, the console session is read and required unless the
-/// endpoint allows anonymous calls, and the endpoint's section permission is checked.
+/// state-changing requests without a token pass the CSRF Origin check, the caller (an API token or the console
+/// session) is read and required unless the endpoint allows anonymous calls, and the endpoint's section permission
+/// is checked against what the caller holds.
 /// </summary>
 internal static class ApiV1
 {
@@ -25,11 +26,19 @@ internal static class ApiV1
 
         api.AddEndpointFilter(new ApiErrorFilter(host));
         api.AddEndpointFilter(new CsrfOriginFilter(host));
-        api.AddEndpointFilter(new ConsoleSessionFilter(host));
+        api.AddEndpointFilter(new ApiAuthFilter(host));
         api.AddEndpointFilter(new SectionPermissionFilter(host.AuthManager));
 
         AuthEndpoints.Map(api, host);
         MeEndpoints.Map(api, host);
+        TokenEndpoints.Map(api, host);
+        SessionEndpoints.Map(api, host);
+        UserEndpoints.Map(api, host);
+        GroupEndpoints.Map(api, host);
+        PermissionEndpoints.Map(api, host);
+        SignInSettingsEndpoints.Map(api, host);
+        MetricsEndpoints.Map(api, host);
+        EventEndpoints.Map(api, host);
 
         // Without the explicit catch-all, a path ending in a file name would reach the old API's fallback.
         api.MapFallback("{*path}", static () => ApiProblem.NotFound()).AllowAnonymous();

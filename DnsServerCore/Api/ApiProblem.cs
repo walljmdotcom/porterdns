@@ -69,7 +69,8 @@ internal sealed class ApiProblem : IResult
     public static ApiProblem TotpRequired() =>
         new(StatusCodes.Status401Unauthorized, "totp-required", "Enter the code from your authenticator app.");
 
-    public static ApiProblem Forbidden(PermissionSection section, PermissionFlag flag) =>
+    /// <param name="zone">The zone whose grant is missing, or null for a section grant.</param>
+    public static ApiProblem Forbidden(PermissionSection section, PermissionFlag flag, string? zone = null) =>
         new(
             StatusCodes.Status403Forbidden,
             "forbidden",
@@ -80,10 +81,24 @@ internal sealed class ApiProblem : IResult
                 {
                     ["section"] = ApiSections.NameOf(section),
                     ["flag"] = ApiSections.NameOf(flag),
-                    ["zone"] = null,
+                    ["zone"] = zone,
                 },
             }
         );
+
+    /// <summary>
+    /// An API token asked to change who has access, which only a console session may do. No grant would help, so
+    /// <c>required</c> is null.
+    /// </summary>
+    public static ApiProblem SessionRequired() =>
+        new(
+            StatusCodes.Status403Forbidden,
+            "forbidden",
+            "An API token can't do that. Sign in to the console.",
+            extensions: new JsonObject { ["required"] = null }
+        );
+
+    public static ApiProblem Conflict(string title) => new(StatusCodes.Status409Conflict, "conflict", title);
 
     public static ApiProblem CsrfRejected() =>
         new(StatusCodes.Status403Forbidden, "csrf-rejected", "The request didn't come from this console.");

@@ -43,6 +43,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     private readonly ConfigFolder _folder;
     private readonly HttpClient _http;
     private string? _adminToken;
+    private string? _adminSession;
 
     private WebServiceHarness(ConfigFolder folder, DnsWebService webService, int httpPort)
     {
@@ -253,6 +254,56 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         return await V1Reply.ReadAsync(response);
     }
 
+    /// <summary>The admin's console session, signed in once per harness.</summary>
+    public async Task<string> AdminSessionAsync()
+    {
+        _adminSession ??= await ConsoleSignInAsync("admin", AdminPassword);
+        return _adminSession;
+    }
+
+    /// <summary>
+    /// Sends a request to /api/v1 as a script would: with the token as a bearer token, and no Origin or cookie.
+    /// </summary>
+    public Task<V1Reply> V1WithTokenAsync(HttpMethod method, string path, string token, object? body = null) =>
+        V1Async(
+            method,
+            path,
+            body,
+            configure: request =>
+            {
+                request.Headers.Remove("Origin");
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
+        );
+
+    /// <summary>
+    /// Makes an /api/v1 token from a console session. <paramref name="permissions"/> maps section names to
+    /// <c>{ view, modify, delete }</c>.
+    /// </summary>
+    /// <returns>The token's ID and its secret.</returns>
+    public async Task<(string Id, string Secret)> CreateApiTokenAsync(
+        string session,
+        object permissions,
+        string name = "test token"
+    )
+    {
+        V1Reply reply = await V1Async(
+            HttpMethod.Post,
+            "tokens",
+            new { name, permissions, expiresAt = (string?)null },
+            session
+        );
+        reply.Expect(HttpStatusCode.Created);
+
+        return (
+            reply.Json.GetProperty("id").GetString() ?? throw new InvalidOperationException("No token ID."),
+            reply.Json.GetProperty("token").GetString() ?? throw new InvalidOperationException("No token.")
+        );
+    }
+
+    /// <summary>A section's flags in the shape /api/v1 sends them.</summary>
+    public static object Flags(bool view, bool modify = false, bool delete = false) => new { view, modify, delete };
+
     private async Task<SsoOutcome> FinishSsoLoginAsync(string? consoleReturnPath, Claim[] claims)
     {
         DefaultHttpContext context = new();
@@ -407,8 +458,9 @@ internal sealed record V1Reply(
             headers[header.Key] = [.. header.Value];
 
         string text = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        bool json = response.Content.Headers.ContentType?.MediaType?.Contains("json", StringComparison.Ordinal) ?? true;
         JsonElement? body = null;
-        if (text.Length > 0)
+        if ((text.Length > 0) && json)
         {
             using JsonDocument document = JsonDocument.Parse(text);
             body = document.RootElement.Clone();

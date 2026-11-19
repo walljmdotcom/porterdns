@@ -1086,7 +1086,7 @@ namespace DnsServerCore
                     {
                         int iterations = request.GetQueryOrForm("iterations", int.Parse, User.DEFAULT_ITERATIONS);
 
-                        user.ChangePassword(newPassword, iterations);
+                        _dnsWebService._authManager.SetPassword(user, newPassword, context.GetCurrentSession(), iterations);
                     }
 
                     if (request.TryQueryOrForm("memberOfGroups", out string memberOfGroups))

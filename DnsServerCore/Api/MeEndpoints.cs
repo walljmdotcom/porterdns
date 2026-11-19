@@ -1,8 +1,6 @@
 #nullable enable
 
-using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,6 +8,7 @@ using DnsServerCore.Auth;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using TechnitiumLibrary.Security.OTP;
 
 namespace DnsServerCore.Api;
 
@@ -33,6 +32,11 @@ internal sealed record MeResponse(
 
 internal sealed record PasswordChangeRequest(string? CurrentPassword, string? NewPassword);
 
+/// <param name="Uri">The otpauth:// URI an authenticator app reads, usually from a QR code.</param>
+internal sealed record TotpSetupResponse(string Secret, string Uri);
+
+internal sealed record TotpConfirmRequest(string? Code);
+
 /// <summary>The signed-in user's own account under /api/v1/me. Each needs only a session.</summary>
 internal sealed class MeEndpoints
 {
@@ -49,34 +53,26 @@ internal sealed class MeEndpoints
         RouteGroupBuilder me = api.MapGroup("/me");
 
         me.MapGet("", endpoints.Get);
-        me.MapPut("/password", endpoints.ChangePasswordAsync);
+        me.MapPut("/password", endpoints.ChangePasswordAsync).RequireConsoleSession();
+        me.MapPost("/totp", endpoints.StartTotpSetup).RequireConsoleSession();
+        me.MapPost("/totp/confirm", endpoints.ConfirmTotpSetupAsync).RequireConsoleSession();
+        me.MapDelete("/totp", endpoints.DisableTotp).RequireConsoleSession();
     }
 
+    /// <summary>The caller's account. Called with a token, the permissions are the ones the token holds now.</summary>
     private IResult Get(HttpContext context)
     {
-        User user = RequireSession(context).User;
+        UserSession caller = ApiCaller.Require(context);
+        User user = caller.User;
         AuthManager authManager = _host.AuthManager;
-
-        Dictionary<string, SectionFlags> permissions = new(ApiSections.All.Length, StringComparer.Ordinal);
-        foreach (PermissionSection section in ApiSections.All)
-        {
-            permissions[ApiSections.NameOf(section)] = new SectionFlags(
-                authManager.IsPermitted(section, user, PermissionFlag.View),
-                authManager.IsPermitted(section, user, PermissionFlag.Modify),
-                authManager.IsPermitted(section, user, PermissionFlag.Delete)
-            );
-        }
-
-        List<string> groups = [.. user.MemberOfGroups.Select(static group => group.Name)];
-        groups.Sort(StringComparer.OrdinalIgnoreCase);
 
         return ApiJson.Ok(
             new MeResponse(
                 user.Username,
                 user.DisplayName,
-                user.Type == UserType.RemoteSSO ? ApiUserType.Keycloak : ApiUserType.Local,
-                groups,
-                permissions,
+                ApiUsers.TypeOf(user),
+                ApiUsers.GroupNamesOf(user),
+                ApiSections.Map((section, flag) => authManager.IsPermitted(section, caller, flag)),
                 user.TOTPEnabled,
                 authManager.IdleTimeoutSeconds
             )
@@ -89,7 +85,7 @@ internal sealed class MeEndpoints
     /// </summary>
     private async Task<IResult> ChangePasswordAsync(HttpContext context, CancellationToken cancellationToken)
     {
-        UserSession session = RequireSession(context);
+        UserSession session = ApiCaller.Require(context);
         PasswordChangeRequest body = await ApiJson.ReadBodyAsync<PasswordChangeRequest>(
             context.Request,
             cancellationToken
@@ -137,8 +133,61 @@ internal sealed class MeEndpoints
         }
     }
 
-    /// <summary>The session <see cref="ConsoleSessionFilter"/> required before the endpoint ran.</summary>
-    private static UserSession RequireSession(HttpContext context) =>
-        ConsoleSessions.Current(context)
-        ?? throw new InvalidOperationException("An endpoint that needs a session ran without one.");
+    /// <summary>
+    /// Starts setting up two-factor sign-in with a new secret. A secret already in use keeps working until the new
+    /// one is confirmed.
+    /// </summary>
+    private IResult StartTotpSetup(HttpContext context)
+    {
+        User user = ApiCaller.Require(context).User;
+        if (user.Type != UserType.Local)
+            return ApiProblem.ValidationFailed(null, "Keycloak manages this account's two-factor sign-in.");
+
+        AuthenticatorKeyUri keyUri = _host.AuthManager.BeginTotpSetup(user, _host.ServerDomain);
+        return ApiJson.Ok(new TotpSetupResponse(keyUri.Secret, keyUri.ToString()));
+    }
+
+    private async Task<IResult> ConfirmTotpSetupAsync(HttpContext context, CancellationToken cancellationToken)
+    {
+        User user = ApiCaller.Require(context).User;
+        TotpConfirmRequest body = await ApiJson.ReadBodyAsync<TotpConfirmRequest>(context.Request, cancellationToken);
+
+        if (string.IsNullOrEmpty(body.Code))
+            return ApiProblem.ValidationFailed(new Dictionary<string, string[]> { ["code"] = ["Enter the code."] });
+
+        AuthManager authManager = _host.AuthManager;
+
+        switch (authManager.ConfirmTotpSetup(user, body.Code))
+        {
+            case TotpSetupResult.Enabled:
+                authManager.SaveConfigFile();
+                _host.Log.Write(
+                    _host.GetClientEndPoint(context),
+                    "[" + user.Username + "] Two-factor sign-in was set up with a new secret."
+                );
+                return TypedResults.NoContent();
+
+            case TotpSetupResult.NotStarted:
+                return ApiProblem.Conflict("Start two-factor setup first.");
+
+            default:
+                return ApiProblem.ValidationFailed(
+                    new Dictionary<string, string[]> { ["code"] = ["The code is wrong or was already used."] }
+                );
+        }
+    }
+
+    private IResult DisableTotp(HttpContext context)
+    {
+        User user = ApiCaller.Require(context).User;
+        if (user.Type != UserType.Local)
+            return ApiProblem.ValidationFailed(null, "Keycloak manages this account's two-factor sign-in.");
+
+        AuthManager authManager = _host.AuthManager;
+        authManager.DisableTotp(user);
+        authManager.SaveConfigFile();
+        _host.Log.Write(_host.GetClientEndPoint(context), "[" + user.Username + "] Two-factor sign-in was turned off.");
+
+        return TypedResults.NoContent();
+    }
 }

@@ -91,7 +91,7 @@ Every error uses one format, RFC 9457 problem details, as `application/problem+j
 |---|---|
 | 400 | `bad-request` (malformed JSON or parameters) |
 | 401 | `unauthenticated`, `invalid-credentials`, `totp-required` |
-| 403 | `forbidden` (a permission is missing; adds `required { section, flag, zone }`, with `zone` null outside zone grants), `csrf-rejected`, `account-disabled` |
+| 403 | `forbidden` (a permission is missing; adds `required { section, flag, zone }`, with `zone` null outside zone grants, and `required` itself null when an API token calls an endpoint only a console session may), `csrf-rejected`, `account-disabled` |
 | 404 | `not-found` |
 | 409 | `conflict` (already exists, or the resource changed since it was read), `port-in-use` |
 | 413 | `too-large` |
@@ -157,8 +157,9 @@ An endpoint needs one flag on its section: `view` for `GET`, `modify` for `POST`
 - A token is made in the console with a name, its own permission set, and an optional expiry. The set has the same shape as `/me`'s `permissions` and can't hold a flag its maker lacks. It's shown once, as `pt_` followed by 32 random bytes in base32, and stored as a SHA-256 hash.
 - Clients send `Authorization: Bearer pt_…`. Tokens are never accepted in a query string or a cookie. When a request has both a cookie and a token, the token wins.
 - At each use a token holds only the flags that both it and its maker hold right then. Lowering the maker's permissions narrows every token they made, and a disabled or deleted maker's tokens stop working. A token carries no per-zone grants; zone endpoints check its maker's.
-- A token can't change who has access: it can't create tokens, write to `/users`, `/groups`, `/permissions`, `/zones/{name}/permissions`, or `/me`, or change sign-in settings.
-- Each use records the time and address, written at most once a minute per token.
+- A token can't change who has access: it can't create tokens, write to `/users`, `/groups`, `/permissions`, `/zones/{name}/permissions`, or `/me`, change sign-in settings, or sign out. Those answer 403 `forbidden` with `required: null`. `GET /me` with a token reports the flags the token holds right then.
+- Each use records the time and address at most once a minute per token, saved with the next write of the auth config.
+- Tokens from the old API (`/api/user/createToken`, `/api/admin/sessions/createToken`) keep working there and aren't accepted on `/api/v1`, since they carry their maker's full permissions. A `pt_` token isn't accepted on the old API. Neither kind appears in the other API's token list. Phase 9 drops the old kind with the old API.
 
 ### Sign-in flow
 
@@ -194,7 +195,7 @@ The live query feed and server-side notices use Server-Sent Events at `GET /api/
 
 The cost: over HTTP/1.1 a browser opens at most six connections per host, so the console opens one stream per tab and changes its parameters by reconnecting. HTTP/2 over HTTPS removes the limit.
 
-Parameters: `topics` (comma-separated: `queries`, `notices`, `pause`) and, for `queries`, the same filters as `GET /queries`, applied on the server. `queries` needs `logs: view` and `pause` needs `blocking: view`; asking for a topic without its flag gets 403 `forbidden`. A `notice` reaches only users with `view` on the section it concerns.
+Parameters: `topics` (comma-separated: `queries`, `notices`, `pause`; default `notices`) and, for `queries`, the same filters as `GET /queries`, applied on the server. `queries` needs `logs: view` and `pause` needs `blocking: view`; asking for a topic without its flag gets 403 `forbidden`. Until the phase that adds a topic, asking for it is 400 `bad-request`. A `notice` reaches only callers with `view` on the section it concerns, checked when it is sent. A token may open a stream too, and its stream closes when the token is revoked. The stream starts with a `: connected` comment once the server is listening for events.
 
 | Event | `id` | Data | Phase |
 |---|---|---|---|
@@ -203,7 +204,7 @@ Parameters: `topics` (comma-separated: `queries`, `notices`, `pause`) and, for `
 | `pause` | none | Same body as `GET /blocking/pause`, sent when any tab or device changes it | 6 |
 | `gap` | none | `{ since }`. The server dropped events for this client; the console refetches. | 7 |
 
-A comment line every 15 seconds keeps proxies from closing the stream. Each connection buffers at most 1000 events; past that the server drops events and sends `gap`, and a reconnect replays at most 1000 entries. Toasts that confirm the user's own action come from that action's response, not the stream. The server closes a stream when its session ends; the console then calls `GET /me` and goes to sign-in on 401.
+A comment line every 15 seconds keeps proxies from closing the stream. Each connection buffers at most 1000 events; past that the server drops events and, from phase 7, sends `gap`, and a reconnect replays at most 1000 entries. Toasts that confirm the user's own action come from that action's response, not the stream. The server closes a stream when its session ends; the console then calls `GET /me` and goes to sign-in on 401.
 
 ## Endpoints
 
@@ -215,25 +216,26 @@ These need only a session, or no auth where marked.
 
 | Method | Path | Purpose and notable fields | Phase | Engine |
 |---|---|---|---|---|
-| GET | `/auth/methods` | No auth. `{ oidc: { enabled, label }, local }` for the login page. | 4 | today |
+| GET | `/auth/methods` | No auth. `{ oidc: { enabled, label }, local }` for the login page. `label` is always `Keycloak`, since the server keeps no name for its provider. `local` is true while any local user is enabled. | 4 | today |
 | GET | `/auth/oidc/start` | No auth. `return`, a path under `/console/` (default `/console/`); anything else is 400 `bad-request`. 302 to Keycloak; 503 `unavailable` when Keycloak can't be reached or single sign-on is off. | 4 | today |
 | POST | `/sso/callback` | Outside `/api/v1`: the OIDC handler. Sets the user's groups from the group map, creates the session, sets the cookie, 302 to `return`. | 4 | partial: hands the token to page JavaScript today |
 | POST | `/auth/local` | No auth. `{ username, password, totp }` for any local user. 204 with the cookie. 401 `totp-required` when the user has 2FA and `totp` is null, so the login page asks for the code and sends all three again. 401 `invalid-credentials` (wrong password or code) adds `attemptsLeft`; 403 `account-disabled` with the right password; 429 `locked-out`. | 4 | today |
 | POST | `/auth/sign-out` | Deletes the current session, clears the cookie. | 4 | today |
 | GET | `/me` | `username, displayName, type (local, keycloak), groups, permissions, totpEnabled, idleTimeoutSeconds`. `permissions` maps every section to `{ view, modify, delete }`, so the console shows only what the user can use; `devices` and `blocking` join with phases 5 and 6. | 4 | today |
 | PUT | `/me/password` | Local users; 422 for a Keycloak user. `{ currentPassword, newPassword }`, with no TOTP code. Signs out your other sessions; your tokens keep working. A wrong current password is 401 `invalid-credentials` and counts toward the lockout. | 4 | today |
-| POST | `/me/totp` | Local users. Starts a 2FA reset: returns a new secret and `otpauth://` URI. The old secret works until confirmed. | 4 | today |
-| POST | `/me/totp/confirm` | `{ code }` switches to the new secret. | 4 | today |
+| POST | `/me/totp` | Local users; 422 for a Keycloak user. Starts 2FA setup or a reset: returns `{ secret, uri }`, the new secret and its `otpauth://` URI. The old secret works until confirmed. | 4 | today |
+| POST | `/me/totp/confirm` | `{ code }` from the new secret turns 2FA on with it, and the code counts as used. 422 `validation-failed` for a wrong code; 409 `conflict` when no setup was started. | 4 | today |
+| DELETE | `/me/totp` | Local users. Turns 2FA off and drops any setup in progress. | 4 | today |
 
 ### Tokens and sessions
 
 | Method | Path | Purpose and notable fields | Phase | Engine |
 |---|---|---|---|---|
 | GET | `/tokens` | Your tokens, or everyone's with `administration: view`. `id, name, createdBy, permissions, createdAt, expiresAt, lastUsedAt, lastUsedFrom`. | 4 | today |
-| POST | `/tokens` | `{ name, permissions, expiresAt }`. 422 `validation-failed` when `permissions` holds a flag you lack. Returns the token record plus `token`, shown once. Only from a session, not a token. | 4 | new: tokens get their maker's full permissions today |
-| DELETE | `/tokens/{id}` | Revoke; takes effect on the next request. Your own with a session alone, anyone's with `administration: delete`. | 4 | today |
-| GET | `/sessions` | Your sessions, or everyone's with `administration: view`. `id, user, method (keycloak, local), createdAt, lastSeenAt, address, userAgent, current`. | 4 | today |
-| DELETE | `/sessions/{id}` | Sign a session out and close its streams. Your own with a session alone, anyone's with `administration: delete`. | 4 | today |
+| POST | `/tokens` | `{ name, permissions, expiresAt }`. 422 `validation-failed` when `permissions` holds a flag you lack or names an unknown section, with the error under `permissions.{section}`, or when `expiresAt` isn't in the future. 201 with the token record plus `token`, shown once. Only from a session, not a token. | 4 | today |
+| DELETE | `/tokens/{id}` | Revoke; takes effect on the next request. Your own with a session or token alone, anyone's with `administration: delete`; any other ID is 404. | 4 | today |
+| GET | `/sessions` | Console sessions: your own, or everyone's with `administration: view`. `id, user, method (keycloak, local), createdAt, lastSeenAt, address, userAgent, current`. Old-API sessions aren't listed. | 4 | today |
+| DELETE | `/sessions/{id}` | Sign a session out and close its streams. Your own with a session alone, anyone's with `administration: delete`; any other ID is 404. Signing out the current session also clears its cookie. | 4 | today |
 
 The System page's session table also shows token use. The console merges `/tokens` rows into it by `lastUsedAt`.
 
@@ -244,19 +246,19 @@ Section: `administration`. No mockup page calls these; phase 4 adds a Users and 
 | Method | Path | Purpose and notable fields | Phase | Engine |
 |---|---|---|---|---|
 | GET | `/users` | `username, displayName, type (local, keycloak), disabled, totpEnabled, groups, lastSignInAt, lastSignInFrom`. | 4 | today |
-| POST | `/users` | `{ username, displayName, password, groups }`. Creates a local user. Keycloak users are created at their first sign-in. | 4 | today |
+| POST | `/users` | `{ username, displayName, password, groups }`. Creates a local user, who also joins Everyone. 201 with the user's full record; 409 `conflict` when the name is taken. Keycloak users are created at their first sign-in. | 4 | today |
 | GET | `/users/{username}` | Same fields plus `permissions`, the flags the user holds on each section through their own grants and their groups'. | 4 | today |
-| PATCH | `/users/{username}` | `{ username, displayName, disabled, groups, password, totpEnabled }`. `totpEnabled` takes only `false`. For a Keycloak user, Keycloak owns the name, password, and 2FA, and the group map owns mapped groups, so changing those is a 422. `disabled: true` ends the user's sessions and stops their tokens. | 4 | today |
+| PATCH | `/users/{username}` | `{ username, displayName, disabled, groups, password, totpEnabled }`. Every field is checked before any is applied. `totpEnabled` can only turn 2FA off. For a Keycloak user, Keycloak owns the name, display name, password, and 2FA, and the group map owns their groups while one is set, so changing those is a 422. A new `password` ends the user's console and old-API sessions, as for a compromised account, and keeps their API tokens and the caller's own session; the old API's admin reset does the same. `disabled: true` ends the user's sessions and stops their tokens until re-enabled; disabling your own account is 409 `conflict`. Everyone stays in `groups`, and so does Administrators when you change your own. Renaming a user whose password is in upstream's old hash scheme needs a new `password` in the same patch. | 4 | today |
 | DELETE | `/users/{username}` | Deletes the user with their sessions, tokens, and grants. 409 `conflict` for your own account. | 4 | today |
 | GET | `/groups` | `name, description, memberCount, builtIn`. | 4 | today |
 | POST | `/groups` | `{ name, description }`. | 4 | today |
 | GET | `/groups/{name}` | Same fields plus `members`. | 4 | today |
-| PATCH | `/groups/{name}` | `{ name, description, members }`. 409 `conflict` when renaming a built-in group. | 4 | today |
+| PATCH | `/groups/{name}` | `{ name, description, members }`. `members` are usernames. 409 `conflict` when renaming a built-in group or changing Everyone's members. Setting Administrators' members keeps you in it. Adding a Keycloak user while the sign-in group map is set is a 422. | 4 | today |
 | DELETE | `/groups/{name}` | Removes the group from its members and drops its grants. 409 `conflict` for a built-in group. | 4 | today |
-| GET | `/permissions` | Every section: `section, users [{ username, view, modify, delete }], groups [{ name, view, modify, delete }]`. | 4 | today |
-| PUT | `/permissions/{section}` | `{ users, groups }`, replacing the section's grants. `administration: delete`. | 4 | today |
-| GET | `/zones/{name}/permissions` | The zone's grants, same shape. `zones: modify` and `view` on the zone, not `administration`. | 4 | today |
-| PUT | `/zones/{name}/permissions` | Replace the zone's grants. `zones: modify` and `delete` on the zone, not `administration`. | 4 | today |
+| GET | `/permissions` | `{ items }`, one per section: `section, users [{ username, view, modify, delete }], groups [{ name, view, modify, delete }]`. | 4 | today |
+| PUT | `/permissions/{section}` | `{ users, groups }`, replacing the section's grants; an unknown user or group is a 422, and an unknown section 404. Administrators always keep all three flags, as do DNS Administrators on `zones` and DHCP Administrators on `dhcp`, whatever the body says. `administration: delete`. | 4 | today |
+| GET | `/zones/{name}/permissions` | The zone's grants, in the same shape with `section: "zones"`. `zones: modify` and `view` on the zone, not `administration`. A missing zone grant is 403 with `required.zone` set, for a zone that doesn't exist too. | 4 | today |
+| PUT | `/zones/{name}/permissions` | Replace the zone's grants, keeping Administrators and DNS Administrators full as above. `zones: modify` and `delete` on the zone, not `administration`. | 4 | today |
 
 There is no per-user session timeout, which upstream has; one idle timeout in the sign-in settings covers everyone.
 
@@ -276,7 +278,7 @@ Section: `logs`, except `/system`, which needs only a session.
 
 | Method | Path | Purpose and notable fields | Phase | Engine |
 |---|---|---|---|---|
-| GET | `/metrics` | Prometheus text, `text/plain; version=0.0.4`, same metric names, format, and meaning as today. `dashboard: view`, from a token or a session. | 4 | today |
+| GET | `/metrics` | Prometheus text, `text/plain; version=0.0.4`, same metric names, format, and meaning as today; both paths write it with the same code. `dashboard: view`, from a token or a session. It sends `Cache-Control: no-store` like the rest of v1, where the old path also sent `Pragma` and `Expires`. | 4 | today |
 
 Today Grafana scrapes `GET /api/dashboard/metrics/text` (POST also works) with a bearer token whose user has Dashboard: View. The response is Prometheus text format 0.0.4 with no-cache headers. The code in `WebServiceDashboardApi.GetMetricsText` emits two gauges, `uptime_seconds` and `start_time` (epoch milliseconds), and lifetime counters `queries_total`, `no_error_total`, `server_failure_total`, `nx_domain_total`, `refused_total`, `authoritative_total`, `recursive_total`, `cached_total`, `blocked_total`, `dropped_total`, and `clients_total`. APIDOCS.md shows older names (`total_queries` and so on) and a `guage` typo; the code is what Grafana sees, so the new endpoint copies the code. New metrics may be added, but none of these is renamed. `GET /api/dashboard/metrics/json` has no successor; the console uses `/stats`.
 
@@ -451,8 +453,8 @@ Each Settings section in the mockup is one resource. `GET` returns it and `PUT` 
 | `/settings/encrypted-dns` | `doh, dot, doq, certificatePath, certificatePasswordSet, certificate { subject, issuer, expiresAt }, plainHttpDoh, proxyProtocol, trustedProxies, realIpHeader`. `certificate` is read only. | 4 | today |
 | `/settings/rate-limiting` | `queriesPerMinute, overLimit (truncate, drop), bypassNetworks` | 4 | partial: the engine limits per address prefix with a UDP truncation percentage; per device maps onto /32 and /128 limits |
 | `/settings/tsig-keys` | `keys [{ name, algorithm, secretSet }]`. `PUT` sends `secret` to set or change one. | 4 | today |
-| `/settings/console` | `listenAddresses, httpPort, httpsPort, trustedProxies, realIpHeader, certificate (sameAsDns, file, selfSigned), certificatePath, redirectHttp, http3` | 4 | partial: keeping the old address up for 2 minutes after a change is new |
-| `/settings/sign-in` | `oidc { authority, clientId, clientSecretSet, scopes, metadataAddress, allowSignUp, signUpOnlyMappedGroups, groupMap [{ keycloakGroup, group }] }, idleTimeoutSeconds`. `group` is a local group. | 4 | partial: one shared timeout is new; upstream times out per user |
+| `/settings/console` | `listenAddresses, httpPort, httpsPort, trustedProxies, realIpHeader, certificate (sameAsDns, file, selfSigned), certificatePath, redirectHttp, http3`. After a change to the addresses or ports, the console keeps answering at the old ones for 2 minutes, except where a new listener holds or overlaps one (the same port under a wildcard address); the old address serves no Unix socket and no single sign-on. | 4 | today |
+| `/settings/sign-in` | `oidc { enabled, authority, clientId, clientSecretSet, scopes, metadataAddress, allowSignUp, signUpOnlyMappedGroups, groupMap [{ keycloakGroup, group }] }, idleTimeoutSeconds`. `group` is a local group, checked on `PUT`. On `PUT`, `clientSecret` absent or null keeps the stored one and an empty string clears it. A change to how Porter reaches Keycloak (`enabled`, the addresses, client, secret, or scopes) restarts the web service after the response, unless single sign-on stays off. | 4 | today |
 | `/settings/logging` | `queryHistory { enabled, retentionDays, hideAddresses }, statsRetentionDays, serverLog { retentionDays, folder, localTime, logQueries }, loki { url }`. A null `statsRetentionDays` keeps charts forever. | 7 | partial: hashed addresses, chart retention, and Loki are new |
 | `/settings/forwarders` | `forwarders [{ protocol, address }], resolveFromRoot, retries, timeoutMs, concurrency, proxy { type (none, socks5, http), address, port, username, passwordSet, bypass }` | 8 | partial: one protocol for every forwarder today |
 | `/settings/tuning` | The low-level settings the mockup leaves to the API: socket buffers, TCP and QUIC timeouts, listen backlog, EDNS payload size and client subnet, Unix socket paths | 4 | today |

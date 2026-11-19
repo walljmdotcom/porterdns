@@ -51,6 +51,36 @@ public sealed class PasswordChangeTests : IClassFixture<RunningWebService>
         (await _web.CallAsync("/api/user/session/get", token)).EnsureOk();
     }
 
+    /// <summary>
+    /// An admin resetting a password through the old API ends the user's sessions, as for a compromised account, and
+    /// keeps their API tokens and the admin's own session.
+    /// </summary>
+    [Fact]
+    public async Task AnAdminReset_EndsTheUsersSessions_AndKeepsTheirTokens()
+    {
+        string user = await _web.CreateUserAsync("pw-reset-old");
+        string session = await _web.SignInAsync(user);
+        string console = await _web.ConsoleSignInAsync(user);
+        string token = (await _web.CallAsync(
+            "/api/user/createToken",
+            null,
+            ("user", user),
+            ("pass", WebServiceHarness.UserPassword),
+            ("tokenName", "pw-reset-script")
+        )).EnsureOk().Token;
+        object dashboardView = new { dashboard = WebServiceHarness.Flags(true) };
+        (_, string v1Token) = await _web.CreateApiTokenAsync(console, dashboardView);
+
+        (await _web.SetUserAsync(user, ("newPass", NewPassword))).EnsureOk();
+
+        Assert.Equal("invalid-token", (await _web.CallAsync("/api/user/session/get", session)).Status);
+        (await _web.V1Async(HttpMethod.Get, "me", session: console)).Expect(HttpStatusCode.Unauthorized);
+        (await _web.CallAsync("/api/user/session/get", token)).EnsureOk();
+        (await _web.V1WithTokenAsync(HttpMethod.Get, "me", v1Token)).Expect(HttpStatusCode.OK);
+        (await _web.CallAsync("/api/user/session/get", await _web.AdminTokenAsync())).EnsureOk();
+        (await _web.LoginAsync(user, NewPassword)).EnsureOk();
+    }
+
     [Fact]
     public async Task ChangePassword_WithTheWrongCurrentPassword_IsRefusedAndChangesNothing()
     {

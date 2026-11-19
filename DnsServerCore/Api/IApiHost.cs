@@ -1,7 +1,9 @@
 #nullable enable
 
+using System;
 using System.Net;
 using DnsServerCore.Auth;
+using DnsServerCore.Dns;
 using Microsoft.AspNetCore.Http;
 
 namespace DnsServerCore.Api;
@@ -13,6 +15,18 @@ internal interface IApiHost
 
     LogManager Log { get; }
 
+    /// <summary>The live stream's subscribers, and the notices sent to them.</summary>
+    ApiEvents Events { get; }
+
+    /// <summary>The DNS server's statistics.</summary>
+    StatsManager Stats { get; }
+
+    /// <summary>When the server started, in UTC.</summary>
+    DateTime StartedAt { get; }
+
+    /// <summary>The server's domain name, which names it in authenticator apps.</summary>
+    string ServerDomain { get; }
+
     /// <summary>Whether the OIDC handler was registered when the web service started.</summary>
     bool SsoEnabled { get; }
 
@@ -21,4 +35,9 @@ internal interface IApiHost
 
     /// <summary>Whether forwarded headers from this peer are believed. A null address is a Unix socket.</summary>
     bool IsTrustedProxy(IPAddress? address);
+
+    /// <summary>
+    /// Restarts the web service shortly after the current response is sent, so new sign-in settings take effect.
+    /// </summary>
+    void RestartWebService();
 }

@@ -4,6 +4,7 @@ using System;
 using System.Net;
 using DnsServerCore.Api;
 using DnsServerCore.Auth;
+using DnsServerCore.Dns;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using TechnitiumLibrary.Net;
@@ -22,7 +23,17 @@ public sealed partial class DnsWebService : IApiHost
 
     LogManager IApiHost.Log => _log;
 
+    ApiEvents IApiHost.Events => _apiEvents;
+
+    StatsManager IApiHost.Stats => _dnsServer.StatsManager;
+
+    DateTime IApiHost.StartedAt => _uptimestamp;
+
+    string IApiHost.ServerDomain => _dnsServer.ServerDomain;
+
     bool IApiHost.SsoEnabled => _ssoEnabled;
+
+    void IApiHost.RestartWebService() => RestartService(false, true);
 
     IPEndPoint IApiHost.GetClientEndPoint(HttpContext context) => GetRemoteEndPoint(context);
 
