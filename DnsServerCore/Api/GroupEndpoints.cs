@@ -43,9 +43,16 @@ internal sealed class GroupEndpoints
         RouteGroupBuilder groups = api.MapGroup("/groups").RequireSection(PermissionSection.Administration);
 
         groups.MapGet("", endpoints.List);
-        groups.MapPost("", endpoints.CreateAsync).RequireConsoleSession();
         groups.MapGet("/{name}", endpoints.Get);
-        groups.MapPatch("/{name}", endpoints.UpdateAsync).RequireConsoleSession();
+
+        // Changing a group's members confers its grants, so every write needs the delete flag, as changing a grant
+        // does. With modify alone a caller could add themselves to Administrators.
+        groups.MapPost("", endpoints.CreateAsync)
+            .RequirePermission(PermissionSection.Administration, PermissionFlag.Delete)
+            .RequireConsoleSession();
+        groups.MapPatch("/{name}", endpoints.UpdateAsync)
+            .RequirePermission(PermissionSection.Administration, PermissionFlag.Delete)
+            .RequireConsoleSession();
         groups.MapDelete("/{name}", endpoints.Delete).RequireConsoleSession();
     }
 

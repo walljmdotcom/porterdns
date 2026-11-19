@@ -241,7 +241,7 @@ The System page's session table also shows token use. The console merges `/token
 
 ### Users and permissions
 
-Section: `administration`. No mockup page calls these; phase 4 adds a Users and permissions page for them.
+Section: `administration`. No mockup page calls these; phase 4 adds a Users and permissions page for them. Every POST, PATCH, and DELETE here needs `administration: delete`, the same flag as changing grants. Creating a user, setting a password, or changing group members confers access, so `modify` alone would let a caller add themselves to Administrators. Upstream's old API asks only for `modify`, and keeps that gap until phase 9 deletes it.
 
 | Method | Path | Purpose and notable fields | Phase | Engine |
 |---|---|---|---|---|

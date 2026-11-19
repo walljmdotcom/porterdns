@@ -109,9 +109,16 @@ internal sealed class UserEndpoints
         RouteGroupBuilder users = api.MapGroup("/users").RequireSection(PermissionSection.Administration);
 
         users.MapGet("", endpoints.List);
-        users.MapPost("", endpoints.CreateAsync).RequireConsoleSession();
         users.MapGet("/{username}", endpoints.Get);
-        users.MapPatch("/{username}", endpoints.UpdateAsync).RequireConsoleSession();
+
+        // Creating a user or changing one's password or groups confers access, so every write needs the delete
+        // flag, as changing a grant does. With modify alone a caller could join Administrators.
+        users.MapPost("", endpoints.CreateAsync)
+            .RequirePermission(PermissionSection.Administration, PermissionFlag.Delete)
+            .RequireConsoleSession();
+        users.MapPatch("/{username}", endpoints.UpdateAsync)
+            .RequirePermission(PermissionSection.Administration, PermissionFlag.Delete)
+            .RequireConsoleSession();
         users.MapDelete("/{username}", endpoints.Delete).RequireConsoleSession();
     }
 

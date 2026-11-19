@@ -336,25 +336,49 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
             .Expect(HttpStatusCode.NotFound);
     }
 
+    /// <summary>
+    /// Every write that confers access needs delete on administration. With modify alone, joining Administrators,
+    /// creating a user in it, or resetting an administrator's password would hand the caller full control.
+    /// </summary>
     [Fact]
-    public async Task ChangingGrants_NeedsDeleteOnAdministration()
+    public async Task ChangingGrantsUsersOrGroups_NeedsDeleteOnAdministration()
     {
         string user = await _web.CreateUserAsync("ua-grant-editor");
+        string victim = await _web.CreateUserAsync("ua-grant-victim");
         _web.AuthManager.SetPermission(PermissionSection.Administration, UserNamed(user), PermissionFlag.ViewModify);
         string session = await _web.ConsoleSignInAsync(user);
 
         (await _web.V1Async(HttpMethod.Get, "permissions", session: session)).Expect(HttpStatusCode.OK);
-        (await _web.V1Async(HttpMethod.Post, "groups", new { name = "Editors Made" }, session))
-            .Expect(HttpStatusCode.Created);
-        (await _web.V1Async(HttpMethod.Delete, "groups/Editors Made", session: session))
-            .Expect(HttpStatusCode.Forbidden, "forbidden");
+        (await _web.V1Async(HttpMethod.Get, "users", session: session)).Expect(HttpStatusCode.OK);
+        (await _web.V1Async(HttpMethod.Get, "groups", session: session)).Expect(HttpStatusCode.OK);
 
-        object grants = Grants(user, true, true, true);
+        (HttpMethod Method, string Path, object Body)[] writes =
+        [
+            (HttpMethod.Put, "permissions/settings", Grants(user, true, true, true)),
+            (HttpMethod.Post, "groups", new { name = "Editors Made" }),
+            (HttpMethod.Patch, "groups/Administrators", new { members = new[] { "admin", user } }),
+            (HttpMethod.Patch, "users/" + user, new { groups = new[] { "Administrators" } }),
+            (HttpMethod.Patch, "users/" + victim, new { password = "taken-over" }),
+            (
+                HttpMethod.Post,
+                "users",
+                new { username = "ua-made-admin", password = "x", groups = new[] { "Administrators" } }
+            ),
+            (HttpMethod.Delete, "groups/DNS Administrators", new { }),
+        ];
 
-        V1Reply reply = await _web.V1Async(HttpMethod.Put, "permissions/settings", grants, session);
+        foreach ((HttpMethod method, string path, object body) in writes)
+        {
+            V1Reply reply = await _web.V1Async(method, path, method == HttpMethod.Delete ? null : body, session);
 
-        reply.Expect(HttpStatusCode.Forbidden, "forbidden");
-        Assert.Equal("delete", reply.Json.GetProperty("required").GetProperty("flag").GetString());
+            reply.Expect(HttpStatusCode.Forbidden, "forbidden");
+            Assert.Equal("delete", reply.Json.GetProperty("required").GetProperty("flag").GetString());
+        }
+
+        Assert.DoesNotContain(
+            UserNamed(user).MemberOfGroups,
+            static group => group.Name == "Administrators"
+        );
     }
 
     [Fact]
