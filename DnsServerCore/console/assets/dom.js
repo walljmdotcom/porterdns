@@ -87,6 +87,12 @@ export function setError(container, id, message) {
     }
 }
 
+/** A button, or the disabled button and the reason it can't be used beside it. */
+export function buttonHtml(id, label, { cls = "", why = null, type = "button" } = {}) {
+    if (why === null) return `<button class="btn ${cls}" type="${type}" id="${id}">${esc(label)}</button>`;
+    return `<span class="why-wrap"><button class="btn ${cls}" type="${type}" id="${id}" disabled aria-describedby="${id}-why">${esc(label)}</button><span class="why" id="${id}-why">${esc(why)}</span></span>`;
+}
+
 /** Makes a button copy an input's value, selecting the text instead when the clipboard is unavailable. */
 export function wireCopy(button, input) {
     button.addEventListener("click", async () => {

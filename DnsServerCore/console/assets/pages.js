@@ -8,6 +8,7 @@ import { lookupCommands, renderLookup } from "./lookup.js";
 import { renderSettings, settingsCommands } from "./settings.js";
 import { renderSystem, systemCommands } from "./system.js";
 import { renderUsers, usersCommands } from "./users.js";
+import { renderZones, zonesCommands } from "./zones.js";
 
 export const pages = [
     {
@@ -33,6 +34,7 @@ export const pages = [
     {
         id: "zones", path: "zones", label: "Zones", key: "z", sections: ["zones"],
         title: "Zones", blurb: "Names this server answers for itself, like your .home hosts. Everything else is resolved on the internet.",
+        render: renderZones, commands: zonesCommands,
     },
     {
         id: "lookup", path: "lookup", label: "Look up", key: "l", sections: ["dnsClient", "cache"], secondary: true,

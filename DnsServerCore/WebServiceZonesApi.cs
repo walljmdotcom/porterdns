@@ -3017,10 +3017,8 @@ namespace DnsServerCore
                             bool ptr = request.GetQueryOrForm("ptr", bool.Parse, false);
                             if (ptr)
                             {
-                                string ptrDomain = Zone.GetReverseZone(ipAddress, type == DnsResourceRecordType.A ? 32 : 128);
-
-                                AuthZoneInfo reverseZoneInfo = _dnsWebService._dnsServer.AuthZoneManager.FindAuthZoneInfo(ptrDomain);
-                                if ((reverseZoneInfo is null) || ((reverseZoneInfo.Name.Length == 0) && (reverseZoneInfo.Type == AuthZoneType.Secondary)))
+                                AuthZoneInfo reverseZoneInfo = Api.ReversePtr.FindZone(_dnsWebService._dnsServer.AuthZoneManager, ipAddress);
+                                if (reverseZoneInfo is null)
                                 {
                                     bool createPtrZone = request.GetQueryOrForm("createPtrZone", bool.Parse, false);
                                     if (!createPtrZone)
@@ -3029,15 +3027,9 @@ namespace DnsServerCore
                                     if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, sessionUser, PermissionFlag.Modify))
                                         throw new DnsWebServiceException("Cannot create reverse zone to add PTR record: access was denied.");
 
-                                    string ptrZone = Zone.GetReverseZone(ipAddress, type == DnsResourceRecordType.A ? 24 : 64);
-
-                                    reverseZoneInfo = _dnsWebService._dnsServer.AuthZoneManager.CreatePrimaryZone(ptrZone);
+                                    reverseZoneInfo = Api.ReversePtr.CreateZone(_dnsWebService._dnsServer, _dnsWebService._authManager, sessionUser, ipAddress);
                                     if (reverseZoneInfo == null)
-                                        throw new DnsWebServiceException("Failed to create reverse zone to add PTR record: " + ptrZone);
-
-                                    //set permissions
-                                    _dnsWebService._authManager.GrantNewZone(reverseZoneInfo.Name, sessionUser);
-                                    _dnsWebService._authManager.SaveConfigFile();
+                                        throw new DnsWebServiceException("Failed to create reverse zone to add PTR record: " + Api.ReversePtr.NewZoneName(ipAddress));
                                 }
                                 else
                                 {
@@ -3045,15 +3037,10 @@ namespace DnsServerCore
                                         throw new DnsWebServiceException("Cannot update reverse zone to add PTR record: access was denied.");
                                 }
 
-                                if ((reverseZoneInfo.Type != AuthZoneType.Primary) && (reverseZoneInfo.Type != AuthZoneType.Forwarder))
+                                if (!Api.ReversePtr.TakesChanges(reverseZoneInfo))
                                     throw new DnsWebServiceException("Reverse zone '" + reverseZoneInfo.DisplayName + "' is not a primary or forwarder zone.");
 
-                                DnsResourceRecord ptrRecord = new DnsResourceRecord(ptrDomain, DnsResourceRecordType.PTR, DnsClass.IN, ttl, new DnsPTRRecordData(domain));
-                                ptrRecord.GetAuthGenericRecordInfo().LastModified = DateTime.UtcNow;
-                                ptrRecord.GetAuthGenericRecordInfo().ExpiryTtl = expiryTtl;
-
-                                _dnsWebService._dnsServer.AuthZoneManager.SetRecord(reverseZoneInfo.Name, ptrRecord);
-                                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(reverseZoneInfo.Name);
+                                Api.ReversePtr.Set(_dnsWebService._dnsServer.AuthZoneManager, reverseZoneInfo, ipAddress, domain, ttl, expiryTtl);
                             }
 
                             if (type == DnsResourceRecordType.A)
@@ -3498,28 +3485,9 @@ namespace DnsServerCore
                                     throw new DnsWebServiceException("Cannot delete record: no such record exists.");
                             }
 
-                            string ptrDomain = Zone.GetReverseZone(ipAddress, type == DnsResourceRecordType.A ? 32 : 128);
-                            AuthZoneInfo reverseZoneInfo = _dnsWebService._dnsServer.AuthZoneManager.FindAuthZoneInfo(ptrDomain);
-                            if ((reverseZoneInfo is not null) && ((reverseZoneInfo.Type == AuthZoneType.Primary) || (reverseZoneInfo.Type == AuthZoneType.Forwarder)))
-                            {
-                                IReadOnlyList<DnsResourceRecord> ptrRecords = _dnsWebService._dnsServer.AuthZoneManager.GetRecords(reverseZoneInfo.Name, ptrDomain, DnsResourceRecordType.PTR);
-                                if (ptrRecords.Count > 0)
-                                {
-                                    foreach (DnsResourceRecord ptrRecord in ptrRecords)
-                                    {
-                                        if ((ptrRecord.RDATA as DnsPTRRecordData).Domain.Equals(domain, StringComparison.OrdinalIgnoreCase))
-                                        {
-                                            if (_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, reverseZoneInfo.Name, sessionUser, PermissionFlag.Delete))
-                                            {
-                                                //delete PTR record and save reverse zone
-                                                _dnsWebService._dnsServer.AuthZoneManager.DeleteRecord(reverseZoneInfo.Name, ptrDomain, DnsResourceRecordType.PTR, ptrRecord.RDATA);
-                                                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(reverseZoneInfo.Name);
-                                            }
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
+                            AuthZoneInfo reverseZoneInfo = Api.ReversePtr.FindZone(_dnsWebService._dnsServer.AuthZoneManager, ipAddress);
+                            if ((reverseZoneInfo is not null) && Api.ReversePtr.TakesChanges(reverseZoneInfo) && _dnsWebService._authManager.IsPermitted(PermissionSection.Zones, reverseZoneInfo.Name, sessionUser, PermissionFlag.Delete))
+                                Api.ReversePtr.DeleteMatching(_dnsWebService._dnsServer.AuthZoneManager, reverseZoneInfo, ipAddress, domain);
 
                             bool updateSvcbHints = request.GetQueryOrForm("updateSvcbHints", bool.Parse, false);
                             if (updateSvcbHints)
@@ -3828,10 +3796,8 @@ namespace DnsServerCore
                             bool ptr = request.GetQueryOrForm("ptr", bool.Parse, false);
                             if (ptr)
                             {
-                                string newPtrDomain = Zone.GetReverseZone(newIpAddress, type == DnsResourceRecordType.A ? 32 : 128);
-
-                                AuthZoneInfo newReverseZoneInfo = _dnsWebService._dnsServer.AuthZoneManager.FindAuthZoneInfo(newPtrDomain);
-                                if ((newReverseZoneInfo is null) || ((newReverseZoneInfo.Name.Length == 0) && (newReverseZoneInfo.Type == AuthZoneType.Secondary)))
+                                AuthZoneInfo newReverseZoneInfo = Api.ReversePtr.FindZone(_dnsWebService._dnsServer.AuthZoneManager, newIpAddress);
+                                if (newReverseZoneInfo is null)
                                 {
                                     bool createPtrZone = request.GetQueryOrForm("createPtrZone", bool.Parse, false);
                                     if (!createPtrZone)
@@ -3840,15 +3806,9 @@ namespace DnsServerCore
                                     if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, sessionUser, PermissionFlag.Modify))
                                         throw new DnsWebServiceException("Cannot create reverse zone to add PTR record: access was denied.");
 
-                                    string ptrZone = Zone.GetReverseZone(newIpAddress, type == DnsResourceRecordType.A ? 24 : 64);
-
-                                    newReverseZoneInfo = _dnsWebService._dnsServer.AuthZoneManager.CreatePrimaryZone(ptrZone);
+                                    newReverseZoneInfo = Api.ReversePtr.CreateZone(_dnsWebService._dnsServer, _dnsWebService._authManager, sessionUser, newIpAddress);
                                     if (newReverseZoneInfo is null)
-                                        throw new DnsWebServiceException("Failed to create reverse zone to add PTR record: " + ptrZone);
-
-                                    //set permissions
-                                    _dnsWebService._authManager.GrantNewZone(newReverseZoneInfo.Name, sessionUser);
-                                    _dnsWebService._authManager.SaveConfigFile();
+                                        throw new DnsWebServiceException("Failed to create reverse zone to add PTR record: " + Api.ReversePtr.NewZoneName(newIpAddress));
                                 }
                                 else
                                 {
@@ -3856,29 +3816,19 @@ namespace DnsServerCore
                                         throw new DnsWebServiceException("Cannot update reverse zone to add PTR record: access was denied.");
                                 }
 
-                                if ((newReverseZoneInfo.Type != AuthZoneType.Primary) && (newReverseZoneInfo.Type != AuthZoneType.Forwarder))
+                                if (!Api.ReversePtr.TakesChanges(newReverseZoneInfo))
                                     throw new DnsWebServiceException("Reverse zone '" + newReverseZoneInfo.DisplayName + "' is not a primary or forwarder zone.");
 
-                                string oldPtrDomain = Zone.GetReverseZone(ipAddress, type == DnsResourceRecordType.A ? 32 : 128);
-
-                                AuthZoneInfo oldReverseZoneInfo = _dnsWebService._dnsServer.AuthZoneManager.FindAuthZoneInfo(oldPtrDomain);
-                                if ((oldReverseZoneInfo is not null) && ((oldReverseZoneInfo.Type == AuthZoneType.Primary) || (oldReverseZoneInfo.Type == AuthZoneType.Forwarder)))
+                                AuthZoneInfo oldReverseZoneInfo = Api.ReversePtr.FindZone(_dnsWebService._dnsServer.AuthZoneManager, ipAddress);
+                                if ((oldReverseZoneInfo is not null) && Api.ReversePtr.TakesChanges(oldReverseZoneInfo))
                                 {
                                     if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, oldReverseZoneInfo.Name, sessionUser, PermissionFlag.Delete))
                                         throw new DnsWebServiceException("Cannot update reverse zone to delete existing PTR record: access was denied.");
 
-                                    //delete old PTR record if any and save old reverse zone
-                                    _dnsWebService._dnsServer.AuthZoneManager.DeleteRecords(oldReverseZoneInfo.Name, oldPtrDomain, DnsResourceRecordType.PTR);
-                                    _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(oldReverseZoneInfo.Name);
+                                    Api.ReversePtr.DeleteAll(_dnsWebService._dnsServer.AuthZoneManager, oldReverseZoneInfo, ipAddress);
                                 }
 
-                                //add new PTR record and save reverse zone
-                                DnsResourceRecord ptrRecord = new DnsResourceRecord(newPtrDomain, DnsResourceRecordType.PTR, DnsClass.IN, ttl, new DnsPTRRecordData(domain));
-                                ptrRecord.GetAuthGenericRecordInfo().LastModified = DateTime.UtcNow;
-                                ptrRecord.GetAuthGenericRecordInfo().ExpiryTtl = expiryTtl;
-
-                                _dnsWebService._dnsServer.AuthZoneManager.SetRecord(newReverseZoneInfo.Name, ptrRecord);
-                                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(newReverseZoneInfo.Name);
+                                Api.ReversePtr.Set(_dnsWebService._dnsServer.AuthZoneManager, newReverseZoneInfo, newIpAddress, domain, ttl, expiryTtl);
                             }
 
                             if (type == DnsResourceRecordType.A)

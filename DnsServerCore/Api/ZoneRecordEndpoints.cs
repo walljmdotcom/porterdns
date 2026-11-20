@@ -26,6 +26,10 @@ namespace DnsServerCore.Api;
 /// <param name="Name">Relative to the zone, @ for the zone itself; a name ending in a dot is taken in full.</param>
 /// <param name="Ttl">Seconds; absent for the server's default for the type.</param>
 /// <param name="ExpirySeconds">Deletes the record this long after its last change; null for never.</param>
+/// <param name="Ptr">
+/// A and AAAA: also point the address's reverse name at the record's name, making the reverse zone when none covers
+/// it. On a change, the PTR records at the old address go first.
+/// </param>
 internal sealed record RecordRequest(
     string? Name,
     string? Type,
@@ -33,7 +37,8 @@ internal sealed record RecordRequest(
     JsonElement? Data,
     bool? Enabled,
     string? Comment,
-    long? ExpirySeconds
+    long? ExpirySeconds,
+    bool? Ptr
 );
 
 /// <param name="Id">Encodes the name, type, and data, so it changes when they do.</param>
@@ -53,9 +58,16 @@ internal sealed record RecordResponse(
 internal sealed record RecordPageResponse(IReadOnlyList<RecordResponse> Items, string? NextCursor);
 
 /// <summary>
+/// The PTR change a request's <c>ptr</c> asks for, checked before anything changes. <c>Zone</c> is null when the
+/// reverse zone is to be made; <c>OldZone</c> is the zone whose PTR records at the old address are deleted first.
+/// </summary>
+internal sealed record PtrPlan(IPAddress Address, AuthZoneInfo? Zone, IPAddress? OldAddress, AuthZoneInfo? OldZone);
+
+/// <summary>
 /// A zone's records under /api/v1/zones/{name}/records. Listing needs view on the zone, adding and changing modify,
 /// and deleting delete. Only primary and forwarder zones take changes; secondary and stub zones copy theirs.
-/// Records page in DNSSEC's canonical name order, then by type.
+/// Records page in DNSSEC's canonical name order, then by type. An A or AAAA record can keep a PTR record in the
+/// reverse zone, as the old API's <c>ptr</c> option does: see <see cref="ReversePtr"/>.
 /// </summary>
 internal sealed class ZoneRecordEndpoints
 {
@@ -174,6 +186,8 @@ internal sealed class ZoneRecordEndpoints
         if (Conflict(zone, record, null) is ApiProblem conflict)
             return conflict;
 
+        PtrPlan? ptr = body.Ptr == true ? PlanPtr(context, record, null) : null;
+
         bool added = Apply(context, zone, () =>
         {
             if (record.Type is DnsResourceRecordType.CNAME or DnsResourceRecordType.DNAME
@@ -190,6 +204,9 @@ internal sealed class ZoneRecordEndpoints
             return ApiProblem.Conflict("This record exists.");
 
         Changed(context, zone, record.Name, record.Type, "added to", record);
+        if (ptr is not null)
+            ApplyPtr(context, ptr, record);
+
         return ApiJson.Created(Describe(zone.Name, record, RecordKey.Of(record)));
     }
 
@@ -217,6 +234,8 @@ internal sealed class ZoneRecordEndpoints
         if (Conflict(zone, record, existing) is ApiProblem conflict)
             return conflict;
 
+        PtrPlan? ptr = body.Ptr == true ? PlanPtr(context, record, existing) : null;
+
         Apply(context, zone, () =>
         {
             if (record.Type == DnsResourceRecordType.SOA)
@@ -232,6 +251,9 @@ internal sealed class ZoneRecordEndpoints
 
         DnsResourceRecord stored = record.Type == DnsResourceRecordType.SOA ? SoaOf(zone) : record;
         Changed(context, zone, stored.Name, stored.Type, "changed in", stored);
+        if (ptr is not null)
+            ApplyPtr(context, ptr, record);
+
         return ApiJson.Ok(Describe(zone.Name, stored, RecordKey.Of(stored)));
     }
 
@@ -316,8 +338,138 @@ internal sealed class ZoneRecordEndpoints
             return ApiProblem.NotFound();
 
         Changed(context, zone, existing.Name, existing.Type, "deleted from", existing);
+        DeleteMatchingPtr(context, existing);
         return TypedResults.NoContent();
     }
+
+    /// <summary>
+    /// Checks what a request's <c>ptr</c> needs before anything changes: modify on the reverse zone, or zones:
+    /// modify to make one, and, for a change, delete on the zone holding the old address's PTR records.
+    /// </summary>
+    /// <exception cref="ApiProblemException">403 naming the missing flag; 409 when the reverse zone copies.</exception>
+    private PtrPlan PlanPtr(HttpContext context, DnsResourceRecord record, DnsResourceRecord? existing)
+    {
+        IPAddress address = AddressOf(record)
+            ?? throw new InvalidOperationException("Only A and AAAA records take a PTR record.");
+
+        AuthZoneInfo? reverse = ReversePtr.FindZone(Zones, address);
+        if (reverse is null)
+        {
+            UserSession caller = ApiCaller.Require(context);
+            if (!_host.AuthManager.IsPermitted(PermissionSection.Zones, caller, PermissionFlag.Modify))
+                throw new ApiProblemException(ApiProblem.Forbidden(PermissionSection.Zones, PermissionFlag.Modify));
+        }
+        else
+        {
+            if (!ZoneAccess.IsPermitted(_host, context, reverse.Name, PermissionFlag.Modify))
+            {
+                throw new ApiProblemException(
+                    ApiProblem.Forbidden(PermissionSection.Zones, PermissionFlag.Modify, reverse.Name)
+                );
+            }
+
+            if (!ReversePtr.TakesChanges(reverse))
+            {
+                throw new ApiProblemException(ApiProblem.Conflict(
+                    "The reverse zone " + reverse.Name + " copies its records, so it takes no PTR record."
+                ));
+            }
+        }
+
+        IPAddress? oldAddress = existing is null ? null : AddressOf(existing);
+        AuthZoneInfo? oldZone = oldAddress is null ? null : ReversePtr.FindZone(Zones, oldAddress);
+        if ((oldZone is not null) && !ReversePtr.TakesChanges(oldZone))
+            oldZone = null;
+
+        // The route's own check covers only modify, so a token's set is checked for delete here.
+        if ((oldZone is not null)
+            && !(ZoneAccess.IsPermitted(_host, context, oldZone.Name, PermissionFlag.Delete)
+                && _host.AuthManager.IsPermitted(
+                    PermissionSection.Zones, ApiCaller.Require(context), PermissionFlag.Delete)))
+        {
+            throw new ApiProblemException(
+                ApiProblem.Forbidden(PermissionSection.Zones, PermissionFlag.Delete, oldZone.Name)
+            );
+        }
+
+        return new PtrPlan(address, reverse, oldAddress, oldZone);
+    }
+
+    /// <summary>
+    /// Deletes the PTR records at the old address, makes the reverse zone when none covers the address, and points
+    /// the address's reverse name at the record's name.
+    /// </summary>
+    private void ApplyPtr(HttpContext context, PtrPlan plan, DnsResourceRecord record)
+    {
+        if ((plan.OldZone is AuthZoneInfo oldZone) && (plan.OldAddress is IPAddress oldAddress))
+        {
+            Apply(context, oldZone, () =>
+            {
+                ReversePtr.DeleteAll(Zones, oldZone, oldAddress);
+                return true;
+            });
+        }
+
+        UserSession caller = ApiCaller.Require(context);
+        AuthZoneInfo reverse = plan.Zone
+            ?? ReversePtr.CreateZone(_host.DnsServer, _host.AuthManager, caller.User, plan.Address)
+            ?? throw new ApiProblemException(ApiProblem.Conflict(RefusedTitle));
+
+        if (plan.Zone is null)
+        {
+            _host.Log.Write(
+                _host.GetClientEndPoint(context),
+                "[" + caller.User.Username + "] Primary zone was created for a PTR record: " + reverse.DisplayName
+            );
+        }
+
+        uint expiry = record.GetAuthGenericRecordInfo().ExpiryTtl;
+        Apply(context, reverse, () =>
+        {
+            ReversePtr.Set(Zones, reverse, plan.Address, record.Name, record.OriginalTtlValue, expiry);
+            return true;
+        });
+
+        _host.Log.Write(
+            _host.GetClientEndPoint(context),
+            "[" + caller.User.Username + "] PTR record for " + plan.Address + " was set in zone '"
+            + reverse.DisplayName + "': " + record.Name
+        );
+    }
+
+    /// <summary>
+    /// After an A or AAAA record is deleted, deletes the PTR record pointing back at its name, as the old API does:
+    /// only when the reverse zone takes changes and the caller holds delete on it, and otherwise leaves it.
+    /// </summary>
+    private void DeleteMatchingPtr(HttpContext context, DnsResourceRecord deleted)
+    {
+        if ((AddressOf(deleted) is not IPAddress address) || (ReversePtr.FindZone(Zones, address) is not { } reverse))
+            return;
+
+        if (!ReversePtr.TakesChanges(reverse)
+            || !ZoneAccess.IsPermitted(_host, context, reverse.Name, PermissionFlag.Delete))
+        {
+            return;
+        }
+
+        bool removed = Apply(context, reverse, () => ReversePtr.DeleteMatching(Zones, reverse, address, deleted.Name));
+        if (removed)
+        {
+            _host.Log.Write(
+                _host.GetClientEndPoint(context),
+                "[" + ApiCaller.Require(context).User.Username + "] PTR record for " + address
+                + " was deleted from zone '" + reverse.DisplayName + "': " + deleted.Name
+            );
+        }
+    }
+
+    private static IPAddress? AddressOf(DnsResourceRecord record) =>
+        record.RDATA switch
+        {
+            DnsARecordData a => a.Address,
+            DnsAAAARecordData aaaa => aaaa.Address,
+            _ => null,
+        };
 
     /// <summary>The record a request describes, with each field checked, or null with errors.</summary>
     /// <param name="existing">The record a change replaces, whose type stays.</param>
@@ -348,6 +500,9 @@ internal sealed class ZoneRecordEndpoints
 
         if (errors.Has("type"))
             return null;
+
+        if ((body.Ptr == true) && (type is not (DnsResourceRecordType.A or DnsResourceRecordType.AAAA)))
+            errors.Add("ptr", "Only A and AAAA records take a PTR record.");
 
         bool apex = fullName?.Equals(zone.Name, StringComparison.OrdinalIgnoreCase) ?? false;
         if ((fullName is not null) && (NameRefusal(type, apex) is string nameRefusal))

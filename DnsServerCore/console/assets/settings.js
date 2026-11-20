@@ -279,7 +279,7 @@ const SECTIONS = [
                         <div class="kv-grid">
                             ${textField(s, "zoneDefaults.nsTtl", "NS record TTL (seconds)", z.nsTtl, { numeric: true })}
                             ${textField(s, "zoneDefaults.soaTtl", "SOA record TTL (seconds)", z.soaTtl, { numeric: true })}
-                            ${textField(s, "zoneDefaults.responsiblePerson", "Responsible person", z.responsiblePerson, { placeholder: `hostadmin@${d.serverName}` })}
+                            ${textField(s, "zoneDefaults.responsiblePerson", "Responsible person", z.responsiblePerson, { placeholder: "hostadmin@<zone name>", hint: "Empty means hostadmin at each new zone's own name." })}
                             ${textField(s, "zoneDefaults.minimumRefreshSeconds", "Shortest SOA refresh (seconds)", z.minimumRefreshSeconds, { numeric: true, hint: "Secondary zones never poll faster than this." })}
                             ${textField(s, "zoneDefaults.minimumRetrySeconds", "Shortest SOA retry (seconds)", z.minimumRetrySeconds, { numeric: true })}
                         </div>

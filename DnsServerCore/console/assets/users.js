@@ -3,9 +3,9 @@
 // administration: delete on the server, except zone grants, which need modify and delete on the zone itself.
 
 import { api, ApiError, errorText as message } from "./api.js";
-import { confirmDialog, esc, formatAgo, setError, sheet, showModal } from "./dom.js";
+import { buttonHtml, confirmDialog, esc, formatAgo, setError, sheet, showModal } from "./dom.js";
 import { navigate, onNavigate, param, parseRoute, withParam } from "./router.js";
-import { toast } from "./toast.js";
+import { toast, undoToast } from "./toast.js";
 
 const ROOT = "/console/users";
 const SHEET_ID = "users-sheet";
@@ -102,26 +102,7 @@ function showErrors(container, error, fields, fallbackId = null) {
 
 /** A toast confirming a change, whose Undo sends the inverse call and then redraws the page. */
 function undoable(text, undo) {
-    toast(text, {
-        action: {
-            label: "Undo",
-            run: async () => {
-                try {
-                    await undo();
-                    toast("Undone.");
-                } catch (error) {
-                    fail(error);
-                }
-                refresh({ reopen: true });
-            },
-        },
-    });
-}
-
-/** A button, or the disabled button and the reason it can't be used. */
-function buttonHtml(id, label, { cls = "", why = null, type = "button" } = {}) {
-    if (why === null) return `<button class="btn ${cls}" type="${type}" id="${id}">${esc(label)}</button>`;
-    return `<span class="why-wrap"><button class="btn ${cls}" type="${type}" id="${id}" disabled aria-describedby="${id}-why">${esc(label)}</button><span class="why" id="${id}-why">${esc(why)}</span></span>`;
+    undoToast(text, undo, () => refresh({ reopen: true }));
 }
 
 /**
@@ -1108,8 +1089,11 @@ const zonesView = {
     },
 };
 
-/** Whether the caller holds a flag on a zone, through their own grant or one of their groups'. */
-function holdsOnZone(grants, me, flag) {
+/**
+ * Whether the caller holds a flag on a zone, through their own grant or one of their groups', from the zone's grants
+ * as GET /zones/{name}/permissions lists them.
+ */
+export function holdsOnZone(grants, me, flag) {
     if (grants.users.some(u => same(u.username, me.username) && u[flag])) return true;
     return grants.groups.some(g => g[flag] && me.groups.some(name => same(name, g.name)));
 }

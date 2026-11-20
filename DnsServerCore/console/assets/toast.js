@@ -1,5 +1,6 @@
 // Short messages at the bottom of the screen: the result of the user's own action, or a notice from the server.
 
+import { errorText } from "./api.js";
 import { esc } from "./dom.js";
 
 const LIFETIME_MS = { info: 5000, warning: 8000, error: 10000 };
@@ -43,4 +44,25 @@ export function toast(message, { level = "info", action = null } = {}) {
 
     host().append(element);
     start();
+}
+
+/**
+ * A toast confirming a change, whose Undo sends the inverse call through `undo`, says whether that worked, and then
+ * runs `after`, such as loading the page's data again.
+ */
+export function undoToast(message, undo, after = () => {}) {
+    toast(message, {
+        action: {
+            label: "Undo",
+            run: async () => {
+                try {
+                    await undo();
+                    toast("Undone.");
+                } catch (error) {
+                    toast(errorText(error), { level: "error" });
+                }
+                after();
+            },
+        },
+    });
 }
