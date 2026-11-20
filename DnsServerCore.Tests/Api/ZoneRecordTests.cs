@@ -718,11 +718,43 @@ public sealed class ZoneRecordTests : IClassFixture<RunningWebService>
               "proxy": { "type": "http", "address": "127.0.0.1", "port": 8080, "username": "u" }
             }
             """;
-        (await Send(HttpMethod.Put, zone + "/records/" + IdOf(record), Body("sub", "FWD", kept, ttl: null)))
-            .Expect(HttpStatusCode.OK);
+        record = (await Send(HttpMethod.Put, zone + "/records/" + IdOf(record), Body("sub", "FWD", kept, ttl: null)))
+            .Expect(HttpStatusCode.OK).Json;
         DnsForwarderRecordData fwd = (DnsForwarderRecordData)Single(zone, "sub", DnsResourceRecordType.FWD).RDATA;
         Assert.Equal("s3cret", fwd.ProxyPassword);
         Assert.Equal(3, fwd.Priority);
+
+        // Moving the proxy drops the stored password, so it can't be sent to a server the caller chose without
+        // knowing it. Each row changes one part of the proxy and sends no password.
+        string[] moved =
+        [
+            """{ "type": "http", "address": "192.0.2.66", "port": 8080, "username": "u" }""",
+            """{ "type": "http", "address": "127.0.0.1", "port": 8081, "username": "u" }""",
+            """{ "type": "socks5", "address": "127.0.0.1", "port": 8080, "username": "u" }""",
+            """{ "type": "http", "address": "127.0.0.1", "port": 8080, "username": "v" }""",
+        ];
+
+        foreach (string proxy in moved)
+        {
+            V1Reply restored = await Send(
+                HttpMethod.Put,
+                zone + "/records/" + IdOf(record),
+                Body("sub", "FWD", data, ttl: null)
+            );
+            record = restored.Expect(HttpStatusCode.OK).Json;
+            string change = "{\"protocol\":\"tcp\",\"address\":\"127.0.0.1:5353\",\"proxy\":" + proxy + "}";
+
+            V1Reply reply = await Send(
+                HttpMethod.Put,
+                zone + "/records/" + IdOf(record),
+                Body("sub", "FWD", change, ttl: null)
+            );
+            record = reply.Expect(HttpStatusCode.OK).Json;
+
+            DnsForwarderRecordData movedFwd =
+                (DnsForwarderRecordData)Single(zone, "sub", DnsResourceRecordType.FWD).RDATA;
+            Assert.True(string.IsNullOrEmpty(movedFwd.ProxyPassword), "Password kept after moving the proxy: " + proxy);
+        }
 
         Assert.Equal(["ttl"], RefusedFields(await Send(HttpMethod.Post, zone, Body("x", "FWD", data, ttl: 60))));
         Assert.Equal(["data.address"], RefusedFields(await Send(HttpMethod.Post, zone,

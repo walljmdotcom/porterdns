@@ -943,13 +943,11 @@ internal sealed class RecordDataReader
     private ParsedRecordData? ReadForwarder(FwdRecordData data)
     {
         byte priority = (byte)_errors.Number(data.Priority ?? 0, "data.priority", 0, byte.MaxValue);
-        string? keptPassword = (_context.Existing?.RDATA as DnsForwarderRecordData)?.ProxyPassword;
-
         DnsForwarderRecordData? forwarder = ZoneEndpoints.ReadForwarder(
             new ZoneForwarderRequest(data.Protocol, data.Address, data.DnssecValidation, data.Proxy),
             "data",
             priority,
-            string.IsNullOrEmpty(keptPassword) ? null : keptPassword,
+            _context.Existing?.RDATA as DnsForwarderRecordData,
             _errors
         );
 

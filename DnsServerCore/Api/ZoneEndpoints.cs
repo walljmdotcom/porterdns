@@ -572,12 +572,14 @@ internal sealed class ZoneEndpoints
     }
 
     /// <summary>A forwarder zone's forwarder or an FWD record's data, with errors under the field.</summary>
-    /// <param name="keptPassword">The proxy password to keep when the body sends none.</param>
+    /// <param name="existing">
+    /// The record being replaced, whose proxy password is kept when the body sends none, but only for the same proxy.
+    /// </param>
     internal static DnsForwarderRecordData? ReadForwarder(
         ZoneForwarderRequest? body,
         string field,
         byte priority,
-        string? keptPassword,
+        DnsForwarderRecordData? existing,
         FieldErrors errors
     )
     {
@@ -646,6 +648,8 @@ internal sealed class ZoneEndpoints
         if (errors.Any)
             return null;
 
+        string? username = proxy?.Username;
+
         return new DnsForwarderRecordData(
             protocol,
             address,
@@ -653,10 +657,33 @@ internal sealed class ZoneEndpoints
             proxyType,
             proxyAddress,
             proxyPort,
-            proxy?.Username,
-            proxy?.Password ?? keptPassword,
+            username,
+            proxy?.Password ?? KeptPassword(existing, proxyType, proxyAddress, proxyPort, username),
             priority
         );
+    }
+
+    /// <summary>
+    /// The stored proxy password, kept only while the proxy it was given for is unchanged. Otherwise a caller who
+    /// can edit the record but never saw the password could point the proxy at their own server and receive it.
+    /// </summary>
+    private static string? KeptPassword(
+        DnsForwarderRecordData? existing,
+        DnsForwarderRecordProxyType proxyType,
+        string? proxyAddress,
+        ushort proxyPort,
+        string? username
+    )
+    {
+        if ((existing is null) || string.IsNullOrEmpty(existing.ProxyPassword))
+            return null;
+
+        bool sameProxy = (existing.ProxyType == proxyType)
+            && string.Equals(existing.ProxyAddress, proxyAddress, StringComparison.OrdinalIgnoreCase)
+            && (existing.ProxyPort == proxyPort)
+            && string.Equals(existing.ProxyUsername, username, StringComparison.Ordinal);
+
+        return sameProxy ? existing.ProxyPassword : null;
     }
 
     private static T Invalid<T>(FieldErrors errors, string field, string message, T value)
