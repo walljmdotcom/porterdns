@@ -38,7 +38,8 @@ namespace DnsServerCore.Auth
         Settings = 8,
         DhcpServer = 9,
         Administration = 10,
-        Logs = 11
+        Logs = 11,
+        Devices = 12
     }
 
     [Flags]

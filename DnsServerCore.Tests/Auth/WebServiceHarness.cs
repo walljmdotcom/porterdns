@@ -11,7 +11,9 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
+using DnsServerCore.Devices;
 using DnsServerCore.Dns;
+using DnsServerCore.Tests.Devices;
 using DnsServerCore.Dns.Zones;
 using DnsServerCore.Tests.EndToEnd;
 using Microsoft.AspNetCore.Http;
@@ -82,9 +84,13 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     /// Changes the auth config before the web service reads it, such as its SSO settings.
     /// </param>
     /// <param name="configureApi">Adds endpoints to the /api/v1 group, behind the group's filters.</param>
+    /// <param name="arp">The ARP table the device registry reads; empty when null.</param>
+    /// <param name="vendorHttp">What vendor registry downloads reach; every request fails when null.</param>
     public static async Task<WebServiceHarness> StartAsync(
         Action<AuthManager>? configureAuth = null,
-        Action<RouteGroupBuilder>? configureApi = null
+        Action<RouteGroupBuilder>? configureApi = null,
+        FakeArpSource? arp = null,
+        VendorHttpHandlerFactory? vendorHttp = null
     )
     {
         for (int attempt = 1; ; attempt++)
@@ -93,7 +99,12 @@ internal sealed class WebServiceHarness : IAsyncDisposable
             int httpPort = LoopbackPorts.Free();
             await WriteConfigAsync(folder, httpPort, LoopbackPorts.Free(), configureAuth);
 
-            DnsWebService webService = new(false, folder.Path) { ConfigureApiV1 = configureApi };
+            DnsWebService webService = new(false, folder.Path)
+            {
+                ConfigureApiV1 = configureApi,
+                ArpSource = arp ?? new FakeArpSource(),
+                VendorRegistryHttpHandler = vendorHttp ?? FakeIeee.Unreachable,
+            };
             try
             {
                 await webService.StartAsync(throwIfBindFails: true);

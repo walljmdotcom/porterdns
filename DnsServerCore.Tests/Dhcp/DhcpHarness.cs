@@ -39,6 +39,8 @@ internal sealed class DhcpHarness : IAsyncDisposable
 
     public DnsServer Dns { get; }
 
+    public DhcpServer Server => _dhcp;
+
     /// <summary>
     /// A scope serving <see cref="InterfaceIndex"/> as <see cref="ServerAddress"/>, or, behind a
     /// relay, a scope on no particular interface, as the server sets one up when no local address

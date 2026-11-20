@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -24,7 +25,22 @@ public sealed class AuthAndWebServiceConfigCompatibilityTests
         using (FileStream fixture = Fixture.Open("auth.config"))
             auth.LoadConfig(fixture, out _);
 
-        ByteAssert.SameBytesInAnyOrder(Fixture.Bytes("auth.config"), File.ReadAllBytes(folder.PathOf("auth.config")));
+        // Upstream has no devices section, so loading grants it to Administrators, and the save holds that grant
+        // and a section count one higher besides every entry the fixture had.
+        Permission? devices = auth.GetPermission(PermissionSection.Devices);
+        Assert.NotNull(devices);
+        Group? administrators = auth.GetGroup(Group.ADMINISTRATORS);
+        Assert.NotNull(administrators);
+        Assert.Equal(PermissionFlag.ViewModifyDelete, Assert.Single(devices.GroupPermissions).Value);
+        Assert.Same(administrators, devices.GroupPermissions.Keys.Single());
+        Assert.Empty(devices.UserPermissions);
+
+        byte[] grant = [2, (byte)PermissionSection.Devices, 0, 1, 14, .. "Administrators"u8, 7, 0, 0, 0, 0];
+        List<byte> expected = [.. Fixture.Bytes("auth.config"), .. grant];
+        int sections = auth.Permissions.Count;
+        Assert.True(expected.Remove((byte)(sections - 1)));
+        expected.Add((byte)sections);
+        ByteAssert.SameBytesInAnyOrder([.. expected], File.ReadAllBytes(folder.PathOf("auth.config")));
 
         Group? fixtureGroup = auth.GetGroup("Fixture Group");
         Assert.NotNull(fixtureGroup);

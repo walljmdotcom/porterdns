@@ -19,8 +19,6 @@ namespace DnsServerCore.Tests.Api;
 /// </summary>
 public sealed class EventStreamTests : IClassFixture<RunningWebService>
 {
-    private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(20);
-
     private readonly WebServiceHarness _web;
 
     public EventStreamTests(RunningWebService running)
@@ -102,92 +100,5 @@ public sealed class EventStreamTests : IClassFixture<RunningWebService>
         string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("sse-topic-" + path.Length));
 
         (await _web.V1Async(HttpMethod.Get, path, session: session)).Expect(HttpStatusCode.BadRequest, "bad-request");
-    }
-
-    /// <summary>An open event stream, read line by line.</summary>
-    private sealed class EventStream : IAsyncDisposable
-    {
-        private readonly HttpClient _client;
-        private readonly HttpResponseMessage _response;
-        private readonly StreamReader _reader;
-
-        private EventStream(HttpClient client, HttpResponseMessage response, StreamReader reader)
-        {
-            _client = client;
-            _response = response;
-            _reader = reader;
-        }
-
-        /// <summary>Opens the stream and waits for the line the server writes once it has subscribed.</summary>
-        public static async Task<EventStream> OpenAsync(WebServiceHarness web, string session)
-        {
-            HttpClient client = new(new SocketsHttpHandler { UseCookies = false }) { BaseAddress = web.BaseAddress };
-            using HttpRequestMessage request = new(HttpMethod.Get, "api/v1/events?topics=notices");
-            request.Headers.Add("Cookie", WebServiceHarness.ConsoleCookie + "=" + session);
-
-            HttpResponseMessage response = await client.SendAsync(
-                request,
-                HttpCompletionOption.ResponseHeadersRead,
-                TestContext.Current.CancellationToken
-            );
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
-
-            StreamReader reader = new(await response.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken));
-            EventStream stream = new(client, response, reader);
-            Assert.Equal(": connected", await stream.ReadLineAsync());
-            return stream;
-        }
-
-        /// <summary>The next event's name and data, skipping comments.</summary>
-        public async Task<(string Name, string Data)> NextEventAsync()
-        {
-            string? name = null;
-            string? data = null;
-
-            while (true)
-            {
-                string line = await ReadLineAsync() ?? throw new InvalidOperationException("The stream closed.");
-
-                if (line.StartsWith("event: ", StringComparison.Ordinal))
-                    name = line["event: ".Length..];
-                else if (line.StartsWith("data: ", StringComparison.Ordinal))
-                    data = line["data: ".Length..];
-                else if ((line.Length == 0) && (name is not null) && (data is not null))
-                    return (name, data);
-            }
-        }
-
-        /// <summary>Reads until the server closes the stream, which must happen before the read timeout.</summary>
-        public async Task ReadToEndAsync()
-        {
-            using CancellationTokenSource timeout = StartTimeout();
-            while (await _reader.ReadLineAsync(timeout.Token) is not null)
-            {
-            }
-        }
-
-        public ValueTask DisposeAsync()
-        {
-            _reader.Dispose();
-            _response.Dispose();
-            _client.Dispose();
-            return ValueTask.CompletedTask;
-        }
-
-        private async Task<string?> ReadLineAsync()
-        {
-            using CancellationTokenSource timeout = StartTimeout();
-            return await _reader.ReadLineAsync(timeout.Token);
-        }
-
-        private static CancellationTokenSource StartTimeout()
-        {
-            CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(
-                TestContext.Current.CancellationToken
-            );
-            timeout.CancelAfter(ReadTimeout);
-            return timeout;
-        }
     }
 }

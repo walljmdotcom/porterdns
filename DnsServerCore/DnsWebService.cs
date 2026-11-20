@@ -2565,6 +2565,8 @@ namespace DnsServerCore
                 await _dnsServer.StartAsync(throwIfBindFails);
                 _dhcpServer.Start();
 
+                await StartDeviceRegistriesAsync();
+
                 _log.Write("DNS Server (v" + _currentVersion.ToString() + ") was started successfully.");
                 _isRunning = true;
             }
@@ -2584,6 +2586,8 @@ namespace DnsServerCore
             {
                 //stop web service
                 await StopWebServiceAsync();
+
+                await StopDeviceRegistriesAsync();
 
                 //stop dhcp
                 _dhcpServer?.Dispose();

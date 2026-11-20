@@ -155,6 +155,23 @@ internal sealed class MergePatch
         return true;
     }
 
+    /// <returns>Whether the field is present and a whole number that fits an <see cref="int"/>.</returns>
+    public bool TryGetInt32(string name, out int value)
+    {
+        value = 0;
+        if (!_body.TryGetPropertyValue(name, out JsonNode? node))
+            return false;
+
+        if ((node?.GetValueKind() != JsonValueKind.Number) || (node is not JsonValue number)
+            || !number.TryGetValue(out value))
+        {
+            Errors[name] = ["Must be a whole number."];
+            return false;
+        }
+
+        return true;
+    }
+
     /// <returns>Whether the field is present and an array of strings.</returns>
     public bool TryGetStrings(string name, out List<string> values)
     {
@@ -274,6 +291,9 @@ internal sealed class MergePatch
 [JsonSerializable(typeof(DnssecKeyRequest))]
 [JsonSerializable(typeof(DnssecKeyUpdateRequest))]
 [JsonSerializable(typeof(ItemsResponse<DsKeyResponse>))]
+[JsonSerializable(typeof(DeviceResponse))]
+[JsonSerializable(typeof(ItemsResponse<DeviceResponse>))]
+[JsonSerializable(typeof(VendorRegistryResponse))]
 internal sealed partial class ApiJsonContext : JsonSerializerContext;
 
 /// <summary>A small collection, returned whole.</summary>

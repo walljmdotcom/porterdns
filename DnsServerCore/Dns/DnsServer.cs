@@ -65,6 +65,9 @@ namespace DnsServerCore.Dns
 {
 #pragma warning disable CA1416 // Validate platform compatibility
 
+    /// <summary>A request from <paramref name="address"/> reached the server over the network.</summary>
+    internal delegate void ClientQueriedHandler(IPAddress address);
+
     public enum DnsServerRecursion : byte
     {
         Deny = 0,
@@ -2581,6 +2584,8 @@ namespace DnsServerCore.Dns
 
         private async Task<DnsDatagram> ProcessRequestAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, bool isRecursionAllowed)
         {
+            ClientQueried?.Invoke(remoteEP.Address);
+
             foreach (IDnsRequestController requestController in _dnsApplicationManager.DnsRequestControllers)
             {
                 try
@@ -6727,6 +6732,9 @@ namespace DnsServerCore.Dns
         #endregion
 
         #region properties
+
+        /// <summary>Told each client address a request arrives from, before the request is processed.</summary>
+        internal ClientQueriedHandler ClientQueried { get; set; }
 
         public string ServerDomain
         {

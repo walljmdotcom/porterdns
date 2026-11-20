@@ -6,6 +6,7 @@ using System.IO;
 using System.Net;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
+using DnsServerCore.Devices;
 using DnsServerCore.Dns;
 using DnsServerCore.Dns.Applications;
 using Microsoft.AspNetCore.Http;
@@ -30,6 +31,12 @@ internal interface IApiHost
 
     /// <summary>The DNS server the web service runs, for lookups and its cache.</summary>
     DnsServer DnsServer { get; }
+
+    /// <summary>The devices seen on the network.</summary>
+    DeviceRegistry Devices { get; }
+
+    /// <summary>The IEEE registries device vendors come from.</summary>
+    VendorRegistry VendorRegistry { get; }
 
     /// <summary>The absolute path of the folder the server keeps its config in.</summary>
     string ConfigFolder { get; }
