@@ -47,19 +47,28 @@ internal static class Zips
     /// </summary>
     public static byte[] RebindingApp(string? extra = null)
     {
-        string output = typeof(Zips).Assembly
-            .GetCustomAttributes<AssemblyMetadataAttribute>()
-            .Single(static attribute => attribute.Key == "DnsRebindingProtectionAppOutput")
-            .Value ?? throw new InvalidOperationException("No path to the app's build output.");
-
         List<(string, byte[])> entries = [("dnsApp.config", Encoding.UTF8.GetBytes(RebindingConfig))];
-        foreach (string file in RebindingFiles)
-            entries.Add((file, File.ReadAllBytes(Path.Combine(output, file))));
+        entries.AddRange(BuiltFiles("DnsRebindingProtectionAppOutput", RebindingFiles));
 
         if (extra is not null)
             entries.Add((extra, "planted"u8.ToArray()));
 
         return Of([.. entries]);
+    }
+
+    /// <summary>AutoPtrApp, built with the solution, whose class <c>AutoPtr.App</c> answers APP records.</summary>
+    public static byte[] AutoPtrApp() =>
+        Of([.. BuiltFiles("AutoPtrAppOutput", ["AutoPtrApp.dll", "AutoPtrApp.deps.json", "TechnitiumLibrary.IO.dll"])]);
+
+    /// <summary>Files from an app's build output, whose folder the test assembly names under a metadata key.</summary>
+    private static IEnumerable<(string, byte[])> BuiltFiles(string outputKey, string[] files)
+    {
+        string output = typeof(Zips).Assembly
+            .GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == outputKey)
+            .Value ?? throw new InvalidOperationException("No path to the app's build output.");
+
+        return files.Select(file => (file, File.ReadAllBytes(Path.Combine(output, file))));
     }
 
     /// <summary>The entries of a zip, by full name.</summary>

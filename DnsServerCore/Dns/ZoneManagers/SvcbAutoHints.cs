@@ -82,6 +82,44 @@ internal static class SvcbAutoHints
         }
     }
 
+    /// <summary>
+    /// Updates the hints of every SVCB and HTTPS record in the zone that keeps them automatic and whose target is
+    /// <paramref name="targetName"/>, after that name's A or AAAA records changed.
+    /// </summary>
+    public static void UpdateRecords(
+        AuthZoneManager zones,
+        string zoneName,
+        string targetName,
+        bool resolveIpv4Hint,
+        bool resolveIpv6Hint
+    )
+    {
+        List<DnsResourceRecord> svcbRecords = [];
+        zones.ListAllZoneRecords(zoneName, [DnsResourceRecordType.SVCB, DnsResourceRecordType.HTTPS], svcbRecords);
+
+        foreach (DnsResourceRecord record in svcbRecords)
+        {
+            SVCBRecordInfo info = record.GetAuthSVCBRecordInfo();
+            if (!((info.AutoIpv4Hint && resolveIpv4Hint) || (info.AutoIpv6Hint && resolveIpv6Hint)))
+                continue;
+
+            if (!targetName.Equals(TargetNameOf(record), StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            DnsSVCBRecordData oldData = (DnsSVCBRecordData)record.RDATA;
+            Dictionary<DnsSvcParamKey, DnsSvcParamValue> svcParams = new(oldData.SvcParams);
+            Resolve(zones, zoneName, targetName, resolveIpv4Hint, resolveIpv6Hint, svcParams);
+
+            DnsSVCBRecordData newData = new(oldData.SvcPriority, oldData.TargetName, svcParams);
+            DnsResourceRecord newRecord = new(record.Name, record.Type, record.Class, record.TTL, newData)
+            {
+                Tag = record.Tag,
+            };
+
+            zones.UpdateRecord(zoneName, record, newRecord);
+        }
+    }
+
     /// <summary>The enabled addresses the zone has for a name, then any new ones among the imported records.</summary>
     private static List<IPAddress> Addresses(
         AuthZoneManager zones,

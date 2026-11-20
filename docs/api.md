@@ -105,8 +105,8 @@ Every error uses one format, RFC 9457 problem details, as `application/problem+j
 
 ### Pagination and filtering
 
-- Small collections return everything as `{ "items": [...] }`: zones and their records, devices, groups, lists, DHCP scopes and leases, tokens, sessions, apps, log files.
-- Collections that grow without bound use keyset pagination: the query log, rules, cache children, and server log lines. Requests take `limit` (default 100, at most 1000) and `cursor` (opaque, from the previous page). Responses are `{ "items": [...], "nextCursor": "…" }`, with `nextCursor` null on the last page. There are no offsets, and list responses carry no totals; a page that shows a count gets it from a separate endpoint.
+- Small collections return everything as `{ "items": [...] }`: zones, devices, groups, lists, DHCP scopes and leases, tokens, sessions, apps, log files.
+- Collections that grow without bound use keyset pagination: the query log, rules, a zone's records, cache children, and server log lines. Requests take `limit` (default 100, at most 1000) and `cursor` (opaque, from the previous page). Responses are `{ "items": [...], "nextCursor": "…" }`, with `nextCursor` null on the last page. There are no offsets, and list responses carry no totals; a page that shows a count gets it from a separate endpoint.
 - The query log pages newest first by entry ID, which rises with time. Each filter column gets an index ending in the entry ID, so a filtered page is an index range scan.
 - Filters are query parameters. Repeating one ORs its values (`result=blocked&result=cached`); different parameters AND. Time ranges are `from` (inclusive) and `to` (exclusive).
 - The console keeps filter state in its own URL and passes it straight through to these parameters, so a bookmarked page is one API call.
@@ -402,23 +402,56 @@ Zone names in paths are as stored: lowercase, no trailing dot (`1.168.192.in-add
 | POST | `/zones/{name}/import` | The zone file as a `text/dns` or `text/plain` body, or as `file` in a multipart upload. Adds records; `overwrite=true` replaces the record sets the file has. Returns and refuses as `PUT /file` does, and one space after a comment's `;` is spacing, not comment. | 4 | today |
 | GET | `/zones/{name}/options` | `queryAccess { mode, networks }`, `transfer { mode, networks, tsigKeys }`, `notify { mode, servers }`, `updates { mode, networks, policies [{ tsigKey, names, types }] }`, `primary { servers, transferProtocol, tsigKey, validateZone }`, and `tsigKeyNames`. Modes: query access `nobody, anyone, privateNetworks, zoneNameServers, listed, zoneNameServersAndListed`; transfer and updates `nobody, anyone, zoneNameServers, listed, zoneNameServersAndListed`; notify `off, zoneNameServers, listed, zoneNameServersAndListed`. `listed` uses the section's `networks` (an access list) or notify's `servers` (IP addresses). Any update policy also makes an update need a policy's TSIG key and touch only its `names` (in the zone; `*.` and a name covers the names below it) and `types` (or `ANY`). Stub zones have only query access and `primary`; secondary zones have `policies` null; `primary` is null for primary and forwarder zones, and a stub's has only `servers`. `tsigKeyNames` is read only: the name of every TSIG key the server has, so a zone editor without `settings: view` can pick one; no secret is in it. | 4 | today |
 | PUT | `/zones/{name}/options` | Same body, every section the zone's type has required and the rest null; `tsigKeyNames` is ignored. A mode naming the zone's own name servers is a 422 where the type has none: for query access in stub and forwarder zones, transfer and notify in forwarder zones, and updates in secondary and forwarder zones. A TSIG key must exist under `/settings/tsig-keys`, unless the zone already names it. `delete` on the zone, as upstream asks, since these settings decide who may read and change it. Returns the new options. | 4 | today |
-| GET | `/zones/{name}/records` | Every record; `type` filters, `dnssec=true` adds DNSSEC types. `id, name (relative, @ for the apex), type, ttl, data, enabled, comment, expirySeconds, lastModifiedAt`. | 4 | today |
-| POST | `/zones/{name}/records` | Same shape without `id`. Returns the record with its `id`. | 4 | today |
-| PUT | `/zones/{name}/records/{id}` | Replace. Returns the new `id`. 409 `conflict` when the record changed since it was read. | 4 | today |
-| PATCH | `/zones/{name}/records/{id}` | `{ enabled, comment }`. | 4 | today |
-| DELETE | `/zones/{name}/records/{id}` | Delete a record. | 4 | today |
-| GET | `/zones/{name}/dnssec` | Status, proof (`nsec`, `nsec3` with iterations and salt length), DNSKEY TTL, and keys `[{ keyTag, type (ksk, zsk), algorithm, state, rolloverDays, createdAt, nextRolloverAt }]`. | 4 | today |
-| POST | `/zones/{name}/dnssec/sign` | `{ algorithm, proof, nsec3Iterations, nsec3SaltLength, zskRolloverDays, dnskeyTtl, kskPem }`. `kskPem` is optional. | 4 | partial: importing your own key needs checking |
-| POST | `/zones/{name}/dnssec/unsign` | Unsign the zone. `delete`. | 4 | today |
-| PUT | `/zones/{name}/dnssec` | `{ proof, nsec3Iterations, nsec3SaltLength, dnskeyTtl }`. Switches between NSEC and NSEC3. | 4 | today |
-| GET | `/zones/{name}/dnssec/ds` | DS records and digests to give the parent zone. | 4 | today |
-| POST | `/zones/{name}/dnssec/keys` | Generate a key: `{ type, algorithm, rolloverDays }`. | 4 | today |
-| PATCH | `/zones/{name}/dnssec/keys/{keyTag}` | `{ rolloverDays }`. | 4 | today |
-| DELETE | `/zones/{name}/dnssec/keys/{keyTag}` | Delete a key that isn't published yet. | 4 | today |
-| POST | `/zones/{name}/dnssec/keys/publish` | Publish every generated key. | 4 | today |
-| POST | `/zones/{name}/dnssec/keys/{keyTag}/activate`, `/rollover`, `/retire` | Key lifecycle steps. | 4 | today |
+| GET | `/zones/{name}/records` | Keyset-paged, in DNSSEC's canonical name order, then by type. `name` keeps one name, `type` keeps a type (repeatable), and `dnssec=true` adds the records signing makes (DNSKEY, RRSIG, NSEC, NSEC3, NSEC3PARAM). Items: `id, name, type, ttl, data, enabled, comment, expirySeconds, lastModifiedAt`. A bad filter, `limit`, or `cursor` is 400. | 4 | today |
+| POST | `/zones/{name}/records` | `{ name, type, ttl, data, enabled, comment, expirySeconds }`. 201 with the record and its `id`. `ttl` absent takes the server's default for the type; `enabled` defaults to true. 409 `conflict` when the record exists, or the name already has the CNAME, DNAME, or APP record it holds one of. | 4 | today |
+| PUT | `/zones/{name}/records/{id}` | Replace, with the same body; `name` may change, `type` may not. Returns the record with its new `id`. 409 `conflict` when the record changed since it was read. | 4 | today |
+| PATCH | `/zones/{name}/records/{id}` | `{ enabled, comment }`, a merge patch. Returns the record. 409 as for `PUT`. | 4 | today |
+| DELETE | `/zones/{name}/records/{id}` | Delete a record. 404 when no record has that `id`; 409 for the SOA and the records signing makes. | 4 | today |
+| GET | `/zones/{name}/dnssec` | `{ status (unsigned, nsec, nsec3), nsec3Iterations, nsec3SaltLength, dnskeyTtl, keys }`; the NSEC3 fields are null unless the proof is NSEC3, and `dnskeyTtl` is null while unsigned. Keys `[{ keyTag, type (ksk, zsk), algorithm, keySize, state, retiring, rolloverDays, stateChangedAt, nextStateAt, nextRolloverAt }]`, KSKs first. | 4 | today |
+| POST | `/zones/{name}/dnssec/sign` | `{ algorithm, keySize, proof, nsec3Iterations, nsec3SaltLength, zskRolloverDays, dnskeyTtl, kskPem, zskPem }`. Returns the `GET` body. 409 when signed already. | 4 | today |
+| POST | `/zones/{name}/dnssec/unsign` | Unsign the zone. Returns the `GET` body. | 4 | today |
+| PUT | `/zones/{name}/dnssec` | `{ proof, nsec3Iterations, nsec3SaltLength, dnskeyTtl }`, `proof` and `dnskeyTtl` required. Switches between NSEC and NSEC3 and changes the NSEC3 parameters and DNSKEY TTL. A new DNSKEY TTL is 409 until every key is ready or active. Returns the `GET` body. | 4 | today |
+| GET | `/zones/{name}/dnssec/ds` | `{ items }`, one per KSK in the DNSKEY set: `keyTag, algorithm, state, retiring, publicKey, digests [{ digestType (SHA256, SHA384), digest, record }]`. `record` is the DS data for the parent's zone file; `state` is null for a key whose private key this server lacks. 409 while unsigned. | 4 | today |
+| POST | `/zones/{name}/dnssec/keys` | `{ type, algorithm, keySize, rolloverDays, pem }`: generates a key, or adds `pem`. 201 with the key, in state `generated`. | 4 | today |
+| PATCH | `/zones/{name}/dnssec/keys/{keyTag}` | `{ rolloverDays }`. Returns the key. | 4 | today |
+| DELETE | `/zones/{name}/dnssec/keys/{keyTag}` | Delete a key that isn't published yet; any other is 409. | 4 | today |
+| POST | `/zones/{name}/dnssec/keys/publish` | Publish every generated key; 409 when none is waiting. Returns the `GET` body. | 4 | today |
+| POST | `/zones/{name}/dnssec/keys/{keyTag}/activate`, `/rollover`, `/retire` | Activate a ready KSK once the parent serves its DS; make a successor for a ready or active key and retire the key once the successor takes over; retire a key now, which needs another active key of its type. 409 when the key's state doesn't allow it. Return the `GET` body. | 4 | today |
 
-Record `data` is an object per type, named for the type's fields: A `{ address }`, MX `{ preference, exchange }`, SRV `{ priority, weight, port, target }`, HTTPS and SVCB `{ priority, target, params }`, FWD `{ protocol, address, proxy, dnssecValidation }`, APP `{ app, class, data }`, and any type without its own form `{ rdataHex }`.
+Records:
+
+- A record's `name` is relative to the zone, `@` for the zone itself. A request's `name` is taken in full when it ends in a dot, and must be in the zone. The `id` encodes the name, type, and a digest of the data, so it changes when they do. An `id` this API didn't give is 404; one that matches no record now is 409 for `PUT` and `PATCH`, since the record changed, and 404 for `DELETE`. A page's `nextCursor` is the `id` of its last record, so a cursor still works after that record is deleted.
+- Only primary and forwarder zones take changes; the rest are 409. Adding, changing, and deleting each count the SOA serial up by one.
+- A 422 names each field at fault, data fields under `data.{field}`. Besides each type's own checks, these are refused: a name outside the zone; a CNAME at a name holding other records, any record at a name holding a CNAME (both under `name`), and a CNAME or DS at the zone's own name; the types signing makes, meta types such as `OPT` and `AXFR`, a second SOA, and FWD outside forwarder zones (under `type`); a TTL over 2,147,483,647 or the SOA's expire, and a TTL on an FWD record, which has none; a comment over 255 UTF-8 bytes; `expirySeconds` of 0 (null means it never expires; the SOA can't expire); and, in a signed zone, a turned-off record (under `enabled`) or an ANAME or APP record.
+- The SOA is changed with `PUT`. A higher `serial` is taken as given; any other counts the current one up by one. `retry` can't exceed `refresh`, nor `refresh` `expire`. It can't be turned off or deleted.
+- Changing an A or AAAA record updates the hints of SVCB and HTTPS records at that name that keep them automatic.
+
+Record `data` is an object per type, named for the type's fields. Domain names in data are written in full, lowercase, without the trailing dot, and the root as `.` where a type allows it. Mnemonics are read in any case, with dashes or underscores.
+
+| Type | `data` |
+|---|---|
+| A, AAAA | `{ address }` |
+| NS | `{ nameServer, glue }`. `glue` lists addresses for a name server under a delegation; the zone's own name servers take none. |
+| CNAME, DNAME, ANAME, PTR | `{ target }`. A CNAME or DNAME can't point at its own name, nor a DNAME below it. |
+| MX | `{ preference, exchange }` |
+| TXT | `{ strings }`. A string over 255 bytes is stored as several, cut between characters. |
+| RP | `{ mailbox, txtDomain }`. `mailbox` is an email address or `.` for none. |
+| SRV | `{ priority, weight, port, target }` |
+| NAPTR | `{ order, preference, flags, services, regexp, replacement }` |
+| DS | `{ keyTag, algorithm, digestType, digest }`. `algorithm` such as `ECDSAP256SHA256`; `digestType` `SHA1`, `SHA256`, `GOST-R-34-11-94`, or `SHA384`; `digest` in hex, its length checked against the type. |
+| SSHFP | `{ algorithm (RSA, DSA, ECDSA, Ed25519, Ed448), fingerprintType (SHA1, SHA256), fingerprint }` |
+| TLSA | `{ certificateUsage (PKIX-TA, PKIX-EE, DANE-TA, DANE-EE), selector (Cert, SPKI), matchingType (Full, SHA2-256, SHA2-512), associationData }`. `associationData` is hex, or a PEM certificate it is computed from. |
+| SVCB, HTTPS | `{ priority, target, params, autoIpv4Hint, autoIpv6Hint }`. `params` maps each key in presentation form (`alpn`, `no-default-alpn`, `key65333`) to its value, `""` for a key without one. Priority 0 is alias mode and takes no params. An automatic hint holds the A or AAAA records the target has in the zone. |
+| URI | `{ priority, weight, uri }` |
+| CAA | `{ flags, tag, value }` |
+| HINFO | `{ cpu, os }` |
+| SOA | `{ primaryNameServer, responsiblePerson, serial, refresh, retry, expire, minimum, serialDateScheme }`. The timers are seconds under their RFC names, as `ttl` is; `responsiblePerson` is an email address. |
+| FWD | `{ protocol, address, priority, dnssecValidation, proxy { type (default, none, http, socks5), address, port, username, password } }`. The password is write-only: `GET` gives `passwordSet`, and a `PUT` without one keeps it. |
+| APP | `{ app, class, data }`. The app must be installed and `class` one of its record classes, as `GET /apps` lists them. |
+| DNSKEY, RRSIG, NSEC, NSEC3, NSEC3PARAM | Read only, with `dnssec=true`. DNSKEY `{ flags, protocol, algorithm, publicKey, keyTag }`; RRSIG `{ typeCovered, algorithm, labels, originalTtl, signedAt, expiresAt, keyTag, signer, signature }`; NSEC `{ next, types }`; NSEC3 `{ hashAlgorithm, flags, iterations, salt, next, types }`; NSEC3PARAM `{ hashAlgorithm, flags, iterations, salt }`. |
+| Any other, such as APL or `TYPE65400` | `{ rdataHex }`, the record data in hex as RFC 3597 writes it. |
+
+DNSSEC: reading the status and DS records needs `view` on the zone, and every change needs `delete` on the zone, as upstream asks. Only primary zones are signed; the others are 409. `algorithm` is one of `RSASHA256`, `RSASHA512` (which also take `keySize`, 1024 to 4096 bits), `ECDSAP256SHA256`, `ECDSAP384SHA384`, `ED25519`, and `ED448`. Signing defaults to `proof: nsec`, `dnskeyTtl` 3600, and `zskRolloverDays` 30 (0 to 365; 0 turns automatic rollover off); NSEC3 takes 0 to 50 iterations and a salt of 0 to 32 bytes, and NSEC refuses both fields. `kskPem`, `zskPem`, and a key's `pem` are PEM private keys for the algorithm, used instead of new ones. A KSK rolls over only by hand, so its `rolloverDays` is 0. `nextStateAt` is when a published or retired key moves on, and `nextRolloverAt` when an active ZSK gets a successor.
 
 ### Look up and cache
 
@@ -496,7 +529,7 @@ A backup's parts hold what other sections own, and a restore replaces it; a rest
 | Device | `/devices/{id}`, its pause, `/stats?device=`, `/stats/top?device=`, `/queries?device=`, `/dhcp/scopes/{name}/reservations`, `/blocking/rules` | 5; pause in 6; charts in 7 |
 | DHCP | `/dhcp/*` | 5 |
 | Blocking | `/blocking/*` | 6 |
-| Zones | `/zones/*`, with TSIG key names from `/zones/{name}/options`, and `/apps` for APP records | 4 |
+| Zones | `/zones/*`, with TSIG key names from `/zones/{name}/options`, and `/apps` for APP records, which needs `apps: view`; Everyone holds it by default | 4 |
 | Look up | `/lookup`, `/cache` | 4 |
 | System | `/apps`, `/tokens`, `/sessions`, `/me`, `/logs`, `/system` | 4 |
 | Users and permissions, not in the mockup | `/users`, `/groups`, `/permissions`, `/zones/{name}/permissions`; `/settings/sign-in` to learn whether the group map owns Keycloak users' groups, and `/zones` for zone name suggestions | 4 |

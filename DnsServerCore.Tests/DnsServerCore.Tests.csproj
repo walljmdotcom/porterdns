@@ -18,6 +18,7 @@
 		<ProjectReference Include="$(RepoRoot)DnsServerCore\DnsServerCore.csproj" />
 		<ProjectReference Include="$(RepoRoot)Apps\AdvancedBlockingApp\AdvancedBlockingApp.csproj" />
 		<ProjectReference Include="$(RepoRoot)Apps\DnsRebindingProtectionApp\DnsRebindingProtectionApp.csproj" ReferenceOutputAssembly="false" />
+		<ProjectReference Include="$(RepoRoot)Apps\AutoPtrApp\AutoPtrApp.csproj" ReferenceOutputAssembly="false" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -27,6 +28,7 @@
 	<ItemGroup>
 		<AssemblyMetadata Include="AdvancedBlockingAppOutput" Value="$(RepoRoot)Apps/AdvancedBlockingApp/bin/$(Configuration)/" />
 		<AssemblyMetadata Include="DnsRebindingProtectionAppOutput" Value="$(RepoRoot)Apps/DnsRebindingProtectionApp/bin/$(Configuration)/" />
+		<AssemblyMetadata Include="AutoPtrAppOutput" Value="$(RepoRoot)Apps/AutoPtrApp/bin/$(Configuration)/" />
 	</ItemGroup>
 
 </Project>

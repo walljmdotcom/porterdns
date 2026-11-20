@@ -390,7 +390,7 @@ public sealed class DnssecSigningTests : IClassFixture<DnssecSigningTests.Runnin
     /// Runs the DNSSEC timer's callback now. It is private and async void, so it is reached by reflection and
     /// callers poll for the state it should reach.
     /// </summary>
-    private static void RunDnssecTimer(AuthZoneInfo info)
+    internal static void RunDnssecTimer(AuthZoneInfo info)
     {
         MethodInfo callback = info.ApexZone.GetType().GetMethod(
             "DnssecTimerCallback",

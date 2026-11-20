@@ -1095,33 +1095,6 @@ namespace DnsServerCore
                 return sb.ToString();
             }
 
-            private void UpdateSvcbAutoHints(string zoneName, string targetName, bool resolveIpv4Hint, bool resolveIpv6Hint)
-            {
-                List<DnsResourceRecord> allSvcbRecords = new List<DnsResourceRecord>();
-                _dnsWebService._dnsServer.AuthZoneManager.ListAllZoneRecords(zoneName, [DnsResourceRecordType.SVCB, DnsResourceRecordType.HTTPS], allSvcbRecords);
-
-                foreach (DnsResourceRecord record in allSvcbRecords)
-                {
-                    SVCBRecordInfo info = record.GetAuthSVCBRecordInfo();
-                    if ((info.AutoIpv4Hint && resolveIpv4Hint) || (info.AutoIpv6Hint && resolveIpv6Hint))
-                    {
-                        string scvbTargetName = SvcbAutoHints.TargetNameOf(record);
-                        if (targetName.Equals(scvbTargetName, StringComparison.OrdinalIgnoreCase))
-                        {
-                            DnsSVCBRecordData oldRData = record.RDATA as DnsSVCBRecordData;
-
-                            Dictionary<DnsSvcParamKey, DnsSvcParamValue> newSvcParams = new Dictionary<DnsSvcParamKey, DnsSvcParamValue>(oldRData.SvcParams);
-                            SvcbAutoHints.Resolve(_dnsWebService._dnsServer.AuthZoneManager, zoneName, targetName, resolveIpv4Hint, resolveIpv6Hint, newSvcParams);
-
-                            DnsSVCBRecordData newRData = new DnsSVCBRecordData(oldRData.SvcPriority, oldRData.TargetName, newSvcParams);
-                            DnsResourceRecord newRecord = new DnsResourceRecord(record.Name, record.Type, record.Class, record.TTL, newRData) { Tag = record.Tag };
-
-                            _dnsWebService._dnsServer.AuthZoneManager.UpdateRecord(zoneName, record, newRecord);
-                        }
-                    }
-                }
-            }
-
             #endregion
 
             #region public
@@ -3418,7 +3391,7 @@ namespace DnsServerCore
                 {
                     bool updateSvcbHints = request.GetQueryOrForm("updateSvcbHints", bool.Parse, false);
                     if (updateSvcbHints)
-                        UpdateSvcbAutoHints(zoneInfo.Name, domain, type == DnsResourceRecordType.A, type == DnsResourceRecordType.AAAA);
+                        SvcbAutoHints.UpdateRecords(_dnsWebService._dnsServer.AuthZoneManager, zoneInfo.Name, domain, type == DnsResourceRecordType.A, type == DnsResourceRecordType.AAAA);
                 }
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] New record was added to " + zoneInfo.TypeName + " zone '" + zoneInfo.DisplayName + "' successfully {record: " + newRecord.ToString() + "}");
@@ -3550,7 +3523,7 @@ namespace DnsServerCore
 
                             bool updateSvcbHints = request.GetQueryOrForm("updateSvcbHints", bool.Parse, false);
                             if (updateSvcbHints)
-                                UpdateSvcbAutoHints(zoneInfo.Name, domain, type == DnsResourceRecordType.A, type == DnsResourceRecordType.AAAA);
+                                SvcbAutoHints.UpdateRecords(_dnsWebService._dnsServer.AuthZoneManager, zoneInfo.Name, domain, type == DnsResourceRecordType.A, type == DnsResourceRecordType.AAAA);
                         }
                         break;
 
@@ -4386,7 +4359,7 @@ namespace DnsServerCore
                 {
                     bool updateSvcbHints = request.GetQueryOrForm("updateSvcbHints", bool.Parse, false);
                     if (updateSvcbHints)
-                        UpdateSvcbAutoHints(zoneInfo.Name, newDomain, type == DnsResourceRecordType.A, type == DnsResourceRecordType.AAAA);
+                        SvcbAutoHints.UpdateRecords(_dnsWebService._dnsServer.AuthZoneManager, zoneInfo.Name, newDomain, type == DnsResourceRecordType.A, type == DnsResourceRecordType.AAAA);
                 }
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Record was updated for " + zoneInfo.TypeName + " zone '" + zoneInfo.DisplayName + "' successfully {" + (oldRecord is null ? "" : "oldRecord: " + oldRecord.ToString() + "; ") + "newRecord: " + newRecord.ToString() + "}");

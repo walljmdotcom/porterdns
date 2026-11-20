@@ -114,6 +114,8 @@ internal sealed class ZoneEndpoints
 
         ZoneFileEndpoints.Map(zones, host);
         ZoneOptionsEndpoints.Map(zones, host);
+        ZoneRecordEndpoints.Map(zones, host);
+        ZoneDnssecEndpoints.Map(zones, host);
     }
 
     private IResult List(HttpContext context)
@@ -176,7 +178,7 @@ internal sealed class ZoneEndpoints
             ? ReadTsigKey(_host.DnsServer, body.TsigKey, "tsigKey", errors, null)
             : null;
         DnsForwarderRecordData? forwarder = type == AuthZoneType.Forwarder
-            ? ReadForwarder(body.Forwarder, errors)
+            ? ReadForwarder(body.Forwarder, "forwarder", 0, null, errors)
             : null;
 
         if (errors.Any || (name is null))
@@ -569,11 +571,19 @@ internal sealed class ZoneEndpoints
         return null;
     }
 
-    private static DnsForwarderRecordData? ReadForwarder(ZoneForwarderRequest? body, FieldErrors errors)
+    /// <summary>A forwarder zone's forwarder or an FWD record's data, with errors under the field.</summary>
+    /// <param name="keptPassword">The proxy password to keep when the body sends none.</param>
+    internal static DnsForwarderRecordData? ReadForwarder(
+        ZoneForwarderRequest? body,
+        string field,
+        byte priority,
+        string? keptPassword,
+        FieldErrors errors
+    )
     {
         if (body is null)
         {
-            errors.Add("forwarder", FieldErrors.Required);
+            errors.Add(field, FieldErrors.Required);
             return null;
         }
 
@@ -584,20 +594,25 @@ internal sealed class ZoneEndpoints
             "tls" => DnsTransportProtocol.Tls,
             "https" => DnsTransportProtocol.Https,
             "quic" => DnsTransportProtocol.Quic,
-            _ => InvalidProtocol(errors),
+            _ => Invalid(
+                errors,
+                field + ".protocol",
+                "Must be udp, tcp, tls, https, or quic.",
+                DnsTransportProtocol.Udp
+            ),
         };
 
         if ((protocol == DnsTransportProtocol.Quic) && !SettingsStore.QuicSupported())
-            errors.Add("forwarder.protocol", SettingsStore.NoQuicMessage);
+            errors.Add(field + ".protocol", SettingsStore.NoQuicMessage);
 
         string address = body.Address?.Trim() ?? "";
+        bool thisServer = address.Equals("this-server", StringComparison.Ordinal);
         if (address.Length == 0)
-            errors.Add("forwarder.address", FieldErrors.Required);
-        else if (!address.Equals("this-server", StringComparison.Ordinal)
-            && !ApiNameServer.TryParse(address, protocol, out _))
+            errors.Add(field + ".address", FieldErrors.Required);
+        else if (!thisServer && !ApiNameServer.TryParse(address, protocol, out _))
         {
             errors.Add(
-                "forwarder.address",
+                field + ".address",
                 "Enter a server address, such as 192.168.1.1, a host name, an https:// URL, or this-server."
             );
         }
@@ -609,7 +624,12 @@ internal sealed class ZoneEndpoints
             "none" => DnsForwarderRecordProxyType.NoProxy,
             "http" => DnsForwarderRecordProxyType.Http,
             "socks5" => DnsForwarderRecordProxyType.Socks5,
-            _ => InvalidProxyType(errors),
+            _ => Invalid(
+                errors,
+                field + ".proxy.type",
+                "Must be default, none, http, or socks5.",
+                DnsForwarderRecordProxyType.DefaultProxy
+            ),
         };
 
         string? proxyAddress = null;
@@ -618,9 +638,9 @@ internal sealed class ZoneEndpoints
         {
             proxyAddress = proxy?.Address?.Trim();
             if (string.IsNullOrEmpty(proxyAddress))
-                errors.Add("forwarder.proxy.address", FieldErrors.Required);
+                errors.Add(field + ".proxy.address", FieldErrors.Required);
 
-            proxyPort = (ushort)errors.Number(proxy?.Port, "forwarder.proxy.port", 1, ushort.MaxValue);
+            proxyPort = (ushort)errors.Number(proxy?.Port, field + ".proxy.port", 1, ushort.MaxValue);
         }
 
         if (errors.Any)
@@ -634,21 +654,15 @@ internal sealed class ZoneEndpoints
             proxyAddress,
             proxyPort,
             proxy?.Username,
-            proxy?.Password,
-            0
+            proxy?.Password ?? keptPassword,
+            priority
         );
     }
 
-    private static DnsTransportProtocol InvalidProtocol(FieldErrors errors)
+    private static T Invalid<T>(FieldErrors errors, string field, string message, T value)
     {
-        errors.Add("forwarder.protocol", "Must be udp, tcp, tls, https, or quic.");
-        return DnsTransportProtocol.Udp;
-    }
-
-    private static DnsForwarderRecordProxyType InvalidProxyType(FieldErrors errors)
-    {
-        errors.Add("forwarder.proxy.type", "Must be default, none, http, or socks5.");
-        return DnsForwarderRecordProxyType.DefaultProxy;
+        errors.Add(field, message);
+        return value;
     }
 
     private static AuthZoneType Invalid(FieldErrors errors, string field, string message)
