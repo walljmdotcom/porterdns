@@ -1,6 +1,6 @@
 # HTTP API
 
-The design for PorterDNS's new HTTP API, the only API the new console in [mockups/console/](../mockups/console/) calls. Phase 4 of PLAN.md built the foundation and the pages the engine already supports; later phases add the endpoints marked for them. Paths in the endpoint tables are relative to `/api/v1`.
+The design for PorterDNS's new HTTP API, the only API the new console in [mockups/console/](../mockups/console/) calls. Phase 4 built the foundation and the pages the engine already supported, and is done; PLAN.md's later phases add the endpoints marked for them. Paths in the endpoint tables are relative to `/api/v1`.
 
 ## Contents
 
@@ -33,9 +33,9 @@ Boss settled these. The rest of the doc follows them.
 1. **Access.** Upstream's per-section permissions stay: users and groups get view, modify, and delete per section, zones also take per-zone grants, and a token carries its own permission set, never more than its maker's current permissions.
 2. **Rule precedence.** The most specific scope wins (device over group over everyone), and allow wins a tie at one scope.
 3. **Query log domain filter.** A filter matches the name and its subdomains through an index, with no substring matching.
-4. **Undo.** The console undoes by sending the inverse call. Zone delete, lease release, and app uninstall get a confirm step instead.
+4. **Undo.** The console undoes by sending the inverse call. Zone delete, lease release, and app uninstall get a confirm step instead, and so do the destructive actions listed under [Undo](#undo).
 5. **Session cookie.** Always `Secure`, so the console must be served over HTTPS (Porter's TLS or a reverse proxy), `localhost` excepted.
-6. **Metrics.** They move to `/api/v1/metrics` with the same names and format. Boss changes the scrape path in core-services before phase 9 reaches production.
+6. **Metrics.** They move to `/api/v1/metrics` with the same names and format. Boss changes the scrape path in core-services when PorterDNS replaces production, since production runs Technitium until then.
 7. **Device vendor.** Porter bundles the IEEE registries, and a randomized MAC shows as a private address.
 
 ## Conventions
@@ -126,7 +126,7 @@ The API keeps upstream's permission model and the engine's `Auth/` code behind i
 | Section | Covers | Phase |
 |---|---|---|
 | `administration` | `/users`, `/groups`, `/permissions`, `/settings/sign-in`, and other people's tokens and sessions | 4 |
-| `apps` | `/apps` | 4 |
+| `apps` | `/apps` | 4; removed with the app system in phase 9 |
 | `blocking` | `/blocking`, and a device's group and pause | 6, replacing upstream's Allowed and Blocked sections, which go in phase 9 |
 | `cache` | `/cache` | 4 |
 | `dashboard` | `/stats`, `/metrics` | 4 |
@@ -210,7 +210,7 @@ A comment line every 15 seconds keeps proxies from closing the stream. Each conn
 
 ## Endpoints
 
-**Phase** is the PLAN.md phase that builds the endpoint. **Engine** says what the engine does now: `today` means the phase only writes the endpoint, `partial` names what's missing, and `new` means the phase builds the engine feature too.
+**Phase** is the PLAN.md phase that builds the endpoint; `4` marks what is built, since PLAN.md lists only phases still to do. **Engine** says what the engine does now: `today` means the phase only writes the endpoint, `partial` names what's missing, and `new` means the phase builds the engine feature too.
 
 ### Sign-in and account
 
@@ -243,7 +243,7 @@ The System page's session table also shows token use. The console merges `/token
 
 ### Users and permissions
 
-Section: `administration`. No mockup page calls these; phase 4 adds a Users and permissions page for them. Every POST, PATCH, and DELETE here needs `administration: delete`, the same flag as changing grants. Creating a user, setting a password, or changing group members confers access, so `modify` alone would let a caller add themselves to Administrators. Upstream's old API asks only for `modify`, and keeps that gap until phase 9 deletes it.
+Section: `administration`. No mockup page calls these; the console's Users and permissions page does. Every POST, PATCH, and DELETE here needs `administration: delete`, the same flag as changing grants. Creating a user, setting a password, or changing group members confers access, so `modify` alone would let a caller add themselves to Administrators. Upstream's old API asks only for `modify`, and keeps that gap until phase 9 deletes it.
 
 | Method | Path | Purpose and notable fields | Phase | Engine |
 |---|---|---|---|---|
@@ -284,7 +284,7 @@ Section: `logs`, except `/system`, which any caller may read, from a session or 
 
 Today Grafana scrapes `GET /api/dashboard/metrics/text` (POST also works) with a bearer token whose user has Dashboard: View. The response is Prometheus text format 0.0.4 with no-cache headers. The code in `WebServiceDashboardApi.GetMetricsText` emits two gauges, `uptime_seconds` and `start_time` (epoch milliseconds), and lifetime counters `queries_total`, `no_error_total`, `server_failure_total`, `nx_domain_total`, `refused_total`, `authoritative_total`, `recursive_total`, `cached_total`, `blocked_total`, `dropped_total`, and `clients_total`. APIDOCS.md shows older names (`total_queries` and so on) and a `guage` typo; the code is what Grafana sees, so the new endpoint copies the code. New metrics may be added, but none of these is renamed. `GET /api/dashboard/metrics/json` has no successor; the console uses `/stats`.
 
-The old path goes away with the old API in phase 9. Boss moves the scrape in core-services to `/api/v1/metrics`, with a `pt_` token holding `dashboard: view`, and that change must reach production before phase 9 does. Check Grafana's queries against the names above at the same time, since APIDOCS.md lists the older ones.
+The old path goes away with the old API in phase 9. Boss moves the scrape in core-services to `/api/v1/metrics`, with a `pt_` token holding `dashboard: view`, when PorterDNS replaces production's Technitium, which has no `/api/v1/metrics`. Check Grafana's queries against the names above at the same time, since APIDOCS.md lists the older ones.
 
 ### Devices
 
@@ -404,9 +404,9 @@ Zone names in paths are as stored: lowercase, no trailing dot (`1.168.192.in-add
 | PUT | `/zones/{name}/options` | Same body, every section the zone's type has required and the rest null; `tsigKeyNames` is ignored. A mode naming the zone's own name servers is a 422 where the type has none: for query access in stub and forwarder zones, transfer and notify in forwarder zones, and updates in secondary and forwarder zones. A TSIG key must exist under `/settings/tsig-keys`, unless the zone already names it. `delete` on the zone, as upstream asks, since these settings decide who may read and change it. Returns the new options. | 4 | today |
 | GET | `/zones/{name}/records` | Keyset-paged, in DNSSEC's canonical name order, then by type. `name` keeps one name, `type` keeps a type (repeatable), and `dnssec=true` adds the records signing makes (DNSKEY, RRSIG, NSEC, NSEC3, NSEC3PARAM). Items: `id, name, type, ttl, data, enabled, comment, expirySeconds, lastModifiedAt`. A bad filter, `limit`, or `cursor` is 400. | 4 | today |
 | POST | `/zones/{name}/records` | `{ name, type, ttl, data, enabled, comment, expirySeconds, ptr }`. 201 with the record and its `id`. `ptr: true` on an A or AAAA record also writes its PTR record (see below); on another type it is a 422 under `ptr`. `ttl` absent takes the server's default for the type; `enabled` defaults to true. 409 `conflict` when the record exists, or the name already has the CNAME, DNAME, or APP record it holds one of. | 4 | today |
-| PUT | `/zones/{name}/records/{id}` | Replace, with the same body; `name` may change, `type` may not. `ptr: true` moves the PTR record to the new address and name. Returns the record with its new `id`. 409 `conflict` when the record changed since it was read. | 4 | today |
+| PUT | `/zones/{name}/records/{id}` | Replace, with the same body; `name` may change, `type` may not. `ptr: true` moves the PTR record to the new address and name, which needs more grants (see below). Returns the record with its new `id`. 409 `conflict` when the record changed since it was read. | 4 | today |
 | PATCH | `/zones/{name}/records/{id}` | `{ enabled, comment }`, a merge patch. Returns the record. 409 as for `PUT`. | 4 | today |
-| DELETE | `/zones/{name}/records/{id}` | Delete a record. 404 when no record has that `id`; 409 for the SOA and the records signing makes. | 4 | today |
+| DELETE | `/zones/{name}/records/{id}` | Delete a record, and an A or AAAA record's PTR record (see below). 404 when no record has that `id`; 409 for the SOA and the records signing makes. | 4 | today |
 | GET | `/zones/{name}/dnssec` | `{ status (unsigned, nsec, nsec3), nsec3Iterations, nsec3SaltLength, dnskeyTtl, keys }`; the NSEC3 fields are null unless the proof is NSEC3, and `dnskeyTtl` is null while unsigned. Keys `[{ keyTag, type (ksk, zsk), algorithm, keySize, state, retiring, rolloverDays, stateChangedAt, nextStateAt, nextRolloverAt }]`, KSKs first. | 4 | today |
 | POST | `/zones/{name}/dnssec/sign` | `{ algorithm, keySize, proof, nsec3Iterations, nsec3SaltLength, zskRolloverDays, dnskeyTtl, kskPem, zskPem }`. Returns the `GET` body. 409 when signed already. | 4 | today |
 | POST | `/zones/{name}/dnssec/unsign` | Unsign the zone. Returns the `GET` body. | 4 | today |
@@ -448,7 +448,7 @@ Record `data` is an object per type, named for the type's fields. Domain names i
 | HINFO | `{ cpu, os }` |
 | SOA | `{ primaryNameServer, responsiblePerson, serial, refresh, retry, expire, minimum, serialDateScheme }`. The timers are seconds under their RFC names, as `ttl` is; `responsiblePerson` is an email address. |
 | FWD | `{ protocol, address, priority, dnssecValidation, proxy { type (default, none, http, socks5), address, port, username, password } }`. The password is write-only: `GET` gives `passwordSet`, and a `PUT` without one keeps it. |
-| APP | `{ app, class, data }`. The app must be installed and `class` one of its record classes, as `GET /apps` lists them. |
+| APP | `{ app, class, data }`. The app must be installed and `class` one of its record classes, as `GET /apps` lists them. Phase 9 removes the app system, so phase 8 decides how AutoPtrApp's APP records carry over. |
 | DNSKEY, RRSIG, NSEC, NSEC3, NSEC3PARAM | Read only, with `dnssec=true`. DNSKEY `{ flags, protocol, algorithm, publicKey, keyTag }`; RRSIG `{ typeCovered, algorithm, labels, originalTtl, signedAt, expiresAt, keyTag, signer, signature }`; NSEC `{ next, types }`; NSEC3 `{ hashAlgorithm, flags, iterations, salt, next, types }`; NSEC3PARAM `{ hashAlgorithm, flags, iterations, salt }`. |
 | Any other, such as APL or `TYPE65400` | `{ rdataHex }`, the record data in hex as RFC 3597 writes it. |
 
@@ -470,6 +470,8 @@ Asking another server is a request Porter makes on the caller's behalf, so the a
 ### Apps
 
 Section: `apps`. Installing and updating need `apps: delete`, as upstream's do, since an app runs its own code inside the server.
+
+Phase 8 moves the three kept apps into the core and phase 9 removes the app system, so everything here goes then: these endpoints, the `apps` section, the backup's `apps` part, the System page's apps tab, and the app-uninstall confirm.
 
 | Method | Path | Purpose and notable fields | Phase | Engine |
 |---|---|---|---|---|
@@ -501,6 +503,8 @@ A `PUT` checks every field before it changes anything, so a refused one changes 
 | `/settings/logging` | `queryHistory { enabled, retentionDays, hideAddresses }, statsRetentionDays, serverLog { retentionDays, folder, localTime, logQueries }, loki { url }`. A null `statsRetentionDays` keeps charts forever. | 7 | partial: hashed addresses, chart retention, and Loki are new |
 | `/settings/forwarders` | `forwarders [{ protocol, address }], resolveFromRoot, retries, timeoutMs, concurrency, proxy { type (none, socks5, http), address, port, username, passwordSet, bypass }` | 8 | partial: one protocol for every forwarder today |
 | `/settings/tuning` | The low-level settings the mockup leaves to the API: socket buffers, TCP and QUIC timeouts, listen backlog, EDNS client subnet, Unix socket paths. Not built yet. | 4 | today |
+
+Phase 8 also designs the settings that replace the kept apps: AdvancedForwardingApp's forwarders per domain and client network, AutoPtrApp's generated PTR answers, and DnsRebindingProtectionApp's private networks and domains.
 
 | Method | Path | Purpose and notable fields | Phase | Engine |
 |---|---|---|---|---|
@@ -550,8 +554,8 @@ The console shows a page or control only when `/me` grants the flag it needs.
 - **In the mockup, not the plan:** device vendor (settled decision 7); the forwarder that answered a query; answer codes compared with the previous period; "Never block for these addresses" and the list update interval on the Blocking page; the cache browser; CSV export of queries; a 1-year Overview range. The API includes all of them. Vendor needs data the engine doesn't keep.
 - **Server log level filter.** The System page's server log has an "Errors and warnings only" switch. The server's log lines carry no level, so the API and the page leave the filter out until the log records one.
 - **Local admin on the System page.** The mockup's Access tab has a Local admin panel with password and two-factor buttons. The page leaves it out: the account menu changes your own password and two-factor sign-in, and the Users and permissions page manages everyone else's.
-- **Zone types.** The plan keeps primary, secondary, and stub zones. The mockup also has forwarder zones and convert-to-forwarder, and phase 4's coverage list includes conditional forwarder zones, so the API keeps them. Catalog and secondary-forwarder zones appear nowhere in the mockup and the API leaves them out.
-- **Users and permissions.** The mockup has no page for local users, groups, section grants, or per-zone grants. The console needs one, and phase 4 adds it, covering the endpoints under [Users and permissions](#users-and-permissions). Phase 4 also closes the old group and permission endpoints' coverage gap first.
+- **Zone types.** The plan keeps primary, secondary, and stub zones. The mockup also has forwarder zones and convert-to-forwarder, and phase 8 covers conditional forwarding, so the API keeps them. Catalog and secondary-forwarder zones appear nowhere in the mockup and the API leaves them out.
+- **Users and permissions.** The mockup has no page for local users, groups, section grants, or per-zone grants. The console's Users and permissions page covers the endpoints under [Users and permissions](#users-and-permissions).
 - **Vendor registry.** No mockup page shows the registry's status or refresh. They stay API-only, like low-level tuning.
 - **Recursion access.** The Overview explains Refused answers as "Outside the recursion list", and the mockup's Recursion section chooses between anyone, private networks, these networks, and nobody without a field for the networks. The API carries the choice as `allow` and the list as `allowedFrom`, and the page shows the list when "These networks" is picked.
 - **Rate limiting.** The mockup has one queries-per-minute limit per device and a truncate-or-drop choice. The engine limits per address block, with separate UDP and TCP limits and a share of over-limit UDP answers to truncate, and the API and the page carry that model: a list of limits, the sample window, and the truncation percentage. A /32 and a /128 limit are per device, since each device has its own address.
