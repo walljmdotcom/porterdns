@@ -1095,104 +1095,6 @@ namespace DnsServerCore
                 return sb.ToString();
             }
 
-            private static string GetSvcbTargetName(DnsResourceRecord svcbRecord)
-            {
-                DnsSVCBRecordData rData = svcbRecord.RDATA as DnsSVCBRecordData;
-
-                if (rData.TargetName.Length > 0)
-                    return rData.TargetName;
-
-                if (rData.SvcPriority == 0) //alias mode
-                    return null;
-
-                //service mode
-                return svcbRecord.Name;
-            }
-
-            private void ResolveSvcbAutoHints(string zoneName, DnsResourceRecord svcbRecord, bool resolveIpv4Hint, bool resolveIpv6Hint, Dictionary<DnsSvcParamKey, DnsSvcParamValue> svcParams, IReadOnlyCollection<DnsResourceRecord> importRecords = null)
-            {
-                string targetName = GetSvcbTargetName(svcbRecord);
-                if (targetName is not null)
-                    ResolveSvcbAutoHints(zoneName, targetName, resolveIpv4Hint, resolveIpv6Hint, svcParams, importRecords);
-            }
-
-            private void ResolveSvcbAutoHints(string zoneName, string targetName, bool resolveIpv4Hint, bool resolveIpv6Hint, Dictionary<DnsSvcParamKey, DnsSvcParamValue> svcParams, IReadOnlyCollection<DnsResourceRecord> importRecords = null)
-            {
-                if (resolveIpv4Hint)
-                {
-                    List<IPAddress> ipv4Hint = new List<IPAddress>();
-
-                    IReadOnlyList<DnsResourceRecord> records = _dnsWebService._dnsServer.AuthZoneManager.GetRecords(zoneName, targetName, DnsResourceRecordType.A);
-
-                    foreach (DnsResourceRecord record in records)
-                    {
-                        if (record.GetAuthGenericRecordInfo().Disabled)
-                            continue;
-
-                        ipv4Hint.Add((record.RDATA as DnsARecordData).Address);
-                    }
-
-                    if (importRecords is not null)
-                    {
-                        foreach (DnsResourceRecord record in importRecords)
-                        {
-                            if (record.Type != DnsResourceRecordType.A)
-                                continue;
-
-                            if (record.Name.Equals(targetName, StringComparison.OrdinalIgnoreCase))
-                            {
-                                IPAddress address = (record.RDATA as DnsARecordData).Address;
-
-                                if (!ipv4Hint.Contains(address))
-                                    ipv4Hint.Add(address);
-                            }
-                        }
-                    }
-
-                    if (ipv4Hint.Count > 0)
-                        svcParams[DnsSvcParamKey.IPv4Hint] = new DnsSvcIPv4HintParamValue(ipv4Hint);
-                    else
-                        svcParams.Remove(DnsSvcParamKey.IPv4Hint);
-                }
-
-                if (resolveIpv6Hint)
-                {
-                    List<IPAddress> ipv6Hint = new List<IPAddress>();
-
-                    IReadOnlyList<DnsResourceRecord> records = _dnsWebService._dnsServer.AuthZoneManager.GetRecords(zoneName, targetName, DnsResourceRecordType.AAAA);
-
-                    foreach (DnsResourceRecord record in records)
-                    {
-                        if (record.GetAuthGenericRecordInfo().Disabled)
-                            continue;
-
-                        ipv6Hint.Add((record.RDATA as DnsAAAARecordData).Address);
-                    }
-
-                    if (importRecords is not null)
-                    {
-                        foreach (DnsResourceRecord record in importRecords)
-                        {
-                            if (record.Type != DnsResourceRecordType.AAAA)
-                                continue;
-
-                            if (record.Name.Equals(targetName, StringComparison.OrdinalIgnoreCase))
-                            {
-                                IPAddress address = (record.RDATA as DnsAAAARecordData).Address;
-
-                                if (!ipv6Hint.Contains(address))
-                                    ipv6Hint.Add(address);
-                            }
-                        }
-                    }
-
-                    if (ipv6Hint.Count > 0)
-                        svcParams[DnsSvcParamKey.IPv6Hint] = new DnsSvcIPv6HintParamValue(ipv6Hint);
-                    else
-                        svcParams.Remove(DnsSvcParamKey.IPv6Hint);
-                }
-            }
-
             private void UpdateSvcbAutoHints(string zoneName, string targetName, bool resolveIpv4Hint, bool resolveIpv6Hint)
             {
                 List<DnsResourceRecord> allSvcbRecords = new List<DnsResourceRecord>();
@@ -1203,13 +1105,13 @@ namespace DnsServerCore
                     SVCBRecordInfo info = record.GetAuthSVCBRecordInfo();
                     if ((info.AutoIpv4Hint && resolveIpv4Hint) || (info.AutoIpv6Hint && resolveIpv6Hint))
                     {
-                        string scvbTargetName = GetSvcbTargetName(record);
+                        string scvbTargetName = SvcbAutoHints.TargetNameOf(record);
                         if (targetName.Equals(scvbTargetName, StringComparison.OrdinalIgnoreCase))
                         {
                             DnsSVCBRecordData oldRData = record.RDATA as DnsSVCBRecordData;
 
                             Dictionary<DnsSvcParamKey, DnsSvcParamValue> newSvcParams = new Dictionary<DnsSvcParamKey, DnsSvcParamValue>(oldRData.SvcParams);
-                            ResolveSvcbAutoHints(zoneName, targetName, resolveIpv4Hint, resolveIpv6Hint, newSvcParams);
+                            SvcbAutoHints.Resolve(_dnsWebService._dnsServer.AuthZoneManager, zoneName, targetName, resolveIpv4Hint, resolveIpv6Hint, newSvcParams);
 
                             DnsSVCBRecordData newRData = new DnsSVCBRecordData(oldRData.SvcPriority, oldRData.TargetName, newSvcParams);
                             DnsResourceRecord newRecord = new DnsResourceRecord(record.Name, record.Type, record.Class, record.TTL, newRData) { Tag = record.Tag };
@@ -1218,160 +1120,6 @@ namespace DnsServerCore
                         }
                     }
                 }
-            }
-
-            private async Task<List<DnsResourceRecord>> ReadRecordsToImportFromAsync(string zoneName, TextReader zoneFile)
-            {
-                List<DnsResourceRecord> records = await ZoneFile.ReadZoneFileFromAsync(zoneFile, zoneName, _dnsWebService._dnsServer.AuthZoneManager.DefaultRecordTtl);
-                List<DnsResourceRecord> newRecords = new List<DnsResourceRecord>(records.Count);
-                DateTime utcNow = DateTime.UtcNow;
-
-                foreach (DnsResourceRecord record in records)
-                {
-                    if (record.Class != DnsClass.IN)
-                        throw new DnsWebServiceException("Cannot import records: only IN class is supported by the DNS server.");
-
-                    if (!AuthZoneManager.DomainBelongsToZone(zoneName, record.Name))
-                    {
-                        switch (record.Type)
-                        {
-                            case DnsResourceRecordType.A:
-                            case DnsResourceRecordType.AAAA:
-                                continue; //glue records
-
-                            default:
-                                throw new DnsServerException("Cannot import records: the domain name '" + record.Name + "' does not belong to the zone '" + zoneName + "'.");
-                        }
-                    }
-
-                    bool disabled = false;
-                    string comments = null;
-
-                    if (record.Tag is string tagValue)
-                    {
-                        if (tagValue.TrimStart().StartsWith('{'))
-                        {
-                            try
-                            {
-                                using JsonDocument jsonDocument = JsonDocument.Parse(tagValue);
-                                JsonElement json = jsonDocument.RootElement;
-
-                                if (json.TryGetProperty("disabled", out JsonElement jsonDisabled))
-                                    disabled = jsonDisabled.ValueKind == JsonValueKind.True;
-
-                                if (json.TryGetProperty("comments", out JsonElement jsonComments) && (jsonComments.ValueKind == JsonValueKind.String))
-                                    comments = jsonComments.GetString();
-                            }
-                            catch
-                            {
-                                comments = tagValue.Replace("\\r", "").Replace("\\n", "\n");
-                            }
-                        }
-                        else
-                        {
-                            comments = tagValue.Replace("\\r", "").Replace("\\n", "\n");
-                        }
-                    }
-
-                    switch (record.Type)
-                    {
-                        case DnsResourceRecordType.DNSKEY:
-                        case DnsResourceRecordType.RRSIG:
-                        case DnsResourceRecordType.NSEC:
-                        case DnsResourceRecordType.NSEC3:
-                        case DnsResourceRecordType.NSEC3PARAM:
-                            continue; //skip DNSSEC records
-
-                        case DnsResourceRecordType.NS:
-                            {
-                                if (record.Tag is string)
-                                {
-                                    NSRecordInfo rrInfo = new NSRecordInfo();
-
-                                    rrInfo.LastModified = utcNow;
-                                    rrInfo.Disabled = disabled;
-                                    rrInfo.Comments = comments;
-
-                                    record.Tag = rrInfo;
-                                }
-
-                                record.SyncGlueRecords(records);
-
-                                newRecords.Add(record);
-                            }
-                            break;
-
-                        case DnsResourceRecordType.SOA:
-                            {
-                                if (record.Tag is string)
-                                {
-                                    SOARecordInfo rrInfo = new SOARecordInfo();
-
-                                    rrInfo.LastModified = utcNow;
-                                    rrInfo.Comments = comments;
-
-                                    record.Tag = rrInfo;
-                                }
-
-                                newRecords.Add(record);
-                            }
-                            break;
-
-                        case DnsResourceRecordType.SVCB:
-                        case DnsResourceRecordType.HTTPS:
-                            {
-                                if (record.Tag is string)
-                                {
-                                    SVCBRecordInfo rrInfo = new SVCBRecordInfo();
-
-                                    rrInfo.LastModified = utcNow;
-                                    rrInfo.Disabled = disabled;
-                                    rrInfo.Comments = comments;
-
-                                    record.Tag = rrInfo;
-                                }
-
-                                if (record.RDATA is DnsSVCBRecordData rdata && (rdata.AutoIpv4Hint || rdata.AutoIpv6Hint))
-                                {
-                                    if (rdata.AutoIpv4Hint)
-                                        record.GetAuthSVCBRecordInfo().AutoIpv4Hint = true;
-
-                                    if (rdata.AutoIpv6Hint)
-                                        record.GetAuthSVCBRecordInfo().AutoIpv6Hint = true;
-
-                                    Dictionary<DnsSvcParamKey, DnsSvcParamValue> svcParams = new Dictionary<DnsSvcParamKey, DnsSvcParamValue>(rdata.SvcParams);
-                                    DnsResourceRecord newRecord = new DnsResourceRecord(record.Name, record.Type, record.Class, record.TTL, new DnsSVCBRecordData(rdata.SvcPriority, rdata.TargetName, svcParams)) { Tag = record.Tag };
-
-                                    ResolveSvcbAutoHints(zoneName, record, rdata.AutoIpv4Hint, rdata.AutoIpv6Hint, svcParams, records);
-
-                                    newRecords.Add(newRecord);
-                                    break;
-                                }
-
-                                newRecords.Add(record);
-                            }
-                            break;
-
-                        default:
-                            {
-                                if (record.Tag is string)
-                                {
-                                    GenericRecordInfo rrInfo = new GenericRecordInfo();
-
-                                    rrInfo.LastModified = utcNow;
-                                    rrInfo.Disabled = disabled;
-                                    rrInfo.Comments = comments;
-
-                                    record.Tag = rrInfo;
-                                }
-
-                                newRecords.Add(record);
-                            }
-                            break;
-                    }
-                }
-
-                return newRecords;
             }
 
             #endregion
@@ -1523,7 +1271,7 @@ namespace DnsServerCore
                         {
                             using (TextReader zoneFile = new StreamReader(request.Form.Files[0].OpenReadStream()))
                             {
-                                importRecords = await ReadRecordsToImportFromAsync(zoneName, zoneFile);
+                                importRecords = await ZoneFileRecords.ReadAsync(_dnsWebService._dnsServer.AuthZoneManager, zoneName, zoneFile);
                             }
                         }
 
@@ -1544,9 +1292,7 @@ namespace DnsServerCore
                                 throw new DnsWebServiceException("Zone already exists: " + zoneName);
 
                             //set permissions
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
+                            _dnsWebService._authManager.GrantNewZone(zoneInfo.Name, sessionUser);
                             _dnsWebService._authManager.SaveConfigFile();
 
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Authoritative Primary zone was created: " + zoneInfo.DisplayName);
@@ -1568,9 +1314,7 @@ namespace DnsServerCore
                                 throw new DnsWebServiceException("Zone already exists: " + zoneName);
 
                             //set permissions
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
+                            _dnsWebService._authManager.GrantNewZone(zoneInfo.Name, sessionUser);
                             _dnsWebService._authManager.SaveConfigFile();
 
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Authoritative Secondary zone was created: " + zoneInfo.DisplayName);
@@ -1586,9 +1330,7 @@ namespace DnsServerCore
                                 throw new DnsWebServiceException("Zone already exists: " + zoneName);
 
                             //set permissions
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
+                            _dnsWebService._authManager.GrantNewZone(zoneInfo.Name, sessionUser);
                             _dnsWebService._authManager.SaveConfigFile();
 
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Stub zone was created: " + zoneInfo.DisplayName);
@@ -1637,9 +1379,7 @@ namespace DnsServerCore
                             }
 
                             //set permissions
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                            _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
+                            _dnsWebService._authManager.GrantNewZone(zoneInfo.Name, sessionUser);
                             _dnsWebService._authManager.SaveConfigFile();
 
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Forwarder zone was created: " + zoneInfo.DisplayName);
@@ -1725,7 +1465,7 @@ namespace DnsServerCore
 
                 using (TextReader zoneFile = textReader)
                 {
-                    records = await ReadRecordsToImportFromAsync(zoneInfo.Name, zoneFile);
+                    records = await ZoneFileRecords.ReadAsync(_dnsWebService._dnsServer.AuthZoneManager, zoneInfo.Name, zoneFile);
                 }
 
                 _dnsWebService._dnsServer.AuthZoneManager.ImportRecords(zoneInfo.Name, records, overwriteRecords, overwriteZone, overwriteSoaSerial);
@@ -1753,28 +1493,6 @@ namespace DnsServerCore
                 if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.View))
                     throw new DnsWebServiceException("Access was denied.");
 
-                List<DnsResourceRecord> records = new List<DnsResourceRecord>();
-
-                _dnsWebService._dnsServer.AuthZoneManager.ListAllZoneRecords(zoneInfo.Name, records);
-
-                foreach (DnsResourceRecord record in records)
-                {
-                    switch (record.Type)
-                    {
-                        case DnsResourceRecordType.SVCB:
-                        case DnsResourceRecordType.HTTPS:
-                            SVCBRecordInfo info = record.GetAuthSVCBRecordInfo();
-
-                            if (info.AutoIpv4Hint)
-                                (record.RDATA as DnsSVCBRecordData).AutoIpv4Hint = true;
-
-                            if (info.AutoIpv6Hint)
-                                (record.RDATA as DnsSVCBRecordData).AutoIpv6Hint = true;
-
-                            break;
-                    }
-                }
-
                 HttpResponse response = context.Response;
 
                 response.ContentType = "text/plain";
@@ -1782,32 +1500,7 @@ namespace DnsServerCore
 
                 await using (StreamWriter sW = new StreamWriter(response.Body))
                 {
-                    await ZoneFile.WriteZoneFileToAsync(sW, zoneInfo.Name, records, delegate (DnsResourceRecord record)
-                    {
-                        if (record.Tag is null)
-                            return null;
-
-                        GenericRecordInfo recordInfo = record.GetAuthGenericRecordInfo();
-
-                        if (recordInfo.Disabled || ((recordInfo.Comments is not null) && recordInfo.Comments.TrimStart().StartsWith('{')))
-                        {
-                            using (MemoryStream mS = new MemoryStream())
-                            {
-                                Utf8JsonWriter jsonWriter = new Utf8JsonWriter(mS);
-
-                                jsonWriter.WriteStartObject();
-                                jsonWriter.WriteBoolean("disabled", recordInfo.Disabled);
-                                jsonWriter.WriteString("comments", recordInfo.Comments);
-                                jsonWriter.WriteEndObject();
-
-                                jsonWriter.Flush();
-
-                                return Encoding.UTF8.GetString(mS.ToArray());
-                            }
-                        }
-
-                        return recordInfo.Comments?.Replace("\r", "").Replace("\n", "\\n");
-                    });
+                    await ZoneFileRecords.WriteAsync(_dnsWebService._dnsServer.AuthZoneManager, zoneInfo.Name, sW);
                 }
             }
 
@@ -1837,19 +1530,8 @@ namespace DnsServerCore
 
                 AuthZoneInfo zoneInfo = _dnsWebService._dnsServer.AuthZoneManager.CloneZone(zoneName, sourceZoneInfo.Name);
 
-                //clone user/group permissions from source zone
-                Permission sourceZonePermissions = _dnsWebService._authManager.GetPermission(PermissionSection.Zones, sourceZoneInfo.Name);
-
-                foreach (KeyValuePair<User, PermissionFlag> userPermission in sourceZonePermissions.UserPermissions)
-                    _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, userPermission.Key, userPermission.Value);
-
-                foreach (KeyValuePair<Group, PermissionFlag> groupPermissions in sourceZonePermissions.GroupPermissions)
-                    _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, groupPermissions.Key, groupPermissions.Value);
-
-                //set default permissions
-                _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.ViewModifyDelete);
-                _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
+                _dnsWebService._authManager.CopyZoneGrants(sourceZoneInfo.Name, zoneInfo.Name);
+                _dnsWebService._authManager.GrantNewZone(zoneInfo.Name, sessionUser);
                 _dnsWebService._authManager.SaveConfigFile();
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] " + sourceZoneInfo.TypeName + " zone '" + sourceZoneInfo.DisplayName + "' was cloned as '" + zoneInfo.DisplayName + "' sucessfully.");
@@ -3381,9 +3063,7 @@ namespace DnsServerCore
                                         throw new DnsWebServiceException("Failed to create reverse zone to add PTR record: " + ptrZone);
 
                                     //set permissions
-                                    _dnsWebService._authManager.SetPermission(PermissionSection.Zones, reverseZoneInfo.Name, sessionUser, PermissionFlag.ViewModifyDelete);
-                                    _dnsWebService._authManager.SetPermission(PermissionSection.Zones, reverseZoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                                    _dnsWebService._authManager.SetPermission(PermissionSection.Zones, reverseZoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
+                                    _dnsWebService._authManager.GrantNewZone(reverseZoneInfo.Name, sessionUser);
                                     _dnsWebService._authManager.SaveConfigFile();
                                 }
                                 else
@@ -3610,7 +3290,7 @@ namespace DnsServerCore
                                 newRecord.GetAuthSVCBRecordInfo().AutoIpv6Hint = true;
 
                             if (autoIpv4Hint || autoIpv6Hint)
-                                ResolveSvcbAutoHints(zoneInfo.Name, newRecord, autoIpv4Hint, autoIpv6Hint, svcParams);
+                                SvcbAutoHints.Resolve(_dnsWebService._dnsServer.AuthZoneManager, zoneInfo.Name, newRecord, autoIpv4Hint, autoIpv6Hint, svcParams);
                         }
                         break;
 
@@ -4194,9 +3874,7 @@ namespace DnsServerCore
                                         throw new DnsWebServiceException("Failed to create reverse zone to add PTR record: " + ptrZone);
 
                                     //set permissions
-                                    _dnsWebService._authManager.SetPermission(PermissionSection.Zones, newReverseZoneInfo.Name, sessionUser, PermissionFlag.ViewModifyDelete);
-                                    _dnsWebService._authManager.SetPermission(PermissionSection.Zones, newReverseZoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                                    _dnsWebService._authManager.SetPermission(PermissionSection.Zones, newReverseZoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
+                                    _dnsWebService._authManager.GrantNewZone(newReverseZoneInfo.Name, sessionUser);
                                     _dnsWebService._authManager.SaveConfigFile();
                                 }
                                 else
@@ -4552,7 +4230,7 @@ namespace DnsServerCore
                                 newRecord.GetAuthSVCBRecordInfo().AutoIpv6Hint = true;
 
                             if (autoIpv4Hint || autoIpv6Hint)
-                                ResolveSvcbAutoHints(zoneInfo.Name, newRecord, autoIpv4Hint, autoIpv6Hint, newSvcParams);
+                                SvcbAutoHints.Resolve(_dnsWebService._dnsServer.AuthZoneManager, zoneInfo.Name, newRecord, autoIpv4Hint, autoIpv6Hint, newSvcParams);
                         }
                         break;
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.Mail;
 using System.Threading.Tasks;
 using DnsServerCore.Dns;
 using DnsServerCore.Dns.Dnssec;
@@ -48,14 +49,17 @@ public sealed class ZoneConvertAndCloneTests
     }
 
     /// <summary>
-    /// Records current behavior: the forwarder zone's placeholder SOA is carried over and replaces the one the
-    /// new primary zone made, so the primary's SOA names "invalid" as its responsible person and has a TTL of 0.
+    /// The forwarder zone's placeholder SOA (responsible person "invalid", TTL 0) stays behind: the primary gets the
+    /// SOA a new primary zone gets, naming this server and the default responsible person, with the default TTLs.
     /// </summary>
-    [Fact]
-    public async Task ForwarderToPrimary_KeepsRecordsAndThePlaceholderSoa_RecordsCurrentBehavior()
+    [Theory]
+    [InlineData(null, "hostadmin@fwd-convert.test")]
+    [InlineData("dns@home.test", "dns@home.test")]
+    public async Task ForwarderToPrimary_KeepsRecordsAndWritesARealSoa(string? defaultPerson, string expectedPerson)
     {
         await using Server server = Server.Create();
         AuthZoneManager zones = server.Zones;
+        server.Dns.DefaultResponsiblePerson = defaultPerson is null ? null : new MailAddress(defaultPerson);
         zones.CreateForwarderZone("fwd-convert.test", DnsTransportProtocol.Udp, "192.0.2.53", false,
             DnsForwarderRecordProxyType.DefaultProxy, null, 0, null, null, null);
         zones.SetRecord("fwd-convert.test", Address("host.fwd-convert.test", "192.0.2.1"));
@@ -65,32 +69,74 @@ public sealed class ZoneConvertAndCloneTests
         Assert.Equal(AuthZoneType.Primary, converted.Type);
         Assert.Single(zones.GetRecords("fwd-convert.test", "host.fwd-convert.test", DnsResourceRecordType.A));
         Assert.Empty(zones.GetRecords("fwd-convert.test", "fwd-convert.test", DnsResourceRecordType.FWD));
-        Assert.Single(zones.GetRecords("fwd-convert.test", "fwd-convert.test", DnsResourceRecordType.NS));
-        DnsResourceRecord soa = Assert.Single(
+
+        DnsResourceRecord ns = Assert.Single(
+            zones.GetRecords("fwd-convert.test", "fwd-convert.test", DnsResourceRecordType.NS)
+        );
+        Assert.Equal(server.Dns.ServerDomain, ((DnsNSRecordData)ns.RDATA).NameServer);
+        Assert.Equal(zones.DefaultNsRecordTtl, ns.OriginalTtlValue);
+
+        DnsResourceRecord soaRecord = Assert.Single(
             zones.GetRecords("fwd-convert.test", "fwd-convert.test", DnsResourceRecordType.SOA)
         );
-        Assert.Equal("invalid", ((DnsSOARecordData)soa.RDATA).ResponsiblePerson);
-        Assert.Equal(0u, soa.OriginalTtlValue);
+        DnsSOARecordData soa = (DnsSOARecordData)soaRecord.RDATA;
+        Assert.Equal(expectedPerson, soa.ResponsiblePerson);
+        Assert.Equal(server.Dns.ServerDomain, soa.PrimaryNameServer);
+        Assert.Equal(zones.DefaultSoaRecordTtl, soa.Minimum);
+        Assert.Equal(zones.DefaultSoaRecordTtl, soaRecord.OriginalTtlValue);
     }
 
     /// <summary>
-    /// Records current behavior: converting makes a fresh zone, so the zone's options go back to their defaults,
-    /// including a disabled zone coming back enabled.
+    /// Every direction a zone converts keeps its options. A forwarder has no name servers of its own, so a setting
+    /// that names them loses that part and allows no more than it did.
     /// </summary>
-    [Fact]
-    public async Task Convert_ResetsZoneOptions_RecordsCurrentBehavior()
+    [Theory]
+    [InlineData(AuthZoneType.Primary, AuthZoneType.Forwarder)]
+    [InlineData(AuthZoneType.Forwarder, AuthZoneType.Primary)]
+    public async Task Convert_KeepsZoneOptions(AuthZoneType from, AuthZoneType to)
     {
         await using Server server = Server.Create();
         AuthZoneManager zones = server.Zones;
-        AuthZoneInfo source = zones.CreatePrimaryZone("convert-options.test", false)
+        AuthZoneInfo source = (from == AuthZoneType.Primary
+            ? zones.CreatePrimaryZone("convert-options.test", false)
+            : zones.CreateForwarderZone("convert-options.test", DnsTransportProtocol.Udp, "192.0.2.53", false,
+                DnsForwarderRecordProxyType.DefaultProxy, null, 0, null, null, null))
             ?? throw new InvalidOperationException("Zone exists.");
-        source.Disabled = true;
-        source.QueryAccess = AuthZoneQueryAccess.Deny;
+        SetOptions(source, "convert-options.test");
 
-        AuthZoneInfo converted = zones.ConvertZoneTypeTo("convert-options.test", AuthZoneType.Forwarder);
+        AuthZoneInfo converted = zones.ConvertZoneTypeTo("convert-options.test", to);
 
-        Assert.False(converted.Disabled);
-        Assert.Equal(AuthZoneQueryAccess.Allow, converted.QueryAccess);
+        Assert.Equal(to, converted.Type);
+        AssertOptions(converted, "convert-options.test");
+    }
+
+    [Theory]
+    [InlineData(AuthZoneQueryAccess.AllowOnlyZoneNameServers, AuthZoneQueryAccess.Deny)]
+    [InlineData(
+        AuthZoneQueryAccess.AllowZoneNameServersAndUseSpecifiedNetworkACL,
+        AuthZoneQueryAccess.UseSpecifiedNetworkACL
+    )]
+    [InlineData(AuthZoneQueryAccess.AllowOnlyPrivateNetworks, AuthZoneQueryAccess.AllowOnlyPrivateNetworks)]
+    public async Task PrimaryToForwarder_NarrowsSettingsThatNameTheZoneNameServers(
+        AuthZoneQueryAccess primaryAccess,
+        AuthZoneQueryAccess forwarderAccess
+    )
+    {
+        await using Server server = Server.Create();
+        AuthZoneManager zones = server.Zones;
+        AuthZoneInfo source = zones.CreatePrimaryZone("convert-narrow.test", false)
+            ?? throw new InvalidOperationException("Zone exists.");
+        source.QueryAccess = primaryAccess;
+        source.ZoneTransfer = AuthZoneTransfer.AllowZoneNameServersAndUseSpecifiedNetworkACL;
+        source.Notify = AuthZoneNotify.BothZoneAndSpecifiedNameServers;
+        source.Update = AuthZoneUpdate.AllowOnlyZoneNameServers;
+
+        AuthZoneInfo converted = zones.ConvertZoneTypeTo("convert-narrow.test", AuthZoneType.Forwarder);
+
+        Assert.Equal(forwarderAccess, converted.QueryAccess);
+        Assert.Equal(AuthZoneTransfer.UseSpecifiedNetworkACL, converted.ZoneTransfer);
+        Assert.Equal(AuthZoneNotify.SpecifiedNameServers, converted.Notify);
+        Assert.Equal(AuthZoneUpdate.Deny, converted.Update);
     }
 
     [Theory]
@@ -185,25 +231,117 @@ public sealed class ZoneConvertAndCloneTests
     }
 
     /// <summary>
-    /// Records current behavior: a clone copies the source's SOA as it is, so the responsible person still names
-    /// the source zone, and query access is not among the options it copies.
+    /// A clone is a new zone, so its SOA names the responsible person new zones get: the server's default, or
+    /// hostadmin at the clone's own name. The rest of the SOA comes from the source.
     /// </summary>
-    [Fact]
-    public async Task ClonePrimary_KeepsTheSourceSoaAndDropsQueryAccess_RecordsCurrentBehavior()
+    [Theory]
+    [InlineData(null, "hostadmin@soa-clone.test")]
+    [InlineData("dns@home.test", "dns@home.test")]
+    public async Task ClonePrimary_GetsTheResponsiblePersonANewZoneGets(string? defaultPerson, string expectedPerson)
     {
         await using Server server = Server.Create();
         AuthZoneManager zones = server.Zones;
         AuthZoneInfo source = zones.CreatePrimaryZone("soa-source.test", false)
             ?? throw new InvalidOperationException("Zone exists.");
-        source.QueryAccess = AuthZoneQueryAccess.Deny;
+        DnsSOARecordData edited = new(
+            "ns1.soa-source.test",
+            "someone@soa-source.test",
+            source.ApexZone.GetZoneSoaSerial(),
+            7200,
+            1800,
+            1209600,
+            600
+        );
+        zones.SetRecord(
+            "soa-source.test",
+            new DnsResourceRecord("soa-source.test", DnsResourceRecordType.SOA, DnsClass.IN, 600, edited)
+        );
+        server.Dns.DefaultResponsiblePerson = defaultPerson is null ? null : new MailAddress(defaultPerson);
 
-        AuthZoneInfo clone = zones.CloneZone("soa-clone.test", "soa-source.test");
+        zones.CloneZone("soa-clone.test", "soa-source.test");
 
         DnsSOARecordData soa = (DnsSOARecordData)Assert.Single(
             zones.GetRecords("soa-clone.test", "soa-clone.test", DnsResourceRecordType.SOA)
         ).RDATA;
-        Assert.Equal("hostadmin@soa-source.test", soa.ResponsiblePerson);
-        Assert.Equal(AuthZoneQueryAccess.Allow, clone.QueryAccess);
+        Assert.Equal(expectedPerson, soa.ResponsiblePerson);
+        Assert.Equal("ns1.soa-source.test", soa.PrimaryNameServer);
+        Assert.Equal(7200u, soa.Refresh);
+        Assert.Equal(1209600u, soa.Expire);
+    }
+
+    [Fact]
+    public async Task ClonePrimary_CopiesQueryAccess()
+    {
+        await using Server server = Server.Create();
+        AuthZoneManager zones = server.Zones;
+        AuthZoneInfo source = zones.CreatePrimaryZone("access-source.test", false)
+            ?? throw new InvalidOperationException("Zone exists.");
+        source.QueryAccess = AuthZoneQueryAccess.UseSpecifiedNetworkACL;
+        source.QueryAccessNetworkACL = [NetworkAccessControl.Parse("192.0.2.0/24")];
+
+        AuthZoneInfo clone = zones.CloneZone("access-clone.test", "access-source.test");
+
+        Assert.Equal(AuthZoneQueryAccess.UseSpecifiedNetworkACL, clone.QueryAccess);
+        Assert.Equal(source.QueryAccessNetworkACL, clone.QueryAccessNetworkACL);
+    }
+
+    /// <summary>A forwarder clone keeps the options a forwarder has, not just whether it is disabled.</summary>
+    [Fact]
+    public async Task CloneForwarder_CopiesItsOptions()
+    {
+        await using Server server = Server.Create();
+        AuthZoneManager zones = server.Zones;
+        AuthZoneInfo source = zones.CreateForwarderZone("fwd-options.test", DnsTransportProtocol.Udp, "192.0.2.53",
+            false, DnsForwarderRecordProxyType.DefaultProxy, null, 0, null, null, null)
+            ?? throw new InvalidOperationException("Zone exists.");
+        SetOptions(source, "fwd-options.test");
+
+        AuthZoneInfo clone = zones.CloneZone("fwd-options-clone.test", "fwd-options.test");
+
+        AssertOptions(clone, "fwd-options-clone.test");
+        DnsSOARecordData soa = (DnsSOARecordData)Assert.Single(
+            zones.GetRecords("fwd-options-clone.test", "fwd-options-clone.test", DnsResourceRecordType.SOA)
+        ).RDATA;
+        Assert.Equal("invalid", soa.ResponsiblePerson);
+    }
+
+    /// <summary>Options both primary and forwarder zones take, for the copy tests.</summary>
+    private static void SetOptions(AuthZoneInfo zone, string zoneName)
+    {
+        zone.Disabled = true;
+        zone.QueryAccess = AuthZoneQueryAccess.UseSpecifiedNetworkACL;
+        zone.QueryAccessNetworkACL = [NetworkAccessControl.Parse("192.0.2.0/24")];
+        zone.ZoneTransfer = AuthZoneTransfer.UseSpecifiedNetworkACL;
+        zone.ZoneTransferNetworkACL = [NetworkAccessControl.Parse("198.51.100.0/24")];
+        zone.ZoneTransferTsigKeyNames = new HashSet<string> { "xfr-key" };
+        zone.Notify = AuthZoneNotify.SpecifiedNameServers;
+        zone.NotifyNameServers = [IPAddress.Parse("192.0.2.53")];
+        zone.Update = AuthZoneUpdate.UseSpecifiedNetworkACL;
+        zone.UpdateNetworkACL = [NetworkAccessControl.Parse("203.0.113.0/24")];
+        zone.UpdateSecurityPolicies =
+            new Dictionary<string, IReadOnlyDictionary<string, IReadOnlyList<DnsResourceRecordType>>>
+        {
+            ["update-key"] = new Dictionary<string, IReadOnlyList<DnsResourceRecordType>>
+            {
+                ["*." + zoneName] = [DnsResourceRecordType.A],
+            },
+        };
+    }
+
+    private static void AssertOptions(AuthZoneInfo zone, string zoneName)
+    {
+        Assert.True(zone.Disabled);
+        Assert.Equal(AuthZoneQueryAccess.UseSpecifiedNetworkACL, zone.QueryAccess);
+        Assert.Equal([NetworkAccessControl.Parse("192.0.2.0/24")], zone.QueryAccessNetworkACL);
+        Assert.Equal(AuthZoneTransfer.UseSpecifiedNetworkACL, zone.ZoneTransfer);
+        Assert.Equal([NetworkAccessControl.Parse("198.51.100.0/24")], zone.ZoneTransferNetworkACL);
+        Assert.Equal(["xfr-key"], zone.ZoneTransferTsigKeyNames);
+        Assert.Equal(AuthZoneNotify.SpecifiedNameServers, zone.Notify);
+        Assert.Equal([IPAddress.Parse("192.0.2.53")], zone.NotifyNameServers);
+        Assert.Equal(AuthZoneUpdate.UseSpecifiedNetworkACL, zone.Update);
+        Assert.Equal([NetworkAccessControl.Parse("203.0.113.0/24")], zone.UpdateNetworkACL);
+        Assert.NotNull(zone.UpdateSecurityPolicies);
+        Assert.Equal(["*." + zoneName], zone.UpdateSecurityPolicies["update-key"].Keys);
     }
 
     [Fact]
@@ -285,6 +423,8 @@ public sealed class ZoneConvertAndCloneTests
         }
 
         public AuthZoneManager Zones => _server.AuthZoneManager;
+
+        public DnsServer Dns => _server;
 
         public static Server Create()
         {

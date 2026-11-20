@@ -278,9 +278,7 @@ namespace DnsServerCore
                             throw new DnsServerException("Cannot import records: failed to create primary zone.");
 
                         //set permissions
-                        _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.ViewModifyDelete);
-                        _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                        _dnsWebService._authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _dnsWebService._authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
+                        _dnsWebService._authManager.GrantNewZone(zoneInfo.Name, sessionUser);
                         _dnsWebService._authManager.SaveConfigFile();
                     }
                     else

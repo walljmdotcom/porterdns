@@ -239,6 +239,8 @@ public sealed class LookupTests : IClassFixture<ForwardingWebService>
         { "169.254.169.254", "udp" },
         { "[fe80::1]", "tcp" },
         { "not a server:x", "udp" },
+        { "not a server!", "udp" },
+        { "bad_name!.example", "tls" },
         { "[::1", "udp" },
         { "   ", "udp" },
         { "http://127.0.0.1:8053/dns-query", "https" },

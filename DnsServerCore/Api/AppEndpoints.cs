@@ -15,9 +15,7 @@ using DnsServerCore.Dns;
 using DnsServerCore.Dns.Applications;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Net.Http.Headers;
 
 namespace DnsServerCore.Api;
 
@@ -49,11 +47,6 @@ internal sealed class AppEndpoints
         AllowTrailingCommas = true,
         CommentHandling = JsonCommentHandling.Skip,
     };
-
-    private static readonly UTF8Encoding StrictUtf8 = new(
-        encoderShouldEmitUTF8Identifier: false,
-        throwOnInvalidBytes: true
-    );
 
     private readonly IApiHost _host;
     private readonly ZipUploadLimits _limits;
@@ -213,7 +206,14 @@ internal sealed class AppEndpoints
         if (!_host.Apps.Applications.TryGetValue(name, out DnsApplication? application))
             return ApiProblem.NotFound();
 
-        string text = await ReadTextAsync(context, cancellationToken);
+        string text = await ApiText.ReadBodyAsync(
+            context,
+            ["text/plain"],
+            MaxConfigBytes,
+            "Send the config as text/plain.",
+            "The config",
+            cancellationToken
+        );
         string? config = string.IsNullOrWhiteSpace(text) ? null : text;
 
         if (config is not null)
@@ -269,49 +269,6 @@ internal sealed class AppEndpoints
             errors,
             cancellationToken
         );
-
-    /// <summary>Reads a text/plain UTF-8 body of at most <see cref="MaxConfigBytes"/>.</summary>
-    private static async Task<string> ReadTextAsync(HttpContext context, CancellationToken cancellationToken)
-    {
-        HttpRequest request = context.Request;
-
-        if (!MediaTypeHeaderValue.TryParse(request.ContentType, out MediaTypeHeaderValue? mediaType)
-            || !mediaType.MediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ApiProblemException(ApiProblem.UnsupportedMediaType("Send the config as text/plain."));
-        }
-
-        if (request.ContentLength > MaxConfigBytes)
-            throw new ApiProblemException(ApiProblem.TooLarge());
-
-        IHttpMaxRequestBodySizeFeature? bodyLimit = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
-        if (bodyLimit is { IsReadOnly: false })
-            bodyLimit.MaxRequestBodySize = MaxConfigBytes;
-
-        using MemoryStream body = new();
-        byte[] buffer = new byte[16 * 1024];
-        int read;
-        while ((read = await request.Body.ReadAsync(buffer, cancellationToken)) > 0)
-        {
-            if (body.Length + read > MaxConfigBytes)
-                throw new ApiProblemException(ApiProblem.TooLarge());
-
-            body.Write(buffer, 0, read);
-        }
-
-        ReadOnlySpan<byte> bytes = body.GetBuffer().AsSpan(0, (int)body.Length);
-        if (bytes.StartsWith(Encoding.UTF8.Preamble))
-            bytes = bytes[Encoding.UTF8.Preamble.Length..];
-
-        try
-        {
-            return StrictUtf8.GetString(bytes);
-        }
-        catch (DecoderFallbackException)
-        {
-            throw new ApiProblemException(ApiProblem.BadRequest("The config isn't UTF-8 text."));
-        }
-    }
 
     private static ApiProblem FileProblem(string message) =>
         ApiProblem.ValidationFailed(new Dictionary<string, string[]>(StringComparer.Ordinal) { ["file"] = [message] });

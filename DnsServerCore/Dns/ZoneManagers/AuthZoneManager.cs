@@ -1178,37 +1178,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                 throw new DnsServerException("Failed to clone the zone: zone already exists.");
 
             //copy zone options
-            zoneInfo.Disabled = sourceZoneInfo.Disabled;
-
-            if (zoneInfo.Type == AuthZoneType.Primary)
-            {
-                zoneInfo.ZoneTransfer = sourceZoneInfo.ZoneTransfer;
-                zoneInfo.ZoneTransferNetworkACL = sourceZoneInfo.ZoneTransferNetworkACL;
-                zoneInfo.ZoneTransferTsigKeyNames = sourceZoneInfo.ZoneTransferTsigKeyNames;
-
-                zoneInfo.Notify = sourceZoneInfo.Notify;
-                zoneInfo.NotifyNameServers = sourceZoneInfo.NotifyNameServers;
-
-                zoneInfo.Update = sourceZoneInfo.Update;
-                zoneInfo.UpdateNetworkACL = sourceZoneInfo.UpdateNetworkACL;
-
-                if (sourceZoneInfo.UpdateSecurityPolicies is not null)
-                {
-                    Dictionary<string, IReadOnlyDictionary<string, IReadOnlyList<DnsResourceRecordType>>> updateSecurityPolicies = new Dictionary<string, IReadOnlyDictionary<string, IReadOnlyList<DnsResourceRecordType>>>(sourceZoneInfo.UpdateSecurityPolicies.Count);
-
-                    foreach (KeyValuePair<string, IReadOnlyDictionary<string, IReadOnlyList<DnsResourceRecordType>>> sourceSecurityPolicy in sourceZoneInfo.UpdateSecurityPolicies)
-                    {
-                        Dictionary<string, IReadOnlyList<DnsResourceRecordType>> policyMap = new Dictionary<string, IReadOnlyList<DnsResourceRecordType>>();
-
-                        foreach (KeyValuePair<string, IReadOnlyList<DnsResourceRecordType>> sourcePolicyMap in sourceSecurityPolicy.Value)
-                            policyMap.Add(string.Concat(sourcePolicyMap.Key.AsSpan(0, sourcePolicyMap.Key.Length - sourceZoneName.Length), zoneName), sourcePolicyMap.Value);
-
-                        updateSecurityPolicies.Add(sourceSecurityPolicy.Key, policyMap);
-                    }
-
-                    zoneInfo.UpdateSecurityPolicies = updateSecurityPolicies;
-                }
-            }
+            CopyZoneOptions(sourceZoneInfo, zoneInfo);
 
             //copy records
             List<DnsResourceRecord> sourceRecords = new List<DnsResourceRecord>();
@@ -1229,7 +1199,26 @@ namespace DnsServerCore.Dns.ZoneManagers
                         continue; //skip DNSSEC records
 
                     default:
-                        DnsResourceRecord newRecord = new DnsResourceRecord(string.Concat(sourceRecord.Name.AsSpan(0, sourceRecord.Name.Length - sourceZoneName.Length), zoneName), sourceRecord.Type, sourceRecord.Class, sourceRecord.TTL, sourceRecord.RDATA);
+                        DnsResourceRecordData rdata = sourceRecord.RDATA;
+
+                        //a clone is a new zone, so its SOA names the responsible person new zones get
+                        if (rdata is DnsSOARecordData soa)
+                        {
+                            DnsSOARecordData madeSoa =
+                                (DnsSOARecordData)zoneInfo.ApexZone.GetRecords(DnsResourceRecordType.SOA)[0].RDATA;
+
+                            rdata = new DnsSOARecordData(
+                                soa.PrimaryNameServer,
+                                madeSoa.ResponsiblePerson,
+                                soa.Serial,
+                                soa.Refresh,
+                                soa.Retry,
+                                soa.Expire,
+                                soa.Minimum
+                            );
+                        }
+
+                        DnsResourceRecord newRecord = new DnsResourceRecord(string.Concat(sourceRecord.Name.AsSpan(0, sourceRecord.Name.Length - sourceZoneName.Length), zoneName), sourceRecord.Type, sourceRecord.Class, sourceRecord.TTL, rdata);
 
                         if (sourceRecord.Tag is NSRecordInfo nsInfo)
                         {
@@ -1400,12 +1389,13 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                             case AuthZoneType.Forwarder:
                                 {
-                                    //remove all FWD records
+                                    //remove all FWD records, and the forwarder's placeholder SOA so the
+                                    //primary keeps the real SOA it is created with
                                     List<DnsResourceRecord> updateRecords = new List<DnsResourceRecord>(allRecords.Count);
 
                                     foreach (DnsResourceRecord record in allRecords)
                                     {
-                                        if (record.Type == DnsResourceRecordType.FWD)
+                                        if (record.Type is DnsResourceRecordType.FWD or DnsResourceRecordType.SOA)
                                             continue;
 
                                         updateRecords.Add(record);
@@ -1481,6 +1471,8 @@ namespace DnsServerCore.Dns.ZoneManagers
                 //load and init zone
                 LoadAndInitZone(newZoneInfo, allRecords);
 
+                CopyZoneOptions(currentZoneInfo, newZoneInfo);
+
                 //save zone file
                 SaveZoneFile(newZoneInfo.Name);
 
@@ -1519,6 +1511,102 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Gives a zone made from another, by cloning or converting, the other's options: whether it is disabled,
+        /// query access, zone transfer, notify, and dynamic updates, each where the target's type has it. A
+        /// forwarder zone has no name servers of its own, so a setting that names the zone's name servers loses
+        /// that part and never allows more than it did. Update policies are renamed into the target zone.
+        /// </summary>
+        private static void CopyZoneOptions(AuthZoneInfo source, AuthZoneInfo target)
+        {
+            bool forwarder = target.Type == AuthZoneType.Forwarder;
+
+            target.Disabled = source.Disabled;
+
+            target.QueryAccess = forwarder ? WithoutZoneNameServers(source.QueryAccess) : source.QueryAccess;
+            target.QueryAccessNetworkACL = source.QueryAccessNetworkACL;
+
+            if (target.Type is not (AuthZoneType.Primary or AuthZoneType.Secondary or AuthZoneType.Forwarder))
+                return;
+
+            target.ZoneTransfer = forwarder ? WithoutZoneNameServers(source.ZoneTransfer) : source.ZoneTransfer;
+            target.ZoneTransferNetworkACL = source.ZoneTransferNetworkACL;
+            target.ZoneTransferTsigKeyNames = source.ZoneTransferTsigKeyNames;
+
+            target.Notify = forwarder ? WithoutZoneNameServers(source.Notify) : source.Notify;
+            target.NotifyNameServers = source.NotifyNameServers;
+
+            // A secondary zone takes no update mode that names the zone's name servers either.
+            bool updateByNameServers = target.Type == AuthZoneType.Primary;
+            target.Update = updateByNameServers ? source.Update : WithoutZoneNameServers(source.Update);
+            target.UpdateNetworkACL = source.UpdateNetworkACL;
+
+            if (target.Type == AuthZoneType.Secondary)
+                return;
+
+            CopyUpdatePolicies(source, target);
+        }
+
+        private static AuthZoneQueryAccess WithoutZoneNameServers(AuthZoneQueryAccess access) =>
+            access switch
+            {
+                AuthZoneQueryAccess.AllowOnlyZoneNameServers => AuthZoneQueryAccess.Deny,
+                AuthZoneQueryAccess.AllowZoneNameServersAndUseSpecifiedNetworkACL =>
+                    AuthZoneQueryAccess.UseSpecifiedNetworkACL,
+                _ => access,
+            };
+
+        private static AuthZoneTransfer WithoutZoneNameServers(AuthZoneTransfer transfer) =>
+            transfer switch
+            {
+                AuthZoneTransfer.AllowOnlyZoneNameServers => AuthZoneTransfer.Deny,
+                AuthZoneTransfer.AllowZoneNameServersAndUseSpecifiedNetworkACL =>
+                    AuthZoneTransfer.UseSpecifiedNetworkACL,
+                _ => transfer,
+            };
+
+        private static AuthZoneNotify WithoutZoneNameServers(AuthZoneNotify notify) =>
+            notify switch
+            {
+                AuthZoneNotify.ZoneNameServers => AuthZoneNotify.None,
+                AuthZoneNotify.BothZoneAndSpecifiedNameServers => AuthZoneNotify.SpecifiedNameServers,
+                _ => notify,
+            };
+
+        private static AuthZoneUpdate WithoutZoneNameServers(AuthZoneUpdate update) =>
+            update switch
+            {
+                AuthZoneUpdate.AllowOnlyZoneNameServers => AuthZoneUpdate.Deny,
+                AuthZoneUpdate.AllowZoneNameServersAndUseSpecifiedNetworkACL => AuthZoneUpdate.UseSpecifiedNetworkACL,
+                _ => update,
+            };
+
+        /// <summary>Copies the update policies, each name moved from the source zone into the target zone.</summary>
+        private static void CopyUpdatePolicies(AuthZoneInfo source, AuthZoneInfo target)
+        {
+            if (source.UpdateSecurityPolicies is null)
+            {
+                target.UpdateSecurityPolicies = null;
+                return;
+            }
+
+            Dictionary<string, IReadOnlyDictionary<string, IReadOnlyList<DnsResourceRecordType>>> renamed =
+                new(source.UpdateSecurityPolicies.Count);
+
+            foreach ((string keyName, IReadOnlyDictionary<string, IReadOnlyList<DnsResourceRecordType>> policies)
+                in source.UpdateSecurityPolicies)
+            {
+                Dictionary<string, IReadOnlyList<DnsResourceRecordType>> names = new(policies.Count);
+
+                foreach ((string name, IReadOnlyList<DnsResourceRecordType> types) in policies)
+                    names[string.Concat(name.AsSpan(0, name.Length - source.Name.Length), target.Name)] = types;
+
+                renamed[keyName] = names;
+            }
+
+            target.UpdateSecurityPolicies = renamed;
         }
 
         #endregion
@@ -2732,6 +2820,49 @@ namespace DnsServerCore.Dns.ZoneManagers
                 apexZone.SetSoaSerial((soaRRSet[0].RDATA as DnsSOARecordData).Serial);
 
             SaveZoneFile(apexZone.Name);
+        }
+
+        /// <summary>
+        /// <see cref="ImportRecords"/>, except that when the zone refuses a record partway through, the zone goes back
+        /// to how it was before the import began and the error is thrown again.
+        /// </summary>
+        internal void ImportRecordsOrRestore(
+            string zoneName,
+            IReadOnlyList<DnsResourceRecord> records,
+            bool overwriteRecords,
+            bool overwriteZone
+        )
+        {
+            DateTime lastModified = GetAuthZoneInfo(zoneName)?.LastModified ?? DateTime.UtcNow;
+            using MemoryStream snapshot = new MemoryStream();
+            WriteZoneTo(zoneName, snapshot);
+
+            try
+            {
+                ImportRecords(zoneName, records, overwriteRecords, overwriteZone, false);
+            }
+            catch (Exception ex) when (ex is DnsServerException or InvalidOperationException or ArgumentException)
+            {
+                AuthZoneInfo changed = GetAuthZoneInfo(zoneName);
+                if (changed is not null)
+                    DeleteZone(changed);
+
+                snapshot.Position = 0;
+
+                _zoneIndexLock.EnterWriteLock();
+                try
+                {
+                    AuthZoneInfo restored = LoadZoneFrom(snapshot, lastModified);
+                    _zoneIndex.Add(restored);
+                    _zoneIndex.Sort();
+                }
+                finally
+                {
+                    _zoneIndexLock.ExitWriteLock();
+                }
+
+                throw;
+            }
         }
 
         #endregion

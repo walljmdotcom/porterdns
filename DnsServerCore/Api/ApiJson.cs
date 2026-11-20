@@ -231,6 +231,14 @@ internal sealed class MergePatch
 [JsonSerializable(typeof(ConsoleSettingsResponse))]
 [JsonSerializable(typeof(BackupInspectResponse))]
 [JsonSerializable(typeof(BackupRestoreResponse))]
+[JsonSerializable(typeof(ZoneResponse))]
+[JsonSerializable(typeof(ItemsResponse<ZoneResponse>))]
+[JsonSerializable(typeof(CreateZoneRequest))]
+[JsonSerializable(typeof(CloneZoneRequest))]
+[JsonSerializable(typeof(ConvertZoneRequest))]
+[JsonSerializable(typeof(ZoneImportResponse))]
+[JsonSerializable(typeof(ZoneOptionsRequest))]
+[JsonSerializable(typeof(ZoneOptionsResponse))]
 internal sealed partial class ApiJsonContext : JsonSerializerContext;
 
 /// <summary>A small collection, returned whole.</summary>

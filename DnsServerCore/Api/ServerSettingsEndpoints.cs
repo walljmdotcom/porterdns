@@ -18,7 +18,7 @@ using TechnitiumLibrary.Net.Dns;
 
 namespace DnsServerCore.Api;
 
-/// <param name="ResponsiblePerson">The address new zones' SOA names, or null for hostadmin at the server name.</param>
+/// <param name="ResponsiblePerson">The address new zones' SOA names, or null for hostadmin at each zone's name.</param>
 internal sealed record ZoneDefaultsResponse(
     uint NsTtl,
     uint SoaTtl,

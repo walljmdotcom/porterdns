@@ -80,11 +80,10 @@ internal sealed class PermissionEndpoints
     /// <summary>A zone's grants. Needs zones: modify and view on the zone.</summary>
     private IResult GetZone(HttpContext context, string name)
     {
-        string zone = ZoneName(name);
-        UserSession caller = ApiCaller.Require(context);
+        string zone = ZoneAccess.NameFromPath(name);
         AuthManager authManager = _host.AuthManager;
 
-        if (!authManager.IsPermitted(PermissionSection.Zones, zone, caller.User, PermissionFlag.View))
+        if (!ZoneAccess.IsPermitted(_host, context, zone, PermissionFlag.View))
             return ApiProblem.Forbidden(PermissionSection.Zones, PermissionFlag.View, zone);
 
         return ApiJson.Ok(Describe(PermissionSection.Zones, authManager.GetPermission(PermissionSection.Zones, zone)));
@@ -93,10 +92,9 @@ internal sealed class PermissionEndpoints
     /// <summary>Replaces a zone's grants. Needs zones: modify and delete on the zone.</summary>
     private async Task<IResult> ReplaceZoneAsync(HttpContext context, string name, CancellationToken cancellationToken)
     {
-        string zone = ZoneName(name);
-        UserSession caller = ApiCaller.Require(context);
+        string zone = ZoneAccess.NameFromPath(name);
 
-        if (!_host.AuthManager.IsPermitted(PermissionSection.Zones, zone, caller.User, PermissionFlag.Delete))
+        if (!ZoneAccess.IsPermitted(_host, context, zone, PermissionFlag.Delete))
             return ApiProblem.Forbidden(PermissionSection.Zones, PermissionFlag.Delete, zone);
 
         return await ReplaceAsync(context, PermissionSection.Zones, zone, cancellationToken);
@@ -175,9 +173,6 @@ internal sealed class PermissionEndpoints
 
         return ApiJson.Ok(Describe(section, grants));
     }
-
-    /// <summary>Zones are stored lowercase, without the trailing dot.</summary>
-    private static string ZoneName(string name) => name.TrimEnd('.').ToLowerInvariant();
 
     private static GrantsResponse Describe(PermissionSection section, Permission? grants)
     {

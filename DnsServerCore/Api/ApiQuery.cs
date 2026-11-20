@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
@@ -77,5 +78,41 @@ internal static class ApiDomainName
 
         name = trimmed;
         return true;
+    }
+}
+
+/// <summary>
+/// Name server addresses in the engine's format: a host name or IP with an optional port, or a DoH URL, optionally
+/// followed by an IP in parentheses.
+/// </summary>
+internal static class ApiNameServer
+{
+    public const int MaxChars = 512;
+
+    /// <summary>Parses trimmed text and switches it to <paramref name="protocol"/>.</summary>
+    /// <returns>Whether the text is a name server address of at most <see cref="MaxChars"/> characters.</returns>
+    public static bool TryParse(
+        string text,
+        DnsTransportProtocol protocol,
+        [NotNullWhen(true)] out NameServerAddress? server
+    )
+    {
+        server = null;
+        string trimmed = text.Trim();
+        if ((trimmed.Length == 0) || (trimmed.Length > MaxChars))
+            return false;
+
+        try
+        {
+            NameServerAddress parsed = NameServerAddress.Parse(trimmed);
+            server = parsed.Protocol == protocol ? parsed : parsed.Clone(protocol);
+            return true;
+        }
+        // DnsClientException is how the parser refuses a host name with a character a name can't hold.
+        catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException
+            or NotSupportedException or IndexOutOfRangeException or DnsClientException)
+        {
+            return false;
+        }
     }
 }

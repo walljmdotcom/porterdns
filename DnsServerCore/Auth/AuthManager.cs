@@ -1260,6 +1260,32 @@ namespace DnsServerCore.Auth
             return _permissions.TryGetValue(section, out Permission permission) && permission.RemoveSubItemPermission(subItemName, group);
         }
 
+        /// <summary>
+        /// Gives a zone just made all three flags for its creator, Administrators, and DNS Administrators.
+        /// </summary>
+        public void GrantNewZone(string zoneName, User creator)
+        {
+            const PermissionFlag all = PermissionFlag.ViewModifyDelete;
+
+            SetPermission(PermissionSection.Zones, zoneName, creator, all);
+            SetPermission(PermissionSection.Zones, zoneName, GetGroup(Group.ADMINISTRATORS), all);
+            SetPermission(PermissionSection.Zones, zoneName, GetGroup(Group.DNS_ADMINISTRATORS), all);
+        }
+
+        /// <summary>Gives a cloned zone every grant its source zone has.</summary>
+        public void CopyZoneGrants(string sourceZoneName, string zoneName)
+        {
+            Permission source = GetPermission(PermissionSection.Zones, sourceZoneName);
+            if (source is null)
+                return;
+
+            foreach (KeyValuePair<User, PermissionFlag> userPermission in source.UserPermissions)
+                SetPermission(PermissionSection.Zones, zoneName, userPermission.Key, userPermission.Value);
+
+            foreach (KeyValuePair<Group, PermissionFlag> groupPermission in source.GroupPermissions)
+                SetPermission(PermissionSection.Zones, zoneName, groupPermission.Key, groupPermission.Value);
+        }
+
         public bool RemoveAllPermissions(PermissionSection section, string subItemName)
         {
             return _permissions.TryGetValue(section, out Permission permission) && permission.RemoveAllSubItemPermissions(subItemName);

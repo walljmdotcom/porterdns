@@ -21,7 +21,6 @@ namespace DnsServerCore.Api;
 /// <param name="EndPoint">The address and port every connection goes to.</param>
 internal sealed record LookupTarget(NameServerAddress Server, IPEndPoint EndPoint)
 {
-    private const int MaxServerChars = 512;
     private const string Field = "server";
 
     /// <summary>
@@ -76,19 +75,13 @@ internal sealed record LookupTarget(NameServerAddress Server, IPEndPoint EndPoin
         if (trimmed.Length == 0)
             throw Invalid("Enter a server.");
 
-        if (trimmed.Length > MaxServerChars)
-            throw Invalid("A server is at most " + MaxServerChars + " characters.");
+        if (trimmed.Length > ApiNameServer.MaxChars)
+            throw Invalid("A server is at most " + ApiNameServer.MaxChars + " characters.");
 
-        try
-        {
-            NameServerAddress server = NameServerAddress.Parse(trimmed);
-            return server.Protocol == protocol ? server : server.Clone(protocol);
-        }
-        catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException
-            or NotSupportedException or IndexOutOfRangeException)
-        {
+        if (!ApiNameServer.TryParse(trimmed, protocol, out NameServerAddress? server))
             throw Invalid("Give an IP address or host name with an optional port, or an https:// URL.");
-        }
+
+        return server;
     }
 
     /// <summary>
