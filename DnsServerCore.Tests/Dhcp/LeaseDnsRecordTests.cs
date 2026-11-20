@@ -27,7 +27,7 @@ public sealed class LeaseDnsRecordTests
         await using DhcpHarness harness = new();
         Scope scope = NewScope(harness);
 
-        IPAddress? address = await harness.LeaseAsync(scope, ScopeTests.ClientA, "Laptop One");
+        IPAddress? address = await harness.LeaseAsync(ScopeTests.ClientA, "Laptop One");
 
         Assert.Equal(IPAddress.Parse("192.0.2.10"), address);
         Assert.Equal(AuthZoneType.Primary, harness.Dns.AuthZoneManager.GetAuthZoneInfo(Domain)?.Type);
@@ -47,7 +47,7 @@ public sealed class LeaseDnsRecordTests
     {
         await using DhcpHarness harness = new();
         Scope scope = NewScope(harness);
-        await harness.LeaseAsync(scope, ScopeTests.ClientA, "laptop");
+        await harness.LeaseAsync(ScopeTests.ClientA, "laptop");
 
         scope.ReleaseLease(scope.Leases.Single().Value);
 
@@ -63,7 +63,7 @@ public sealed class LeaseDnsRecordTests
         scope.LeaseTimeDays = 0;
         scope.LeaseTimeHours = 0;
         scope.LeaseTimeMinutes = 0;
-        await harness.LeaseAsync(scope, ScopeTests.ClientA, "laptop");
+        await harness.LeaseAsync(ScopeTests.ClientA, "laptop");
         Assert.Single(AddressRecords(harness, "laptop." + Domain));
 
         await DnsRequest.WaitUntilAsync(() => scope.RemoveExpiredLeases() > 0, "the lease to expire");
@@ -79,7 +79,7 @@ public sealed class LeaseDnsRecordTests
         Scope scope = NewScope(harness);
         scope.DnsUpdates = false;
 
-        await harness.LeaseAsync(scope, ScopeTests.ClientA, "laptop");
+        await harness.LeaseAsync(ScopeTests.ClientA, "laptop");
 
         Assert.Null(harness.Dns.AuthZoneManager.GetAuthZoneInfo(Domain));
         Assert.Null(harness.Dns.AuthZoneManager.GetAuthZoneInfo(ReverseZone));
@@ -91,7 +91,7 @@ public sealed class LeaseDnsRecordTests
         await using DhcpHarness harness = new();
         Scope scope = NewScope(harness);
 
-        Assert.NotNull(await harness.LeaseAsync(scope, ScopeTests.ClientA));
+        Assert.NotNull(await harness.LeaseAsync(ScopeTests.ClientA));
 
         Assert.Null(harness.Dns.AuthZoneManager.GetAuthZoneInfo(Domain));
     }
@@ -105,7 +105,7 @@ public sealed class LeaseDnsRecordTests
         scope.TryAddReservedLease(ScopeTests.Reserved(ScopeTests.ClientB, "192.0.2.15", "printer"));
         Assert.Single(AddressRecords(harness, "printer." + Domain));
 
-        Assert.Equal(IPAddress.Parse("192.0.2.15"), await harness.LeaseAsync(scope, ScopeTests.ClientB, "client-chosen"));
+        Assert.Equal(IPAddress.Parse("192.0.2.15"), await harness.LeaseAsync(ScopeTests.ClientB, "client-chosen"));
         Assert.Empty(AddressRecords(harness, "client-chosen." + Domain));
         Assert.Equal(["printer." + Domain], PtrTargets(harness, "15." + ReverseZone));
 
@@ -127,7 +127,7 @@ public sealed class LeaseDnsRecordTests
             new DnsResourceRecord("nas." + Domain, DnsResourceRecordType.A, DnsClass.IN, 300, new DnsARecordData(IPAddress.Parse("192.0.2.200")))
         );
 
-        await harness.LeaseAsync(scope, ScopeTests.ClientA, "nas");
+        await harness.LeaseAsync(ScopeTests.ClientA, "nas");
 
         DnsResourceRecord a = Assert.Single(AddressRecords(harness, "nas." + Domain));
         Assert.Equal(IPAddress.Parse("192.0.2.200"), ((DnsARecordData)a.RDATA).Address);

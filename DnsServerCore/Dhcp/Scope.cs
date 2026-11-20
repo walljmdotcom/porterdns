@@ -1027,6 +1027,24 @@ namespace DnsServerCore.Dhcp
                 return existingOffer;
             }
 
+            try
+            {
+                IPAddress offerAddress = await FindOfferAddressAsync(request);
+                if (offerAddress is null)
+                    return null;
+
+                Lease offerLease = new Lease(LeaseType.Dynamic, clientIdentifier, null, request.ClientHardwareAddress, offerAddress, null, GetLeaseTime());
+                return _offers[clientIdentifier] = offerLease;
+            }
+            finally
+            {
+                //remove the placeholder unless an offer replaced it, so a client turned away can ask again
+                _offers.TryRemove(new KeyValuePair<ClientIdentifierOption, Lease>(clientIdentifier, dummyOffer));
+            }
+        }
+
+        private async Task<IPAddress> FindOfferAddressAsync(DhcpMessage request)
+        {
             //find offer ip address
             IPAddress offerAddress = null;
 
@@ -1089,8 +1107,7 @@ namespace DnsServerCore.Dhcp
                 }
             }
 
-            Lease offerLease = new Lease(LeaseType.Dynamic, clientIdentifier, null, request.ClientHardwareAddress, offerAddress, null, GetLeaseTime());
-            return _offers[clientIdentifier] = offerLease;
+            return offerAddress;
         }
 
         internal Lease GetExistingLeaseOrOffer(DhcpMessage request)
@@ -1385,6 +1402,12 @@ namespace DnsServerCore.Dhcp
                 _interfaceAddress = null;
                 _interfaceIndex = 0;
             }
+        }
+
+        internal void SetInterface(IPAddress interfaceAddress, int interfaceIndex)
+        {
+            _interfaceAddress = interfaceAddress;
+            _interfaceIndex = interfaceIndex;
         }
 
         internal void RemoveExpiredOffers()

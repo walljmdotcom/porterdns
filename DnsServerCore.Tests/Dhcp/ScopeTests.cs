@@ -29,7 +29,7 @@ public sealed class ScopeTests
         scope.RouterAddress = IPAddress.Parse("192.0.2.1");
         scope.DomainName = "dhcp.test";
 
-        DhcpMessage? offer = await harness.OfferAsync(scope, DhcpHarness.Discover(ClientA));
+        DhcpMessage? offer = await harness.OfferAsync(DhcpHarness.Discover(ClientA));
 
         Assert.NotNull(offer);
         Assert.Equal(DhcpMessageOpCode.BootReply, offer.OpCode);
@@ -48,9 +48,9 @@ public sealed class ScopeTests
         await using DhcpHarness harness = new();
         Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
 
-        DhcpMessage? offer = await harness.OfferAsync(scope, DhcpHarness.Discover(ClientA));
+        DhcpMessage? offer = await harness.OfferAsync(DhcpHarness.Discover(ClientA));
         Assert.NotNull(offer);
-        DhcpMessage? ack = await harness.AckAsync(scope, DhcpHarness.Request(ClientA, offer.YourClientIpAddress, "laptop"));
+        DhcpMessage? ack = await harness.ExchangeAsync(DhcpHarness.Request(ClientA, offer.YourClientIpAddress, "laptop"));
 
         Assert.NotNull(ack);
         Assert.Equal(DhcpMessageType.Ack, ack.DhcpMessageType.Type);
@@ -67,9 +67,9 @@ public sealed class ScopeTests
         await using DhcpHarness harness = new();
         Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
 
-        IPAddress? first = await harness.LeaseAsync(scope, ClientA);
-        await harness.LeaseAsync(scope, ClientB);
-        DhcpMessage? again = await harness.OfferAsync(scope, DhcpHarness.Discover(ClientA));
+        IPAddress? first = await harness.LeaseAsync(ClientA);
+        await harness.LeaseAsync(ClientB);
+        DhcpMessage? again = await harness.OfferAsync(DhcpHarness.Discover(ClientA));
 
         Assert.Equal(IPAddress.Parse("192.0.2.10"), first);
         Assert.Equal(first, again?.YourClientIpAddress);
@@ -85,8 +85,8 @@ public sealed class ScopeTests
         Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
         scope.Exclusions = [new Exclusion(IPAddress.Parse(excludedFrom), IPAddress.Parse(excludedTo))];
 
-        IPAddress? first = await harness.LeaseAsync(scope, ClientA);
-        IPAddress? second = await harness.LeaseAsync(scope, ClientB);
+        IPAddress? first = await harness.LeaseAsync(ClientA);
+        IPAddress? second = await harness.LeaseAsync(ClientB);
 
         Assert.Equal([IPAddress.Parse(expected[0]), IPAddress.Parse(expected[1])], [first, second]);
     }
@@ -101,7 +101,7 @@ public sealed class ScopeTests
         Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
         scope.Exclusions = [new Exclusion(IPAddress.Parse("192.0.2.12"), IPAddress.Parse("192.0.2.12"))];
 
-        DhcpMessage? offer = await harness.OfferAsync(scope, DhcpHarness.Discover(ClientA, requested: requested));
+        DhcpMessage? offer = await harness.OfferAsync(DhcpHarness.Discover(ClientA, requested: requested));
 
         Assert.Equal(IPAddress.Parse(offered), offer?.YourClientIpAddress);
     }
@@ -112,10 +112,10 @@ public sealed class ScopeTests
         await using DhcpHarness harness = new();
         Scope scope = harness.NewScope("192.0.2.10", "192.0.2.11");
 
-        Assert.NotNull(await harness.LeaseAsync(scope, ClientA));
-        Assert.NotNull(await harness.LeaseAsync(scope, ClientB));
+        Assert.NotNull(await harness.LeaseAsync(ClientA));
+        Assert.NotNull(await harness.LeaseAsync(ClientB));
 
-        Assert.Null(await harness.OfferAsync(scope, DhcpHarness.Discover(ClientC)));
+        Assert.Null(await harness.OfferAsync(DhcpHarness.Discover(ClientC)));
     }
 
     [Fact]
@@ -125,8 +125,8 @@ public sealed class ScopeTests
         Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
         Assert.True(scope.TryAddReservedLease(Reserved(ClientB, "192.0.2.10")));
 
-        IPAddress? dynamicClient = await harness.LeaseAsync(scope, ClientA);
-        IPAddress? reservedClient = await harness.LeaseAsync(scope, ClientB);
+        IPAddress? dynamicClient = await harness.LeaseAsync(ClientA);
+        IPAddress? reservedClient = await harness.LeaseAsync(ClientB);
 
         Assert.Equal(IPAddress.Parse("192.0.2.11"), dynamicClient);
         Assert.Equal(IPAddress.Parse("192.0.2.10"), reservedClient);
@@ -141,8 +141,8 @@ public sealed class ScopeTests
         scope.AllowOnlyReservedLeases = true;
         scope.TryAddReservedLease(Reserved(ClientB, "192.0.2.15"));
 
-        Assert.Null(await harness.OfferAsync(scope, DhcpHarness.Discover(ClientA)));
-        Assert.Equal(IPAddress.Parse("192.0.2.15"), await harness.LeaseAsync(scope, ClientB));
+        Assert.Null(await harness.OfferAsync(DhcpHarness.Discover(ClientA)));
+        Assert.Equal(IPAddress.Parse("192.0.2.15"), await harness.LeaseAsync(ClientB));
     }
 
     /// <summary>
@@ -160,42 +160,85 @@ public sealed class ScopeTests
         scope.LeaseTimeHours = 0;
         scope.LeaseTimeMinutes = 0;
 
-        Assert.Equal(IPAddress.Parse("192.0.2.10"), await harness.LeaseAsync(scope, ClientA));
+        Assert.Equal(IPAddress.Parse("192.0.2.10"), await harness.LeaseAsync(ClientA));
         Lease lease = scope.Leases.Single().Value;
         await DnsRequest.WaitUntilAsync(() => DateTime.UtcNow > lease.LeaseExpires, "the lease time to pass");
-        Assert.Null(await harness.OfferAsync(scope, DhcpHarness.Discover(ClientC)));
+        Assert.Null(await harness.OfferAsync(DhcpHarness.Discover(ClientC)));
 
         int removed = 0;
         await DnsRequest.WaitUntilAsync(() => (removed += scope.RemoveExpiredLeases()) > 0, "the lease to expire");
 
         Assert.Equal(1, removed);
         Assert.Empty(scope.Leases);
-        DhcpMessage? offer = await harness.OfferAsync(scope, DhcpHarness.Discover(ClientB));
+        DhcpMessage? offer = await harness.OfferAsync(DhcpHarness.Discover(ClientB));
         Assert.Equal(IPAddress.Parse("192.0.2.10"), offer?.YourClientIpAddress);
     }
 
     /// <summary>
-    /// Records current behavior, which looks like a bug. When the pool is full, the scope leaves a
-    /// placeholder offer for the client, meant to mark a DISCOVER in progress, and never removes it.
-    /// Every DISCOVER from that client then gets nothing until the placeholder ages out of the offer
-    /// list, 60 seconds later, even when an address frees up in the meantime. Another client gets
-    /// the freed address at once.
+    /// The pool holds one address, which client A leases, so client B is turned away. Once A's
+    /// address frees, by a RELEASE or by expiry, the next client to ask gets it straight away:
+    /// B itself, another client, or B holding a reservation for that address.
     /// </summary>
-    [Fact]
-    public async Task ClientTurnedAwayFromAFullPool_GetsNoOfferOnceAnAddressFrees_RecordsCurrentBehavior()
+    [Theory]
+    [InlineData(false, ClientB, false)]
+    [InlineData(true, ClientB, false)]
+    [InlineData(false, ClientC, false)]
+    [InlineData(true, ClientC, false)]
+    [InlineData(false, ClientB, true)]
+    [InlineData(true, ClientB, true)]
+    public async Task AddressFreedInAFullPool_IsOfferedAtOnce(bool freedByExpiry, string asker, bool askerHasReservation)
     {
         await using DhcpHarness harness = new();
         Scope scope = harness.NewScope("192.0.2.10", "192.0.2.11");
         scope.Exclusions = [new Exclusion(IPAddress.Parse("192.0.2.11"), IPAddress.Parse("192.0.2.11"))];
+        if (freedByExpiry)
+        {
+            scope.LeaseTimeDays = 0;
+            scope.LeaseTimeHours = 0;
+            scope.LeaseTimeMinutes = 0;
+        }
 
-        await harness.LeaseAsync(scope, ClientA);
-        Assert.Null(await harness.OfferAsync(scope, DhcpHarness.Discover(ClientB)));
+        IPAddress address = IPAddress.Parse("192.0.2.10");
+        Assert.Equal(address, await harness.LeaseAsync(ClientA));
+        if (askerHasReservation)
+            Assert.True(scope.TryAddReservedLease(Reserved(asker, "192.0.2.10")));
 
-        scope.ReleaseLease(scope.Leases.Single().Value);
+        Assert.Null(await harness.OfferAsync(DhcpHarness.Discover(ClientB)));
+        Assert.Null(scope.GetExistingLeaseOrOffer(DhcpHarness.Discover(ClientB)));
 
-        Assert.Null(await harness.OfferAsync(scope, DhcpHarness.Discover(ClientB)));
-        DhcpMessage? offer = await harness.OfferAsync(scope, DhcpHarness.Discover(ClientC));
-        Assert.Equal(IPAddress.Parse("192.0.2.10"), offer?.YourClientIpAddress);
+        if (freedByExpiry)
+            await DnsRequest.WaitUntilAsync(() => scope.RemoveExpiredLeases() > 0, "the lease to expire");
+        else
+            Assert.Null(await harness.ExchangeAsync(DhcpHarness.Release(ClientA, address)));
+
+        Assert.Empty(scope.Leases);
+        DhcpMessage? offer = await harness.OfferAsync(DhcpHarness.Discover(asker));
+        Assert.Equal(address, offer?.YourClientIpAddress);
+        DhcpMessage? ack = await harness.ExchangeAsync(DhcpHarness.Request(asker, address));
+        Assert.Equal(DhcpMessageType.Ack, ack?.DhcpMessageType.Type);
+        Assert.Equal(askerHasReservation ? LeaseType.Reserved : LeaseType.Dynamic, scope.Leases.Single().Value.Type);
+    }
+
+    /// <summary>
+    /// A client turned away from a full pool holds nothing in the scope, so its RELEASE or DECLINE
+    /// of an address it was never given is ignored and leaves the lease holder's lease alone.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClientTurnedAwayFromAFullPool_ReleaseOrDeclineIsIgnored(bool release)
+    {
+        await using DhcpHarness harness = new();
+        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.11");
+        scope.Exclusions = [new Exclusion(IPAddress.Parse("192.0.2.11"), IPAddress.Parse("192.0.2.11"))];
+        IPAddress address = IPAddress.Parse("192.0.2.10");
+        Assert.Equal(address, await harness.LeaseAsync(ClientA));
+        Assert.Null(await harness.OfferAsync(DhcpHarness.Discover(ClientB)));
+
+        DhcpMessage message = release ? DhcpHarness.Release(ClientB, address) : DhcpHarness.Decline(ClientB, address);
+
+        Assert.Null(await harness.ExchangeAsync(message));
+        Assert.Equal(address, scope.Leases.Single().Value.Address);
     }
 
     [Fact]
@@ -205,7 +248,7 @@ public sealed class ScopeTests
         Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
         scope.LeaseTimeHours = 1;
 
-        await harness.LeaseAsync(scope, ClientA);
+        await harness.LeaseAsync(ClientA);
 
         Assert.Equal(0, scope.RemoveExpiredLeases());
         Assert.Single(scope.Leases);

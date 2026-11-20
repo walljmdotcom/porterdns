@@ -230,7 +230,7 @@ namespace DnsServerCore.Dhcp
         {
             try
             {
-                DhcpMessage response = await ProcessDhcpMessageAsync(request, remoteEP, ipPacketInformation);
+                DhcpMessage response = await ProcessDhcpMessageAsync(request, remoteEP, ipPacketInformation.Address, ipPacketInformation.Interface);
 
                 //send response
                 if (response != null)
@@ -317,7 +317,12 @@ namespace DnsServerCore.Dhcp
             }
         }
 
-        private async Task<DhcpMessage> ProcessDhcpMessageAsync(DhcpMessage request, IPEndPoint remoteEP, IPPacketInformation ipPacketInformation)
+        /// <summary>
+        /// Builds the reply to a parsed request, or returns null where the server sends nothing.
+        /// <paramref name="destinationAddress"/> and <paramref name="interfaceIndex"/> are where the
+        /// datagram arrived: its destination address and the index of the receiving interface.
+        /// </summary>
+        internal async Task<DhcpMessage> ProcessDhcpMessageAsync(DhcpMessage request, IPEndPoint remoteEP, IPAddress destinationAddress, int interfaceIndex)
         {
             if (request.OpCode != DhcpMessageOpCode.BootRequest)
                 return null;
@@ -326,7 +331,7 @@ namespace DnsServerCore.Dhcp
             {
                 case DhcpMessageType.Discover:
                     {
-                        Scope scope = FindScope(request, remoteEP.Address, ipPacketInformation);
+                        Scope scope = FindScope(request, remoteEP.Address, destinationAddress, interfaceIndex);
                         if (scope == null)
                             return null; //no scope available; do nothing
 
@@ -343,7 +348,7 @@ namespace DnsServerCore.Dhcp
                         if (offer == null)
                             return null; //no offer available, do nothing
 
-                        IPAddress serverIdentifierAddress = scope.InterfaceAddress.Equals(IPAddress.Any) ? ipPacketInformation.Address : scope.InterfaceAddress;
+                        IPAddress serverIdentifierAddress = scope.InterfaceAddress.Equals(IPAddress.Any) ? destinationAddress : scope.InterfaceAddress;
                         string reservedLeaseHostName = null;
 
                         if (!string.IsNullOrWhiteSpace(scope.DomainName))
@@ -367,11 +372,11 @@ namespace DnsServerCore.Dhcp
                 case DhcpMessageType.Request:
                     {
                         //request ip address lease or extend existing lease
-                        Scope scope = FindScope(request, remoteEP.Address, ipPacketInformation);
+                        Scope scope = FindScope(request, remoteEP.Address, destinationAddress, interfaceIndex);
                         if (scope == null)
                             return null; //no scope available; do nothing
 
-                        IPAddress serverIdentifierAddress = scope.InterfaceAddress.Equals(IPAddress.Any) ? ipPacketInformation.Address : scope.InterfaceAddress;
+                        IPAddress serverIdentifierAddress = scope.InterfaceAddress.Equals(IPAddress.Any) ? destinationAddress : scope.InterfaceAddress;
 
                         Lease leaseOffer;
 
@@ -544,11 +549,11 @@ namespace DnsServerCore.Dhcp
                         if ((request.ServerIdentifier == null) || (request.RequestedIpAddress == null))
                             return null; //client MUST include these option; do nothing
 
-                        Scope scope = FindScope(request, remoteEP.Address, ipPacketInformation);
+                        Scope scope = FindScope(request, remoteEP.Address, destinationAddress, interfaceIndex);
                         if (scope == null)
                             return null; //no scope available; do nothing
 
-                        IPAddress serverIdentifierAddress = scope.InterfaceAddress.Equals(IPAddress.Any) ? ipPacketInformation.Address : scope.InterfaceAddress;
+                        IPAddress serverIdentifierAddress = scope.InterfaceAddress.Equals(IPAddress.Any) ? destinationAddress : scope.InterfaceAddress;
 
                         if (!request.ServerIdentifier.Address.Equals(serverIdentifierAddress))
                             return null; //request not for this server; do nothing
@@ -577,11 +582,11 @@ namespace DnsServerCore.Dhcp
                         if (request.ServerIdentifier == null)
                             return null; //client MUST include this option; do nothing
 
-                        Scope scope = FindScope(request, remoteEP.Address, ipPacketInformation);
+                        Scope scope = FindScope(request, remoteEP.Address, destinationAddress, interfaceIndex);
                         if (scope == null)
                             return null; //no scope available; do nothing
 
-                        IPAddress serverIdentifierAddress = scope.InterfaceAddress.Equals(IPAddress.Any) ? ipPacketInformation.Address : scope.InterfaceAddress;
+                        IPAddress serverIdentifierAddress = scope.InterfaceAddress.Equals(IPAddress.Any) ? destinationAddress : scope.InterfaceAddress;
 
                         if (!request.ServerIdentifier.Address.Equals(serverIdentifierAddress))
                             return null; //request not for this server; do nothing
@@ -607,11 +612,11 @@ namespace DnsServerCore.Dhcp
                     {
                         //need only local config; already has ip address assigned externally/manually
 
-                        Scope scope = FindScope(request, remoteEP.Address, ipPacketInformation);
+                        Scope scope = FindScope(request, remoteEP.Address, destinationAddress, interfaceIndex);
                         if (scope == null)
                             return null; //no scope available; do nothing
 
-                        IPAddress serverIdentifierAddress = scope.InterfaceAddress.Equals(IPAddress.Any) ? ipPacketInformation.Address : scope.InterfaceAddress;
+                        IPAddress serverIdentifierAddress = scope.InterfaceAddress.Equals(IPAddress.Any) ? destinationAddress : scope.InterfaceAddress;
 
                         //log inform
                         _log.Write(remoteEP, "DHCP Server received INFORM message from " + request.GetClientFullIdentifier() + " for scope: " + scope.Name);
@@ -652,14 +657,14 @@ namespace DnsServerCore.Dhcp
             }
         }
 
-        private Scope FindScope(DhcpMessage request, IPAddress remoteAddress, IPPacketInformation ipPacketInformation)
+        private Scope FindScope(DhcpMessage request, IPAddress remoteAddress, IPAddress destinationAddress, int interfaceIndex)
         {
             if (request.RelayAgentIpAddress.Equals(IPAddress.Any))
             {
                 //no relay agent
                 if (request.ClientIpAddress.Equals(IPAddress.Any) || remoteAddress.Equals(IPAddress.Any)) //consider udp src ip too due to buggy clients
                 {
-                    if (!ipPacketInformation.Address.Equals(IPAddress.Broadcast))
+                    if (!destinationAddress.Equals(IPAddress.Broadcast))
                         return null; //message destination address must be broadcast address
 
                     //broadcast request
@@ -669,7 +674,7 @@ namespace DnsServerCore.Dhcp
                     {
                         Scope scope = entry.Value;
 
-                        if (scope.Enabled && (scope.InterfaceIndex == ipPacketInformation.Interface))
+                        if (scope.Enabled && (scope.InterfaceIndex == interfaceIndex))
                         {
                             if (scope.GetReservedLease(request) != null)
                                 return scope; //found reserved lease on this scope
@@ -1455,6 +1460,19 @@ namespace DnsServerCore.Dhcp
         {
             await LoadScopeAsync(scope, false);
             SaveScopeFile(scope);
+        }
+
+        /// <summary>
+        /// Adds a scope and enables it on the given interface without opening a socket, so it
+        /// serves only what <see cref="ProcessDhcpMessageAsync"/> is handed.
+        /// </summary>
+        internal void AddScopeWithoutListener(Scope scope, IPAddress interfaceAddress, int interfaceIndex)
+        {
+            if (!_scopes.TryAdd(scope.Name, scope))
+                throw new DhcpServerException("Scope with same name already exists.");
+
+            scope.SetInterface(interfaceAddress, interfaceIndex);
+            scope.SetEnabled(true);
         }
 
         public Scope GetScope(string name)

@@ -13,21 +13,20 @@ using DnsServerCore.Tests.Config;
 namespace DnsServerCore.Tests.Dhcp;
 
 /// <summary>
-/// A DHCP server wired to a DNS server and an auth manager, neither of them listening, with scopes
-/// that are never activated. Activating a scope binds UDP port 67, which needs root, and the
-/// server's message dispatch is private, so this drives each scope's offer and lease methods in
-/// the order the server calls them for DISCOVER and REQUEST.
+/// A DHCP server wired to a DNS server and an auth manager, none of them listening. Scopes are
+/// enabled on a made-up interface without a socket, since binding UDP port 67 needs root, and each
+/// request goes straight to the server's message processing as if it had arrived on that interface.
 /// </summary>
 internal sealed class DhcpHarness : IAsyncDisposable
 {
     public static readonly IPAddress ServerAddress = IPAddress.Parse("192.0.2.1");
     public static readonly IPAddress SubnetMask = IPAddress.Parse("255.255.255.0");
+    public const int InterfaceIndex = 7;
 
     private readonly ConfigFolder _folder;
     private readonly LogManager _log;
     private readonly AuthManager _auth;
     private readonly DhcpServer _dhcp;
-    private readonly List<Scope> _scopes = [];
 
     public DhcpHarness()
     {
@@ -40,85 +39,119 @@ internal sealed class DhcpHarness : IAsyncDisposable
 
     public DnsServer Dns { get; }
 
-    public Scope NewScope(string start, string end)
+    /// <summary>
+    /// A scope serving <see cref="InterfaceIndex"/> as <see cref="ServerAddress"/>, or, behind a
+    /// relay, a scope on no particular interface, as the server sets one up when no local address
+    /// is in its network.
+    /// </summary>
+    public Scope NewScope(string start, string end, bool behindRelay = false)
     {
-        Scope scope = new("Test", false, IPAddress.Parse(start), IPAddress.Parse(end), SubnetMask, _log, _dhcp);
-        _scopes.Add(scope);
+        Scope scope = new("Test", true, IPAddress.Parse(start), IPAddress.Parse(end), SubnetMask, _log, _dhcp);
+        if (behindRelay)
+            _dhcp.AddScopeWithoutListener(scope, IPAddress.Any, -1);
+        else
+            _dhcp.AddScopeWithoutListener(scope, ServerAddress, InterfaceIndex);
+
         return scope;
     }
 
-    public static DhcpMessage Discover(string mac, string? hostName = null, string? requested = null) =>
-        Client(DhcpMessageType.Discover, mac, hostName, requested, serverIdentifier: null);
-
-    /// <summary>A REQUEST in the selecting state, which accepts the offer of the address.</summary>
-    public static DhcpMessage Request(string mac, IPAddress address, string? hostName = null) =>
-        Client(DhcpMessageType.Request, mac, hostName, address.ToString(), ServerAddress);
-
-    /// <summary>The OFFER for a DISCOVER, or null where the server sends nothing.</summary>
-    public async Task<DhcpMessage?> OfferAsync(Scope scope, DhcpMessage discover)
+    /// <summary>
+    /// The reply the server builds, after checking it serializes, or null where it sends nothing.
+    /// The request arrives the way a client sends it: relayed to the server when it has a relay
+    /// agent address, unicast from its own address when it has one, and broadcast otherwise.
+    /// </summary>
+    public async Task<DhcpMessage?> ReplyAsync(DhcpMessage request, int interfaceIndex = InterfaceIndex)
     {
-        Lease? offer = await scope.GetOfferAsync(discover);
+        (IPEndPoint remote, IPAddress destination) = request switch
+        {
+            _ when !request.RelayAgentIpAddress.Equals(IPAddress.Any) => (new IPEndPoint(request.RelayAgentIpAddress, 67), ServerAddress),
+            _ when !request.ClientIpAddress.Equals(IPAddress.Any) => (new IPEndPoint(request.ClientIpAddress, 68), ServerAddress),
+            _ => (new IPEndPoint(IPAddress.Any, 68), IPAddress.Broadcast),
+        };
+
+        DhcpMessage? reply = await _dhcp.ProcessDhcpMessageAsync(request, remote, destination, interfaceIndex);
+        if (reply is not null)
+        {
+            using MemoryStream stream = new();
+            reply.WriteTo(stream);
+        }
+
+        return reply;
+    }
+
+    /// <summary>The reply as the client reads it off the wire, or null where the server sends nothing.</summary>
+    public async Task<DhcpMessage?> ExchangeAsync(DhcpMessage request, int interfaceIndex = InterfaceIndex) =>
+        await ReplyAsync(request, interfaceIndex) is { } reply ? RoundTrip(reply) : null;
+
+    /// <summary>The OFFER for a DISCOVER, or null where the server offers nothing.</summary>
+    public async Task<DhcpMessage?> OfferAsync(DhcpMessage discover) =>
+        await ExchangeAsync(discover) is { } reply && reply.DhcpMessageType.Type == DhcpMessageType.Offer ? reply : null;
+
+    /// <summary>DISCOVER then REQUEST for the offered address, returning the address the ACK leases.</summary>
+    public async Task<IPAddress?> LeaseAsync(string mac, string? hostName = null)
+    {
+        DhcpMessage? offer = await OfferAsync(Discover(mac, hostName));
         if (offer is null)
             return null;
 
-        List<DhcpOption> options = await scope.GetOptionsAsync(discover, ServerAddress, ReservedHostName(scope, discover), Dns);
-        return RoundTrip(DhcpMessage.CreateReply(discover, offer.Address, ServerAddress, null, null, options));
+        DhcpMessage? ack = await ExchangeAsync(Request(mac, offer.YourClientIpAddress, hostName));
+        return ack?.DhcpMessageType.Type == DhcpMessageType.Ack ? ack.YourClientIpAddress : null;
     }
+
+    public static DhcpMessage Discover(string mac, string? hostName = null, string? requested = null, IEnumerable<DhcpOption>? options = null) =>
+        Client(DhcpMessageType.Discover, mac, [.. HostName(hostName), .. Requested(requested), .. options ?? []]);
+
+    /// <summary>A REQUEST in the selecting state, which accepts this server's offer of the address.</summary>
+    public static DhcpMessage Request(string mac, IPAddress address, string? hostName = null, IEnumerable<DhcpOption>? options = null) =>
+        Client(
+            DhcpMessageType.Request,
+            mac,
+            [.. HostName(hostName), new RequestedIpAddressOption(address), new ServerIdentifierOption(ServerAddress), .. options ?? []]
+        );
+
+    public static DhcpMessage Release(string mac, IPAddress address) =>
+        Client(DhcpMessageType.Release, mac, [new ServerIdentifierOption(ServerAddress)], clientAddress: address);
+
+    public static DhcpMessage Decline(string mac, IPAddress address) =>
+        Client(DhcpMessageType.Decline, mac, [new RequestedIpAddressOption(address), new ServerIdentifierOption(ServerAddress)]);
 
     /// <summary>
-    /// The ACK for a REQUEST that accepts an offer, or null where the server would send nothing or
-    /// a NAK. The lease host name follows the server's rules: a reserved lease's name first, then
-    /// the client FQDN the reply carries, then the client's host name option.
+    /// A client message carrying the message type, then <paramref name="options"/>, as it reads off
+    /// the wire. The broadcast flag is set and the transaction ID is fixed.
     /// </summary>
-    public async Task<DhcpMessage?> AckAsync(Scope scope, DhcpMessage request)
+    public static DhcpMessage Client(
+        DhcpMessageType type,
+        string mac,
+        IEnumerable<DhcpOption> options,
+        IPAddress? clientAddress = null,
+        IPAddress? relayAgent = null,
+        string? serverHostName = null,
+        string? bootFileName = null
+    )
     {
-        Lease? lease = scope.GetExistingLeaseOrOffer(request);
-        if (lease is null || request.RequestedIpAddress is null || !request.RequestedIpAddress.Address.Equals(lease.Address))
-            return null;
+        DhcpMessage message = new(
+            DhcpMessageOpCode.BootRequest,
+            DhcpMessageHardwareAddressType.Ethernet,
+            [1, 2, 3, 4],
+            [0, 0],
+            DhcpMessageFlags.Broadcast,
+            clientAddress ?? IPAddress.Any,
+            IPAddress.Any,
+            IPAddress.Any,
+            relayAgent ?? IPAddress.Any,
+            Lease.ParseHardwareAddress(mac),
+            serverHostName,
+            bootFileName,
+            [new DhcpMessageTypeOption(type), .. options, DhcpOption.CreateEndOption()]
+        );
 
-        string? reservedHostName = ReservedHostName(scope, request);
-        List<DhcpOption> options = await scope.GetOptionsAsync(request, ServerAddress, reservedHostName, Dns);
-
-        if (string.IsNullOrWhiteSpace(scope.DomainName))
-        {
-            lease.SetHostName(request.HostName?.HostName);
-        }
-        else
-        {
-            string? domain = null;
-            if (!string.IsNullOrWhiteSpace(reservedHostName))
-                domain = DhcpServer.GetSanitizedHostName(reservedHostName) + "." + scope.DomainName;
-            else if (options.OfType<ClientFullyQualifiedDomainNameOption>().FirstOrDefault() is { } fqdn)
-                domain = fqdn.DomainName;
-            else if (!string.IsNullOrWhiteSpace(request.HostName?.HostName))
-                domain = DhcpServer.GetSanitizedHostName(request.HostName.HostName) + "." + scope.DomainName;
-
-            if (!string.IsNullOrWhiteSpace(domain))
-                lease.SetHostName(domain);
-        }
-
-        scope.CommitLease(lease);
-        return RoundTrip(DhcpMessage.CreateReply(request, lease.Address, ServerAddress, null, null, options));
-    }
-
-    /// <summary>DISCOVER then REQUEST for the offered address, returning the leased address.</summary>
-    public async Task<IPAddress?> LeaseAsync(Scope scope, string mac, string? hostName = null)
-    {
-        DhcpMessage? offer = await OfferAsync(scope, Discover(mac, hostName));
-        if (offer is null)
-            return null;
-
-        DhcpMessage? ack = await AckAsync(scope, Request(mac, offer.YourClientIpAddress, hostName));
-        return ack?.YourClientIpAddress;
+        return RoundTrip(message);
     }
 
     public static T OptionOf<T>(DhcpMessage message) where T : DhcpOption => message.Options.OfType<T>().Single();
 
     public async ValueTask DisposeAsync()
     {
-        foreach (Scope scope in _scopes)
-            scope.Dispose();
-
         _dhcp.Dispose();
         _auth.Dispose();
         await Dns.DisposeAsync();
@@ -126,44 +159,11 @@ internal sealed class DhcpHarness : IAsyncDisposable
         _folder.Dispose();
     }
 
-    private static string? ReservedHostName(Scope scope, DhcpMessage request) =>
-        string.IsNullOrWhiteSpace(scope.DomainName) ? null : scope.GetReservedLease(request)?.HostName;
+    private static IEnumerable<DhcpOption> HostName(string? hostName) =>
+        hostName is null ? [] : [new HostNameOption(hostName)];
 
-    private static DhcpMessage Client(
-        DhcpMessageType type,
-        string mac,
-        string? hostName,
-        string? requested,
-        IPAddress? serverIdentifier
-    )
-    {
-        List<DhcpOption> options = [new DhcpMessageTypeOption(type)];
-        if (hostName is not null)
-            options.Add(new HostNameOption(hostName));
-        if (requested is not null)
-            options.Add(new RequestedIpAddressOption(IPAddress.Parse(requested)));
-        if (serverIdentifier is not null)
-            options.Add(new ServerIdentifierOption(serverIdentifier));
-        options.Add(DhcpOption.CreateEndOption());
-
-        DhcpMessage message = new(
-            DhcpMessageOpCode.BootRequest,
-            DhcpMessageHardwareAddressType.Ethernet,
-            [1, 2, 3, 4],
-            [0, 0],
-            DhcpMessageFlags.Broadcast,
-            IPAddress.Any,
-            IPAddress.Any,
-            IPAddress.Any,
-            IPAddress.Any,
-            Lease.ParseHardwareAddress(mac),
-            null,
-            null,
-            options
-        );
-
-        return RoundTrip(message);
-    }
+    private static IEnumerable<DhcpOption> Requested(string? address) =>
+        address is null ? [] : [new RequestedIpAddressOption(IPAddress.Parse(address))];
 
     /// <summary>Writes the message to bytes and parses it back, as it would cross the wire.</summary>
     private static DhcpMessage RoundTrip(DhcpMessage message)
