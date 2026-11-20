@@ -246,6 +246,50 @@ public sealed class RecordEditTests
         Assert.Equal(86400u, loadedInfo.ExpiryTtl);
     }
 
+    /// <summary>
+    /// The zone file holds a comment as UTF-8 behind a one-byte length, so the limit is 255 bytes. A limit in
+    /// characters let a comment of multibyte characters in, and then every save of its zone failed.
+    /// </summary>
+    [Theory]
+    [InlineData(255, "a", true)]
+    [InlineData(256, "a", false)]
+    [InlineData(127, "é", true)]
+    [InlineData(128, "é", false)]
+    [InlineData(200, "é", false)]
+    [InlineData(63, "😀", true)]
+    [InlineData(64, "😀", false)]
+    [InlineData(1, "a", true)]
+    public async Task Comments_AreLimitedTo255Utf8Bytes_SoEveryAcceptedOneSaves(int repeat, string unit, bool accepted)
+    {
+        using ConfigFolder folder = new();
+        await using LogManager log = new(false, folder.Path);
+        await using DnsServer server = ServerConfigCompatibilityTests.NewServer(folder, log);
+        server.AuthZoneManager.CreatePrimaryZone(Zone, false);
+        string comment = string.Concat(Enumerable.Repeat(unit, repeat));
+
+        DnsResourceRecord record = ARecord("192.0.2.1");
+        GenericRecordInfo info = record.GetAuthGenericRecordInfo();
+        if (!accepted)
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => info.Comments = comment);
+            return;
+        }
+
+        info.Comments = comment;
+        server.AuthZoneManager.SetRecord(Zone, record);
+        using MemoryStream saved = new();
+        server.AuthZoneManager.WriteZoneTo(Zone, saved);
+
+        using ConfigFolder otherFolder = new();
+        await using LogManager otherLog = new(false, otherFolder.Path);
+        await using DnsServer other = ServerConfigCompatibilityTests.NewServer(otherFolder, otherLog);
+        saved.Position = 0;
+        other.AuthZoneManager.LoadZoneFrom(saved, DateTime.UtcNow);
+
+        DnsResourceRecord loaded = Assert.Single(other.AuthZoneManager.GetRecords(Zone, Name, DnsResourceRecordType.A));
+        Assert.Equal(comment, loaded.GetAuthGenericRecordInfo().Comments);
+    }
+
     [Fact]
     public async Task RecordWithExpiryTtl_IsDeletedOnceItExpires_AndOthersStay()
     {
