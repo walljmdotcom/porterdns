@@ -6,7 +6,7 @@ PorterDNS is a personal fork of Technitium DNS Server. The TechnitiumLibrary pro
 dotnet build DnsServer.sln -c Release
 ```
 
-The solution builds the five DNS apps PorterDNS uses: AdvancedBlockingApp, AdvancedForwardingApp, AutoPtrApp, DnsRebindingProtectionApp, and QueryLogsSqliteApp. The other projects under `Apps/` are not in the solution and do not build.
+The solution builds the five DNS apps PorterDNS uses: AdvancedBlockingApp, AdvancedForwardingApp, AutoPtrApp, DnsRebindingProtectionApp, and QueryLogsSqliteApp.
 
 The tests in `DnsServerCore.Tests/` run from the repo root, where `global.json` switches `dotnet test` to Microsoft.Testing.Platform:
 

@@ -59,7 +59,7 @@ Upstream fixes to these are skipped, because PorterDNS removed them or doesn't b
 - The app store and app auto-update.
 - The server update check.
 - Pre-v14 config migration.
-- The apps under `Apps/` that are not in the solution.
+- The 22 apps PorterDNS deleted: every upstream app except AdvancedBlockingApp, AdvancedForwardingApp, AutoPtrApp, DnsRebindingProtectionApp, and QueryLogsSqliteApp.
 
 Add each feature here as its removal lands. A feature that moves into PorterDNS's own code, such as AdvancedBlockingApp moving into the core, doesn't go here: its upstream security fixes still apply and get ported by hand into the new code.
 
