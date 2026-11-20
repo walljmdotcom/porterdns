@@ -9,7 +9,6 @@ The goal is a pared-down server for one home network, with an HTTP API and web c
 - [What stays](#what-stays)
 - [Decisions](#decisions)
 - [Phases](#phases)
-- [Open questions](#open-questions)
 
 ## What stays
 
@@ -18,7 +17,7 @@ The goal is a pared-down server for one home network, with an HTTP API and web c
 - DHCP (`DnsServerCore/Dhcp/`), with full scope, lease, and reservation management in the new console.
 - Primary, secondary, and stub zones.
 - Sign-in through OIDC single sign-on to Keycloak, which upstream already supports, plus a local admin account for when Keycloak is down.
-- The DNS apps AdvancedForwardingApp, AutoPtrApp, and DnsRebindingProtectionApp, built from source in the solution.
+- What the DNS apps AdvancedForwardingApp, AutoPtrApp, and DnsRebindingProtectionApp do, moved into the core in phase 8.
 
 ## Decisions
 
@@ -28,7 +27,9 @@ Settled by Boss.
 - **The console is plain JavaScript with no build step**: ES modules and hand-written CSS, no framework, no bundler, no third-party packages. [mockups/console/](mockups/console/) sets the design.
 - **Blocking moves into the core.** AdvancedBlockingApp's model (groups, per-device mapping, block lists, allowed and blocked domains, regex rules, adblock format) becomes a server feature with its own API. The built-in blocking and the separate Allowed and Blocked lists go away.
 - **Query logging moves into the core.** SQLite logging becomes built in, and QueryLogsSqliteApp goes away.
-- **Devices are identified by MAC from the host's ARP table**, named from reverse DNS until renamed in the console. DHCP leases add names when Porter runs DHCP.
+- **Devices are identified by MAC from the host's ARP table**, named from reverse DNS until renamed in the console. Porter runs with host networking on the main segment, so ARP sees its devices; devices behind another router show by IP only. DHCP leases add MACs and names when Porter runs DHCP.
+- **The kept apps move into the core.** AdvancedForwardingApp, AutoPtrApp, and DnsRebindingProtectionApp become server features with their own API and console settings, as blocking and query logging do. With them in the core and every other app deleted, nothing uses the DNS app system, so it goes in phase 9.
+- **PorterDNS replaces the Technitium container on core.home** once phase 9 is done. The cutover and how production's config moves over get planned then.
 - **Upstream's per-section permissions stay.** In the new API, as in the old, users and groups get view, modify, and delete on each section, plus grants per zone. A token carries its own permission set, checked at each use against its maker's current permissions, so it never exceeds them.
 - **The Prometheus metrics endpoint moves to `/api/v1/metrics`** with the same metric names and format. Boss changes the scrape path in core-services, and that change reaches production before phase 9 does.
 - **The old editor's automatic PTR option stays.** Adding or changing an A or AAAA record with `ptr: true` writes its PTR record, making the reverse zone when none covers the address, as the old API does. [docs/api.md](docs/api.md#zones) has the permission rule.
@@ -46,13 +47,7 @@ Settled by Boss.
    - Don't carry over these defects, which the tests in `DnsServerCore.Tests/Blocking/` pin as current behavior. Update those tests when the new code fixes them. The app's Adblock parser keeps the line's case, so `||Ads.Example^` never matches. `||*.name^` is stored with the `*` label and never matches, in both parsers. `||^` blocks the root name, in both parsers. In a built-in allow list, an `@@||x^` line blocks `x`. The app throws on any request with a local end point when its config has no `localEndPointGroupMap`. The app's regex lists keep trailing whitespace in the pattern. From `EndToEnd/`: a blocked answer sets the RA flag to the opposite of the TXT blocking report setting, pausing blocking doesn't pause the app, and the built-in allowed zone overrides the app's blocks for every client.
 7. **Query log and statistics in the core.** Each blocked query records the list and rule that matched. Add per-device and per-domain counts, answer-code counts, and a live stream. Statistics are kept in 15-minute buckets. Filters cover time, device, domain, result, type, answer code, and protocol. Also new: hiding device addresses in history (stored hashed), and shipping the server log to Loki. Then build the Queries page, the Overview, and the Logging section of Settings.
    - Coverage gaps to close first: statistics queries (`StatsManager` 27%, every per-period query untested) and query logging, since QueryLogsSqliteApp has no tests.
-8. **Forwarders.** Each forwarder gets its own protocol and a health check, with presets for well-known resolvers, and an explicit switch to resolve from the root servers instead. Then build the Forwarders section of Settings.
+8. **Forwarders and the kept apps.** Each forwarder gets its own protocol and a health check, with presets for well-known resolvers, and an explicit switch to resolve from the root servers instead. AdvancedForwardingApp's rules, forwarders chosen per domain and by the client's network, become part of this. Then build the Forwarders section of Settings.
+   - AutoPtrApp and DnsRebindingProtectionApp move into the core with their own settings. AutoPtr makes up PTR answers from the address, turned on today by an APP record in a reverse zone, so zone files holding those APP records (production's may) must still load and answer the same. Rebinding protection drops answers that point into private networks for names outside the private domains. Test each against the app's current behavior before porting it.
    - Coverage gaps to close first: conditional forwarding (`ConditionalForwarderResolveAsync` and both forwarder resolve paths are untested), and resolution from the root servers. The root hints come from `named.root` beside the library and are always queried on port 53, so a fake root can't be set up without a production change.
-9. **Remove what the new design replaced.** The old API, the old console (`DnsServerCore/www/`), `APIDOCS.md`, the built-in blocking (`BlockedZoneManager`, `BlockListZoneManager`, `AllowedZoneManager`), AdvancedBlockingApp, and QueryLogsSqliteApp. Add the old API, the old console, and `APIDOCS.md` to the skip list in UPSTREAM.md. Don't skip-list the built-in blocking, AdvancedBlockingApp, or QueryLogsSqliteApp: their upstream security fixes still apply, ported by hand into the core code. Removing the old API removes `/api/dashboard/metrics/text`, so this phase ships to production only after Boss has moved Grafana's scrape to `/api/v1/metrics`.
-
-## Open questions
-
-- **Deploying the remaining apps.** With the store gone, the three kept apps need another way onto the server: bundle them in the image and install them on first start, or keep manual zip upload. Upload works from the System page or by script with a `pt_` token holding `apps: delete`. A zip holding only the app's `.dll` installs as "no DNS app": it also needs the app's `.deps.json` and `TechnitiumLibrary.IO.dll`, which matters if the image bundles them. Updating an app keeps its `dnsApp.config`.
-- **Unbuilt apps under `Apps/`.** The 22 projects outside the solution don't build. Delete them, or keep them as reference.
-- **Where Porter runs on the network.** ARP only sees devices on the same network segment, so a container needs host networking for MAC discovery, and devices behind another router show up by IP only. If Porter takes over DHCP, leases cover this instead.
-- **Replacing production.** Whether PorterDNS eventually replaces the Technitium container on core.home, and how its config moves over. PorterDNS reads only the split config format that Technitium v14 and later write, which production on v15.6.2 already uses.
+9. **Remove what the new design replaced.** The old API, the old console (`DnsServerCore/www/`), `APIDOCS.md`, the built-in blocking (`BlockedZoneManager`, `BlockListZoneManager`, `AllowedZoneManager`), the five remaining app projects, and the DNS app system: its manager, the apps API and the System page's apps tab, and the app interfaces. Add the old API, the old console, `APIDOCS.md`, and the app system to the skip list in UPSTREAM.md. Don't skip-list the built-in blocking or the five apps: their upstream security fixes still apply, ported by hand into the core code. Removing the old API removes `/api/dashboard/metrics/text`, so this phase ships to production only after Boss has moved Grafana's scrape to `/api/v1/metrics`.
