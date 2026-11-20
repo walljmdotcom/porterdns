@@ -241,6 +241,60 @@ public sealed class ScopeTests
         Assert.Equal(address, scope.Leases.Single().Value.Address);
     }
 
+    /// <summary>
+    /// While a client's DISCOVER is still looking for an address, its placeholder offer has none.
+    /// A RELEASE, DECLINE, or renewing REQUEST from the same client arriving then looks past the
+    /// placeholder to the client's lease, if it has one, and the DISCOVER still gets its offer. The
+    /// client with a lease holds a reserved one whose reservation was removed, which is how a
+    /// DISCOVER comes to search while the client still has a lease.
+    /// </summary>
+    [Theory]
+    [InlineData((byte)DhcpMessageType.Release, false, null)]
+    [InlineData((byte)DhcpMessageType.Release, true, null)]
+    [InlineData((byte)DhcpMessageType.Decline, false, null)]
+    [InlineData((byte)DhcpMessageType.Decline, true, null)]
+    [InlineData((byte)DhcpMessageType.Request, false, (byte)DhcpMessageType.Nak)]
+    [InlineData((byte)DhcpMessageType.Request, true, (byte)DhcpMessageType.Nak)]
+    public async Task MessageRacingTheClientsDiscover_SeesPastItsPlaceholderOffer(byte type, bool holdsLease, byte? expected)
+    {
+        await using DhcpHarness harness = new();
+        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
+        IPAddress address = IPAddress.Parse(holdsLease ? "192.0.2.15" : "192.0.2.12");
+        if (holdsLease)
+        {
+            Assert.True(scope.TryAddReservedLease(Reserved(ClientA, "192.0.2.15")));
+            Assert.Equal(address, await harness.LeaseAsync(ClientA));
+            Assert.True(scope.TryRemoveReservedLease(ClientA));
+        }
+
+        TaskCompletionSource searching = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        scope.OfferAddressSearchStarting = () =>
+        {
+            searching.TrySetResult();
+            return resume.Task;
+        };
+        Task<DhcpMessage?> discover = harness.ReplyAsync(DhcpHarness.Discover(ClientA));
+        await searching.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.Equal(holdsLease ? address : null, scope.GetExistingLeaseOrOffer(DhcpHarness.Discover(ClientA))?.Address);
+        DhcpMessage message = (DhcpMessageType)type switch
+        {
+            DhcpMessageType.Release => DhcpHarness.Release(ClientA, address),
+            DhcpMessageType.Decline => DhcpHarness.Decline(ClientA, address),
+            _ => DhcpHarness.Client(DhcpMessageType.Request, ClientA, [], clientAddress: address),
+        };
+        DhcpMessage? reply = await harness.ExchangeAsync(message);
+
+        Assert.Equal(expected, (byte?)reply?.DhcpMessageType.Type);
+        Assert.Empty(scope.Leases);
+
+        resume.SetResult();
+        DhcpMessage? offer = await discover.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal(DhcpMessageType.Offer, offer?.DhcpMessageType.Type);
+        Assert.Equal(offer?.YourClientIpAddress, scope.GetExistingLeaseOrOffer(DhcpHarness.Discover(ClientA))?.Address);
+    }
+
     [Fact]
     public async Task LeaseThatHasNotExpired_IsNotRemoved()
     {

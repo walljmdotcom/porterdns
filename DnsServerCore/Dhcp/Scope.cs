@@ -1045,6 +1045,9 @@ namespace DnsServerCore.Dhcp
 
         private async Task<IPAddress> FindOfferAddressAsync(DhcpMessage request)
         {
+            if (OfferAddressSearchStarting is not null)
+                await OfferAddressSearchStarting();
+
             //find offer ip address
             IPAddress offerAddress = null;
 
@@ -1114,8 +1117,8 @@ namespace DnsServerCore.Dhcp
         {
             ClientIdentifierOption clientIdentifier = request.GetClientIdentifier(_ignoreClientIdentifierOption);
 
-            //check for lease offer first since it may have a different IP address to offer
-            if (_offers.TryGetValue(clientIdentifier, out Lease existingOffer))
+            //check for lease offer first since it may have a different IP address to offer; a placeholder has no address yet
+            if (_offers.TryGetValue(clientIdentifier, out Lease existingOffer) && (existingOffer.Type != LeaseType.None))
                 return existingOffer;
 
             if (_leases.TryGetValue(clientIdentifier, out Lease existingLease))
@@ -2267,6 +2270,12 @@ namespace DnsServerCore.Dhcp
 
         internal DateTime LastModified
         { get { return _lastModified; } }
+
+        /// <summary>
+        /// Awaited before the search for an address to offer, while the client's placeholder offer
+        /// is in place. Tests set it to hold a DISCOVER at that point.
+        /// </summary>
+        internal Func<Task> OfferAddressSearchStarting { get; set; }
 
         #endregion
 
