@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Threading.Tasks;
 using DnsServerCore.Tests.Auth;
 using DnsServerCore.Tests.Blocking;
@@ -19,6 +20,8 @@ public sealed class FormerAddressTests
 {
     // Long enough for a loaded machine to see the old port answer, short enough to watch it close.
     private static readonly TimeSpan Window = TimeSpan.FromSeconds(20);
+
+    private static readonly TimeSpan RestartTimeout = TimeSpan.FromSeconds(60);
 
     /// <summary>Moves the console to a port. False means the server refused the port before trying it.</summary>
     private delegate Task<bool> Mover(WebServiceHarness web, int port);
@@ -67,11 +70,12 @@ public sealed class FormerAddressTests
         int oldPort = web.BaseAddress.Port;
         int newPort = await MoveAsync(web, move);
 
-        await DnsRequest.WaitUntilAsync(() => AnswersAsync(oldPort), "the old port to answer after the move", Window);
+        Assert.True(web.WebService.IsWebServicePort(oldPort), "The console kept no listener at the old port.");
+        Assert.True(await AnswersAsync(oldPort), "The old port didn't answer inside the window.");
         Assert.Equal(newPort, web.WebService.WebServiceHttpPort);
 
         await DnsRequest.WaitUntilAsync(
-            async () => !await AnswersAsync(oldPort),
+            async () => !web.WebService.IsWebServicePort(oldPort) && !await AnswersAsync(oldPort),
             "the old port to close",
             Window + TimeSpan.FromSeconds(30)
         );
@@ -79,8 +83,9 @@ public sealed class FormerAddressTests
     }
 
     /// <summary>
-    /// Moves the console to a free port and waits until it answers there. Another test can take the port between the
-    /// check and the bind, and then the server refuses it or goes back to the old one, so a few ports are tried.
+    /// Moves the console to a free port and waits for the restart that follows, which also starts the listener at
+    /// the old port. Another test can take the port between the check and the bind, and then the server refuses it or
+    /// goes back to the old one, so a few ports are tried.
     /// </summary>
     /// <returns>The new port.</returns>
     private static async Task<int> MoveAsync(WebServiceHarness web, Mover move)
@@ -88,27 +93,28 @@ public sealed class FormerAddressTests
         for (int attempt = 1; ; attempt++)
         {
             int newPort = LoopbackPorts.Free();
-            bool answered = false;
+            bool moved = false;
 
             if (await move(web, newPort))
             {
-                await DnsRequest.WaitUntilAsync(
-                    async () => (answered = await AnswersAsync(newPort))
-                        || (web.WebService.WebServiceHttpPort != newPort),
-                    "the new port to answer, or the server to go back to the old one",
-                    TimeSpan.FromSeconds(60)
-                );
+                await web.WebService.LastRestart.WaitAsync(RestartTimeout, TestContext.Current.CancellationToken);
+                moved = (web.WebService.WebServiceHttpPort == newPort) && await AnswersAsync(newPort);
             }
 
-            if (answered || (attempt == 3))
+            if (moved || (attempt == 3))
             {
-                Assert.True(answered, "The console never bound a new port.");
+                Assert.True(moved, "The console never bound a new port.");
                 return newPort;
             }
         }
     }
 
     /// <summary>Whether the console answers its login page's first call on this loopback port.</summary>
+    /// <remarks>
+    /// A listener closing while it is asked resets the connection, which SocketsHttpHandler can throw as a bare
+    /// SocketException instead of an HttpRequestException, and an overloaded one can miss the client's timeout. Each
+    /// means the port didn't answer.
+    /// </remarks>
     private static async Task<bool> AnswersAsync(int port)
     {
         using HttpClient client = new() { Timeout = TimeSpan.FromSeconds(5) };
@@ -121,7 +127,8 @@ public sealed class FormerAddressTests
             );
             return response.StatusCode == HttpStatusCode.OK;
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or SocketException
+            || ((ex is TaskCanceledException) && !TestContext.Current.CancellationToken.IsCancellationRequested))
         {
             return false;
         }
