@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -5,6 +6,7 @@ using System.Threading.Tasks;
 using DnsServerCore.Dhcp;
 using DnsServerCore.Dhcp.Options;
 using DnsServerCore.Dns.ResourceRecords;
+using DnsServerCore.Tests.Blocking;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
 using Xunit;
@@ -253,7 +255,7 @@ public sealed class DhcpServerTests
 
     /// <summary>
     /// A DECLINE, sent when the client finds its address already in use, ends the lease only when
-    /// it names this server and the address the client was given.
+    /// it names this server and the address the client was given, and only then holds the address.
     /// </summary>
     [Theory]
     [InlineData("192.0.2.10", "192.0.2.1", true)]
@@ -277,6 +279,75 @@ public sealed class DhcpServerTests
 
         Assert.Null(reply);
         Assert.Equal(removed, scope.Leases.Count == 0);
+        Assert.Equal(removed, scope.DeclinedAddresses.Count == 1);
+    }
+
+    /// <summary>
+    /// A DECLINE ends the client's offer or lease and keeps the address out of the pool for a day,
+    /// so the next DISCOVER asking for it, from that client or another, is offered another address.
+    /// </summary>
+    [Theory]
+    [InlineData(true, ClientA)]
+    [InlineData(true, ClientB)]
+    [InlineData(false, ClientA)]
+    [InlineData(false, ClientB)]
+    public async Task Decline_KeepsTheAddressOutOfThePool(bool leased, string nextClient)
+    {
+        await using DhcpHarness harness = new();
+        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
+        if (leased)
+            Assert.Equal(First, await harness.LeaseAsync(ClientA));
+        else
+            Assert.Equal(First, (await harness.OfferAsync(DhcpHarness.Discover(ClientA)))?.YourClientIpAddress);
+
+        Assert.Null(await harness.ExchangeAsync(DhcpHarness.Decline(ClientA, First)));
+
+        Assert.Empty(scope.Leases);
+        Assert.Null(scope.GetExistingLeaseOrOffer(DhcpHarness.Discover(ClientA)));
+        KeyValuePair<IPAddress, DateTime> declined = Assert.Single(scope.DeclinedAddresses);
+        Assert.Equal(First, declined.Key);
+        Assert.InRange(declined.Value, DateTime.UtcNow.AddHours(23), DateTime.UtcNow.AddDays(1));
+        DhcpMessage? offer = await harness.OfferAsync(DhcpHarness.Discover(nextClient, requested: "192.0.2.10"));
+        Assert.Equal(IPAddress.Parse("192.0.2.11"), offer?.YourClientIpAddress);
+    }
+
+    /// <summary>
+    /// A declined address comes back to the pool when its probation ends, or at once when an admin
+    /// clears it. Until then a pool with no other address turns clients away.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeclinedAddress_ReturnsWhenItsProbationEndsOrAnAdminClearsIt(bool byAdmin)
+    {
+        await using DhcpHarness harness = new();
+        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.11");
+        scope.Exclusions = [new Exclusion(IPAddress.Parse("192.0.2.11"), IPAddress.Parse("192.0.2.11"))];
+        if (!byAdmin)
+            scope.DeclineProbation = TimeSpan.FromSeconds(2);
+
+        Assert.Equal(First, await harness.LeaseAsync(ClientA));
+        Assert.Null(await harness.ExchangeAsync(DhcpHarness.Decline(ClientA, First)));
+        Assert.Null(await harness.OfferAsync(DhcpHarness.Discover(ClientB)));
+
+        if (byAdmin)
+        {
+            Assert.True(scope.TryRemoveDeclinedAddress(First));
+        }
+        else
+        {
+            await DnsRequest.WaitUntilAsync(
+                () =>
+                {
+                    scope.RemoveExpiredDeclines();
+                    return scope.DeclinedAddresses.Count == 0;
+                },
+                "the declined address's probation to end"
+            );
+        }
+
+        Assert.Empty(scope.DeclinedAddresses);
+        Assert.Equal(First, (await harness.OfferAsync(DhcpHarness.Discover(ClientB)))?.YourClientIpAddress);
     }
 
     [Fact]

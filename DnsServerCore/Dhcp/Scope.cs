@@ -98,6 +98,7 @@ namespace DnsServerCore.Dhcp
         //internal parameters
         const int OFFER_EXPIRY_SECONDS = 60; //1 mins offer expiry
         readonly ConcurrentDictionary<ClientIdentifierOption, Lease> _offers = new ConcurrentDictionary<ClientIdentifierOption, Lease>();
+        readonly ConcurrentDictionary<IPAddress, DateTime> _declinedAddresses = new ConcurrentDictionary<IPAddress, DateTime>(); //address and the time it returns to the pool
         IPAddress _lastAddressOffered;
         readonly SemaphoreSlim _lastAddressOfferedLock = new SemaphoreSlim(1, 1);
         IPAddress _interfaceAddress;
@@ -508,6 +509,9 @@ namespace DnsServerCore.Dhcp
                 if (address.Equals(offer.Value.Address))
                     return AddressStatus.FALSE;
             }
+
+            if (_declinedAddresses.TryGetValue(address, out DateTime declinedUntil) && (DateTime.UtcNow < declinedUntil))
+                return AddressStatus.FALSE;
 
             if (_pingCheckEnabled)
             {
@@ -1387,6 +1391,18 @@ namespace DnsServerCore.Dhcp
             _lastModified = DateTime.UtcNow;
         }
 
+        /// <summary>
+        /// Ends the client's offer or lease and keeps its address out of the pool for
+        /// <see cref="DeclineProbation"/>, since another host is using it.
+        /// </summary>
+        internal void DeclineLease(Lease lease)
+        {
+            if (!_offers.TryRemove(new KeyValuePair<ClientIdentifierOption, Lease>(lease.ClientIdentifier, lease)))
+                ReleaseLease(lease);
+
+            _declinedAddresses[lease.Address] = DateTime.UtcNow + DeclineProbation;
+        }
+
         internal void ReleaseLease(Lease lease)
         {
             _leases.TryRemove(lease.ClientIdentifier, out _);
@@ -1411,6 +1427,23 @@ namespace DnsServerCore.Dhcp
         {
             _interfaceAddress = interfaceAddress;
             _interfaceIndex = interfaceIndex;
+        }
+
+        internal void RemoveExpiredDeclines()
+        {
+            DateTime utcNow = DateTime.UtcNow;
+
+            foreach (KeyValuePair<IPAddress, DateTime> declined in _declinedAddresses)
+            {
+                if (utcNow >= declined.Value)
+                    _declinedAddresses.TryRemove(declined);
+            }
+        }
+
+        /// <summary>Returns a declined address to the pool before its probation ends.</summary>
+        internal bool TryRemoveDeclinedAddress(IPAddress address)
+        {
+            return _declinedAddresses.TryRemove(address, out _);
         }
 
         internal void RemoveExpiredOffers()
@@ -2276,6 +2309,16 @@ namespace DnsServerCore.Dhcp
         /// is in place. Tests set it to hold a DISCOVER at that point.
         /// </summary>
         internal Func<Task> OfferAddressSearchStarting { get; set; }
+
+        /// <summary>
+        /// Addresses clients declined because another host was using them, each with the time it
+        /// returns to the pool. Kept in memory only, so a restart returns them all.
+        /// </summary>
+        internal IReadOnlyDictionary<IPAddress, DateTime> DeclinedAddresses
+        { get { return _declinedAddresses; } }
+
+        /// <summary>How long a declined address stays out of the pool.</summary>
+        internal TimeSpan DeclineProbation { get; set; } = TimeSpan.FromDays(1);
 
         #endregion
 
