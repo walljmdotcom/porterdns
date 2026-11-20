@@ -1,7 +1,10 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Net;
+using System.Threading.Tasks;
 using DnsServerCore.Auth;
 using DnsServerCore.Dns;
 using DnsServerCore.Dns.Applications;
@@ -67,4 +70,33 @@ internal interface IApiHost
     /// server name, and single sign-on's HTTP client follows the IPv6 mode.
     /// </summary>
     void DnsSettingsChanged(bool serverNameChanged);
+
+    /// <summary>Where the console listens and how it serves HTTPS, as the web service holds them now.</summary>
+    ConsoleSettingsState ConsoleSettings { get; }
+
+    /// <summary>
+    /// The TCP end points the web service's listeners hold now, including the addresses it left while the window
+    /// after a move lasts.
+    /// </summary>
+    IReadOnlyList<IPEndPoint> WebServiceEndPoints { get; }
+
+    /// <summary>
+    /// Applies console settings that were already checked, saves them, and restarts the web service after the
+    /// response when a listener changes, keeping the old addresses answering for the window after a move. A new
+    /// certificate file is loaded first, and a file that doesn't load changes nothing.
+    /// </summary>
+    /// <param name="certificatePassword">Null keeps the stored password.</param>
+    /// <returns>Why the certificate file didn't load, or null.</returns>
+    string? ApplyConsoleSettings(ConsoleSettings settings, string? certificatePassword);
+
+    /// <summary>Writes a backup zip of <paramref name="parts"/> to <paramref name="zip"/>.</summary>
+    Task BackupAsync(Stream zip, BackupParts parts);
+
+    /// <summary>
+    /// Replaces each of <paramref name="parts"/> with the backup's copy, then restarts the services the restored
+    /// settings need, after the response. With <paramref name="caller"/> set, the restored users keep the caller's
+    /// user and session, and the caller joins Administrators.
+    /// </summary>
+    /// <returns>Whether a service restarts.</returns>
+    Task<bool> RestoreAsync(Stream zip, BackupParts parts, UserSession? caller);
 }

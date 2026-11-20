@@ -78,32 +78,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             _saveTimer = new Timer(delegate (object state)
             {
-                lock (_saveLock)
-                {
-                    List<string> failedZones = new List<string>();
-
-                    foreach (KeyValuePair<string, object> pendingSaveZone in _pendingSaveZones)
-                    {
-                        try
-                        {
-                            SaveZoneFileInternal(pendingSaveZone.Key);
-                        }
-                        catch (Exception ex)
-                        {
-                            _dnsServer.LogManager.Write(ex);
-
-                            failedZones.Add(pendingSaveZone.Key);
-                        }
-                    }
-
-                    _pendingSaveZones.Clear();
-
-                    foreach (string zoneName in failedZones)
-                        _pendingSaveZones.TryAdd(zoneName, null);
-
-                    if (_pendingSaveZones.Count > 0)
-                        _saveTimer.Change(SAVE_TIMER_INITIAL_INTERVAL, Timeout.Infinite);
-                }
+                SavePendingZoneFiles();
             });
         }
 
@@ -276,6 +251,40 @@ namespace DnsServerCore.Dns.ZoneManagers
                     return;
 
                 if (_pendingSaveZones.Count == 1)
+                    _saveTimer.Change(SAVE_TIMER_INITIAL_INTERVAL, Timeout.Infinite);
+            }
+        }
+
+        /// <summary>
+        /// Writes the zone files waiting for the save timer now, so a backup taken right after a change holds it. A
+        /// file that fails to save waits for the timer again.
+        /// </summary>
+        public void SavePendingZoneFiles()
+        {
+            lock (_saveLock)
+            {
+                List<string> failedZones = new List<string>();
+
+                foreach (KeyValuePair<string, object> pendingSaveZone in _pendingSaveZones)
+                {
+                    try
+                    {
+                        SaveZoneFileInternal(pendingSaveZone.Key);
+                    }
+                    catch (Exception ex)
+                    {
+                        _dnsServer.LogManager.Write(ex);
+
+                        failedZones.Add(pendingSaveZone.Key);
+                    }
+                }
+
+                _pendingSaveZones.Clear();
+
+                foreach (string zoneName in failedZones)
+                    _pendingSaveZones.TryAdd(zoneName, null);
+
+                if (_pendingSaveZones.Count > 0)
                     _saveTimer.Change(SAVE_TIMER_INITIAL_INTERVAL, Timeout.Infinite);
             }
         }

@@ -227,6 +227,10 @@ internal sealed class MergePatch
 [JsonSerializable(typeof(TsigKeysRequest))]
 [JsonSerializable(typeof(TsigKeysResponse))]
 [JsonSerializable(typeof(TsigKeysReplacedResponse))]
+[JsonSerializable(typeof(ConsoleSettingsRequest))]
+[JsonSerializable(typeof(ConsoleSettingsResponse))]
+[JsonSerializable(typeof(BackupInspectResponse))]
+[JsonSerializable(typeof(BackupRestoreResponse))]
 internal sealed partial class ApiJsonContext : JsonSerializerContext;
 
 /// <summary>A small collection, returned whole.</summary>

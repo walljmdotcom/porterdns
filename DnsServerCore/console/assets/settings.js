@@ -1,17 +1,48 @@
 // The Settings page. The path picks the section (/console/settings/recursion, /cache, /server, /encrypted-dns,
-// /rate-limiting, /tsig-keys), and /console/settings shows the first. Each section loads and saves on its own through
-// /settings/{section}. Edits stay in their section while another is shown, and the section list marks the ones with
-// unsaved changes; the browser asks before closing a tab that has any.
+// /rate-limiting, /tsig-keys, /console, /sign-in, /backup), and /console/settings shows the first the user may see.
+// Each form section loads and saves on its own through /settings/{section}. Edits stay in their section while
+// another is shown, and the section list marks the ones with unsaved changes; the browser asks before closing a tab
+// that has any. Backup and restore is a section of actions, with nothing to save.
 
-import { api, ApiError, errorText } from "./api.js";
+import { api, ApiError, apiUrl, errorText } from "./api.js";
 import { confirmDialog, esc, setError, sheet, showModal, wireCopy } from "./dom.js";
 import { navigate } from "./router.js";
 import { toast } from "./toast.js";
 
 const ROOT = "/console/settings";
 const SECRETS_SHEET = "settings-secrets";
-const READ_ONLY = "Changing settings needs the Modify permission on Settings.";
-const NO_VIEW = "Seeing these settings needs the View permission on Settings.";
+const RESTORE_SHEET = "settings-restore";
+
+/** How long the console keeps answering at an address it left, as the server keeps it. */
+const FORMER_ADDRESS_MINUTES = 2;
+
+/** How long the page waits before following the console to its new address: the restart starts 2 seconds in. */
+const FOLLOW_DELAY_MS = 5000;
+
+/** The permission a section needs to be seen and to be changed. Most are the settings section's. */
+const SETTINGS_ACCESS = { section: "settings", sectionLabel: "Settings", view: "view", change: "modify" };
+const SIGN_IN_ACCESS = { section: "administration", sectionLabel: "Administration", view: "view", change: "delete" };
+const BACKUP_ACCESS = { section: "settings", sectionLabel: "Settings", view: "view", change: "delete" };
+
+const FLAG_LABELS = { view: "View", modify: "Modify", delete: "Delete" };
+
+/**
+ * A backup's parts, the section that owns each, and the flag it needs there to download and to restore. Settings'
+ * own flag is the one every backup call needs.
+ */
+const BACKUP_PARTS = [
+    { id: "settings", label: "Settings", hint: "DNS, web console, and log settings, with certificate files in the config folder.", section: "settings", sectionLabel: "Settings", download: "delete", restore: "delete" },
+    { id: "zones", label: "Zones", hint: "Every zone and its records.", section: "zones", sectionLabel: "Zones", download: "view", restore: "delete" },
+    { id: "dhcp", label: "DHCP scopes and leases", hint: "Scopes with their leases and reservations.", section: "dhcp", sectionLabel: "DHCP", download: "view", restore: "delete" },
+    { id: "apps", label: "Apps and their settings", hint: "Installed DNS apps, their code, and their configs.", section: "apps", sectionLabel: "Apps", download: "view", restore: "delete" },
+    { id: "signIn", label: "Sign-in, users, and API tokens", hint: "Users, groups, permissions, sessions, tokens, and the Keycloak settings.", section: "administration", sectionLabel: "Administration", download: "delete", restore: "delete" },
+];
+
+const LATER_PARTS = [
+    { label: "Block lists, groups, and your rules", hint: "Arrives with blocking in the core." },
+    { label: "Charts", hint: "Arrives with the new statistics." },
+    { label: "Query history", hint: "Arrives with query logging in the core." },
+];
 
 const TSIG_ALGORITHMS = [
     "hmac-sha256", "hmac-sha512", "hmac-sha384", "hmac-sha224", "hmac-sha1", "hmac-md5",
@@ -21,8 +52,26 @@ const TSIG_ALGORITHMS = [
 /** The default for a new rate limit row: one device, as the house uses it. */
 const NEW_LIMIT = { family: "ipv4", prefixLength: 32, udpPerMinute: 600, tcpPerMinute: 600 };
 
-function can(me, flag) {
-    return me.permissions.settings?.[flag] === true;
+function holds(me, section, flag) {
+    return me.permissions[section]?.[flag] === true;
+}
+
+function accessOf(section) {
+    return section.access ?? SETTINGS_ACCESS;
+}
+
+function canView(me, section) {
+    const access = accessOf(section);
+    return holds(me, access.section, access.view);
+}
+
+function canChange(me, section) {
+    const access = accessOf(section);
+    return holds(me, access.section, access.change);
+}
+
+function needsText(access, flag) {
+    return `the ${FLAG_LABELS[flag]} permission on ${access.sectionLabel}`;
 }
 
 function sectionUrl(id) {
@@ -433,10 +482,209 @@ const SECTIONS = [
             if (saved.generatedSecrets.length > 0) showSecrets(saved.generatedSecrets);
         },
     },
-    { group: "Console and access", id: "console", title: "Web console", later: "Where the console listens, its certificate, and HTTP/3 move here in the next part of this phase." },
-    { group: "Console and access", id: "sign-in", title: "Sign-in", later: "Keycloak sign-in and the idle timeout move here in the next part of this phase." },
+    {
+        group: "Console and access", id: "console", title: "Web console", saveLabel: "Save web console", undo: false,
+        blurb: `Where this page is served. A change to the addresses or ports can lock you out, so the old address keeps working for ${FORMER_ADDRESS_MINUTES} minutes after you save, and this page moves to the new one.`,
+        html: d => {
+            const s = "console";
+            const cert = d.loadedCertificate;
+            const certHint = cert
+                ? `Serving ${cert.subject}, issued by ${cert.issuer}, which expires ${formatDate(cert.expiresAt)}.`
+                : d.https ? "No certificate is loaded, so HTTPS isn't listening. Check the server log." : "";
+            return `
+                <div class="kv-grid">
+                    ${listField(s, "listenAddresses", "Listen on", d.listenAddresses, { hint: "IP addresses on this host, such as 192.168.1.2. 0.0.0.0 and :: mean every address." })}
+                    ${textField(s, "httpPort", "HTTP port", d.httpPort, { numeric: true })}
+                    ${textField(s, "httpsPort", "HTTPS port", d.httpsPort, { numeric: true })}
+                </div>
+                ${toggleField(s, "https", "Serve the console over HTTPS", "Sign-in needs HTTPS, unless the console is reached at localhost or through a proxy that handles TLS.", d.https)}
+                <div class="kv-grid">
+                    ${selectField(s, "certificate", "HTTPS certificate", d.certificate, [["file", "A certificate file"], ["selfSigned", "Self-signed, made by Porter"]])}
+                </div>
+                <div class="kv-grid" id="${fieldId(s, "file-wrap")}" ${d.certificate === "file" ? "" : "hidden"}>
+                    ${textField(s, "certificatePath", "Certificate file", d.certificatePath, { placeholder: "/etc/porter/console.pfx", hint: `A .pfx or .p12 file on the server, relative to the config folder or absolute. ${certHint}`, wide: true })}
+                    ${textField(s, "certificatePassword", "Certificate password", "", { type: "password", placeholder: d.certificatePasswordSet ? "Set. Leave empty to keep it." : "None" })}
+                </div>
+                ${toggleField(s, "redirectHttp", "Send HTTP visitors to HTTPS", "Leave off when a reverse proxy already does it.", d.redirectHttp)}
+                ${toggleField(s, "http3", "HTTP/3", "Over QUIC on the HTTPS port.", d.http3)}
+                <details class="more">
+                    <summary>Behind a reverse proxy, and framing</summary>
+                    <div class="more-body">
+                        <div class="kv-grid">
+                            ${listField(s, "trustedProxies", "Trust these reverse proxies", d.trustedProxies, { placeholder: "127.0.0.1", hint: "Their forwarded headers and real client address header are believed. Start an entry with ! to refuse it. The first that matches decides." })}
+                            ${textField(s, "realIpHeader", "Real client address header", d.realIpHeader)}
+                        </div>
+                        ${textField(s, "frameAncestors", "Pages that may show the console in a frame", d.frameAncestors, { hint: "A frame-ancestors list: 'none' for no page, 'self', or addresses such as https://grafana.home.", wide: true })}
+                    </div>
+                </details>`;
+        },
+        wire: form => {
+            const choice = form.querySelector(`[data-field="certificate"]`);
+            const wrap = form.querySelector("#" + fieldId("console", "file-wrap"));
+            choice.addEventListener("change", () => {
+                wrap.hidden = choice.value !== "file";
+            });
+        },
+        read: (r, d) => {
+            const certificate = r.text("certificate");
+            const path = certificate === "file" ? r.text("certificatePath") || null : null;
+            const password = r.raw("certificatePassword");
+            const body = {
+                listenAddresses: r.list("listenAddresses"),
+                httpPort: r.int("httpPort"),
+                https: r.flag("https"),
+                httpsPort: r.int("httpsPort"),
+                certificate,
+                certificatePath: path,
+                redirectHttp: r.flag("redirectHttp"),
+                http3: r.flag("http3"),
+                trustedProxies: r.list("trustedProxies"),
+                realIpHeader: r.text("realIpHeader"),
+                frameAncestors: r.text("frameAncestors"),
+            };
+            // An empty password keeps the stored one, unless the file changed: a new file has none until one is typed.
+            if (password !== "") body.certificatePassword = password;
+            else if (path !== null && path !== d.certificatePath) body.certificatePassword = "";
+            return body;
+        },
+        confirm: (d, body) => {
+            const target = consoleUrl(d, body);
+            if (target === null) return Promise.resolve(true);
+            return confirmDialog({
+                title: "Move the console?",
+                text: `After saving, Porter restarts the console at ${target} and this page moves there. This address keeps answering for ${FORMER_ADDRESS_MINUTES} minutes, so you can come back if the new one doesn't load.`,
+                confirmLabel: "Save and move",
+                danger: false,
+            });
+        },
+        after: (saved, before) => {
+            const target = consoleUrl(before, saved);
+            if (target !== null) follow(target);
+        },
+    },
+    {
+        group: "Console and access", id: "sign-in", title: "Sign-in", saveLabel: "Save sign-in", undo: false, access: SIGN_IN_ACCESS,
+        blurb: "People sign in through Keycloak, and the group map gives each Keycloak group a local group's permissions. Local users, the admin among them, sign in with a password even while Keycloak is down.",
+        fetch: async () => {
+            const [settings, groups] = await Promise.all([api.get("/settings/sign-in"), api.get("/groups")]);
+            return { ...settings, groupNames: groups.items.map(g => g.name) };
+        },
+        // A save answers with the settings alone, so the group names come from the load before it.
+        dataOf: (saved, previous) => ({ ...saved, groupNames: saved.groupNames ?? previous?.groupNames ?? [] }),
+        html: d => {
+            const s = "sign-in";
+            const o = d.oidc;
+            const mapId = fieldId(s, "oidc.groupMap");
+            return `
+                ${toggleField(s, "oidc.enabled", "Sign in through Keycloak", "Saving a change to how Porter reaches Keycloak restarts the console for a moment.", o.enabled)}
+                <div class="kv-grid">
+                    ${textField(s, "oidc.authority", "Keycloak realm address", o.authority, { placeholder: "https://keycloak.home/realms/home", wide: true })}
+                    ${textField(s, "oidc.clientId", "Client ID", o.clientId)}
+                    ${textField(s, "oidc.clientSecret", "Client secret", "", { type: "password", placeholder: o.clientSecretSet ? "Set. Paste a new one to replace it." : "None" })}
+                    ${listField(s, "oidc.scopes", "Scopes", o.scopes, { placeholder: "openid, profile, email" })}
+                </div>
+                ${o.clientSecretSet ? toggleField(s, "clearSecret", "Remove the stored client secret", "Only a public client in Keycloak signs people in without one.", false) : ""}
+                <details class="more">
+                    <summary>Metadata address and sign-up</summary>
+                    <div class="more-body">
+                        ${textField(s, "oidc.metadataAddress", "Metadata address", o.metadataAddress, { placeholder: "Found from the realm address when left empty", wide: true })}
+                        ${toggleField(s, "oidc.allowSignUp", "Create an account on first sign-in", "Off turns away anyone who hasn't signed in before.", o.allowSignUp)}
+                        ${toggleField(s, "oidc.signUpOnlyMappedGroups", "Only for people in a mapped group", "Someone in no mapped group is turned away, new or returning.", o.signUpOnlyMappedGroups)}
+                    </div>
+                </details>
+                <fieldset class="field" data-field="oidc.groupMap" aria-describedby="${mapId}-error">
+                    <legend>Group access</legend>
+                    <div class="settings-rows" id="${fieldId(s, "map-rows")}">
+                        <div class="settings-row groupmap settings-row-head" aria-hidden="true"><span>Keycloak group</span><span>Local group</span><span></span></div>
+                        ${o.groupMap.map(entry => groupMapRowHtml(entry, d.groupNames)).join("")}
+                    </div>
+                    <p class="muted empty-rows" ${o.groupMap.length ? "hidden" : ""}>No groups are mapped, so Keycloak users keep the groups set on the Users page.</p>
+                    <span class="hint">At each sign-in, a Keycloak user's local groups are set from the groups they're in. A local group's permissions are set on the Users page.</span>
+                    <div><button class="btn small" type="button" data-add-map>Map a group</button></div>
+                    <p class="err" id="${mapId}-error" role="alert"></p>
+                </fieldset>
+                <div class="kv-grid">
+                    ${textField(s, "idleTimeoutSeconds", "Sign people out after (minutes idle)", d.idleTimeoutSeconds / 60, { numeric: true, hint: "From 1 minute to 7 days (10080 minutes). Covers everyone." })}
+                </div>`;
+        },
+        wire: form => {
+            const rows = form.querySelector("#" + fieldId("sign-in", "map-rows"));
+            const refresh = () => {
+                form.querySelector(".empty-rows").hidden = rows.querySelector("[data-map-row]") !== null;
+                form.dispatchEvent(new Event("input"));
+            };
+            form.querySelector("[data-add-map]").addEventListener("click", () => {
+                rows.insertAdjacentHTML("beforeend", groupMapRowHtml({ keycloakGroup: "", group: "" }, view.states.get("sign-in").data.groupNames));
+                refresh();
+                rows.lastElementChild.querySelector("input").focus();
+            });
+            rows.addEventListener("click", event => {
+                const button = event.target instanceof Element ? event.target.closest("[data-remove-row]") : null;
+                if (button === null) return;
+                button.closest(".settings-row").remove();
+                refresh();
+            });
+        },
+        read: r => {
+            const text = r.text("idleTimeoutSeconds");
+            const minutes = Number(text);
+            if (text === "" || !Number.isFinite(minutes)) r.errors.idleTimeoutSeconds = [text === "" ? "Required." : "Enter a number of minutes."];
+            const oidc = {
+                enabled: r.flag("oidc.enabled"),
+                authority: r.text("oidc.authority") || null,
+                clientId: r.text("oidc.clientId") || null,
+                scopes: r.list("oidc.scopes"),
+                metadataAddress: r.text("oidc.metadataAddress") || null,
+                allowSignUp: r.flag("oidc.allowSignUp"),
+                signUpOnlyMappedGroups: r.flag("oidc.signUpOnlyMappedGroups"),
+                groupMap: [...r.form.querySelectorAll("[data-map-row]")].map(row => ({
+                    keycloakGroup: row.querySelector('[data-part="keycloakGroup"]').value.trim(),
+                    group: row.querySelector('[data-part="group"]').value,
+                })),
+            };
+            // An empty secret field keeps the stored secret; the switch removes it.
+            const secret = r.raw("oidc.clientSecret");
+            if (secret !== "") oidc.clientSecret = secret;
+            else if (r.flag("clearSecret")) oidc.clientSecret = "";
+            return { oidc, idleTimeoutSeconds: Math.round(minutes * 60) };
+        },
+    },
     { group: "Keeping records", id: "logging", title: "Logging", later: "Query history, chart retention, and log shipping arrive with phase 7." },
-    { group: "Keeping records", id: "backup", title: "Backup and restore", later: "Backups with the parts you pick, and restoring from one, move here in the next part of this phase." },
+    {
+        group: "Keeping records", id: "backup", title: "Backup and restore", kind: "actions", access: BACKUP_ACCESS,
+        blurb: "One file with the parts you pick. Restoring shows what a file holds and lets you pick which parts to put back.",
+        html: (d, me) => `
+            <fieldset class="field">
+                <legend>Parts to include</legend>
+                <div class="check-list">
+                    ${BACKUP_PARTS.map(part => partCheckHtml("backup-part", part, me, "download", true)).join("")}
+                    ${LATER_PARTS.map(part => `<label class="check locked"><input type="checkbox" disabled><span><b>${esc(part.label)}</b><small>${esc(part.hint)}</small></span></label>`).join("")}
+                </div>
+            </fieldset>
+            <div class="button-row">
+                <button class="btn" type="button" data-download>Download backup</button>
+                <button class="btn" type="button" data-restore>Restore from a file</button>
+            </div>
+            <p class="err" id="backup-error" role="alert"></p>`,
+        wire: form => {
+            form.querySelector("[data-download]").addEventListener("click", () => {
+                const parts = [...form.querySelectorAll('input[name="backup-part"]:checked')].map(input => input.value);
+                if (parts.length === 0) {
+                    setError(form, "backup-error", "Pick at least one part.");
+                    return;
+                }
+                setError(form, "backup-error", null);
+                const link = document.createElement("a");
+                link.href = apiUrl(`/backup?parts=${encodeURIComponent(parts.join(","))}`);
+                link.download = "";
+                document.body.append(link);
+                link.click();
+                link.remove();
+                toast("Downloading the backup.");
+            });
+            form.querySelector("[data-restore]").addEventListener("click", () => openRestoreSheet(view.me));
+        },
+    },
 ];
 
 const BUILT = SECTIONS.filter(s => !s.later);
@@ -549,7 +797,8 @@ export function renderSettings(main, { page, route, me }) {
     }
 
     view.me = me;
-    const wanted = route.rest.length <= 1 ? (route.rest[0] ?? BUILT[0].id) : null;
+    const first = BUILT.find(s => canView(me, s)) ?? BUILT[0];
+    const wanted = route.rest.length <= 1 ? (route.rest[0] ?? first.id) : null;
     const section = SECTIONS.find(s => s.id === wanted);
     for (const link of view.root.querySelectorAll("#settings-nav a")) {
         if (section !== undefined && link.dataset.section === section.id) link.setAttribute("aria-current", "true");
@@ -567,8 +816,9 @@ export function renderSettings(main, { page, route, me }) {
         showPanel(content, "later-" + section.id, `<div class="panel"><div class="empty"><strong>${esc(section.title)}</strong>${esc(section.later)}</div></div>`);
         return;
     }
-    if (!can(me, "view")) {
-        showPanel(content, "no-view", `<div class="panel"><div class="empty"><strong>No access</strong>${esc(NO_VIEW)}</div></div>`);
+    if (!canView(me, section)) {
+        const access = accessOf(section);
+        showPanel(content, "no-view-" + access.section, `<div class="panel"><div class="empty"><strong>No access</strong>Seeing this section needs ${esc(needsText(access, access.view))}.</div></div>`);
         return;
     }
 
@@ -617,9 +867,15 @@ function tocHtml() {
 async function load(section, form) {
     const state = view.states.get(section.id);
     state.loading = true;
+    // A form drawn from data since dropped, such as before a restore, isn't left editable while it reloads.
+    form.innerHTML = `<div class="empty">Loading…</div>`;
     try {
-        const data = await api.get(`/settings/${section.id}`);
-        state.data = section.dataOf ? section.dataOf(data) : data;
+        if (section.kind === "actions") {
+            state.data = {};
+        } else {
+            const data = section.fetch ? await section.fetch() : await api.get(`/settings/${section.id}`);
+            state.data = section.dataOf ? section.dataOf(data, null) : data;
+        }
         draw(section, form);
     } catch (error) {
         if (!(error instanceof ApiError)) throw error;
@@ -630,14 +886,27 @@ async function load(section, form) {
     }
 }
 
-/** Draws a section's form from its saved data, which drops any unsaved edits. */
+/**
+ * Draws a section's form from its saved data, which drops any unsaved edits. A section of actions has no save bar
+ * and nothing to mark unsaved.
+ */
 function draw(section, form) {
     const state = view.states.get(section.id);
-    const editable = can(view.me, "modify");
-    form.innerHTML = `
+    const access = accessOf(section);
+    const editable = canChange(view.me, section);
+    const header = `
         <header><h2>${esc(section.title)}</h2><p>${esc(section.blurb)}</p></header>
-        ${editable ? "" : `<p class="notice section-notice">${esc(READ_ONLY)}</p>`}
-        <fieldset class="body" ${editable ? "" : "disabled"}>${section.html(state.data)}</fieldset>
+        ${editable ? "" : `<p class="notice section-notice">Changing this needs ${esc(needsText(access, access.change))}.</p>`}`;
+
+    if (section.kind === "actions") {
+        form.innerHTML = `${header}<fieldset class="body" ${editable ? "" : "disabled"}>${section.html(state.data, view.me)}</fieldset>`;
+        section.wire?.(form);
+        return;
+    }
+
+    form.innerHTML = `
+        ${header}
+        <fieldset class="body" ${editable ? "" : "disabled"}>${section.html(state.data, view.me)}</fieldset>
         <div class="save-bar" hidden>
             <span class="msg">Unsaved changes</span>
             <p class="err" id="${fieldId(section.id, "save")}-error" role="alert"></p>
@@ -678,7 +947,7 @@ function wireForm(section, form) {
     });
     form.addEventListener("submit", event => {
         event.preventDefault();
-        save(section, form);
+        if (section.kind !== "actions") save(section, form);
     });
 }
 
@@ -730,10 +999,10 @@ async function save(section, form) {
     button.disabled = true;
     try {
         const saved = await api.put(`/settings/${section.id}`, body);
-        state.data = section.dataOf ? section.dataOf(saved) : saved;
+        state.data = section.dataOf ? section.dataOf(saved, before) : saved;
         draw(section, form);
         toast(`${section.title} saved.`, section.undo ? { action: { label: "Undo", run: () => undo(section, form, before) } } : {});
-        section.after?.(saved);
+        section.after?.(saved, before);
     } catch (error) {
         button.disabled = false;
         if (error instanceof ApiError && error.errors) showErrors(section, form, error.errors);
@@ -746,7 +1015,7 @@ async function save(section, form) {
 async function undo(section, form, before) {
     try {
         const saved = await api.put(`/settings/${section.id}`, before);
-        view.states.get(section.id).data = section.dataOf ? section.dataOf(saved) : saved;
+        view.states.get(section.id).data = section.dataOf ? section.dataOf(saved, before) : saved;
         draw(section, form);
         toast(`${section.title} changes undone.`);
     } catch (error) {
@@ -756,6 +1025,186 @@ async function undo(section, form, before) {
 
 /** The page's command palette items. */
 export function settingsCommands(me) {
-    if (!can(me, "view")) return [];
-    return BUILT.map(s => ({ group: "Go to", label: `${s.title} settings`, hint: "Settings", kind: "Page", run: () => navigate(sectionUrl(s.id)) }));
+    return BUILT.filter(s => canView(me, s)).map(s => ({ group: "Go to", label: `${s.title} settings`, hint: "Settings", kind: "Page", run: () => navigate(sectionUrl(s.id)) }));
+}
+
+function formatDate(iso) {
+    return new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+function groupMapRowHtml(entry, groupNames) {
+    const names = entry.group && !groupNames.includes(entry.group) ? [entry.group, ...groupNames] : groupNames;
+    return `
+        <div class="settings-row groupmap" data-map-row>
+            <input class="input" aria-label="Keycloak group" data-part="keycloakGroup" value="${esc(entry.keycloakGroup)}" autocomplete="off" spellcheck="false">
+            <select class="input" aria-label="Local group" data-part="group">${names.map(n => `<option ${n === entry.group ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+            <button class="btn small quiet" type="button" data-remove-row>Remove</button>
+        </div>`;
+}
+
+/**
+ * A backup part's checkbox. A part whose own section the user lacks the flag for is shown, locked, with what it
+ * needs, since the server refuses it.
+ */
+function partCheckHtml(name, part, me, mode, checked) {
+    const allowed = holds(me, part.section, part[mode]);
+    const note = allowed ? part.hint : `Needs ${needsText(part, part[mode])}.`;
+    return `
+        <label class="check${allowed ? "" : " locked"}">
+            <input type="checkbox" name="${name}" value="${part.id}" ${allowed && checked ? "checked" : ""} ${allowed ? "" : "disabled"}>
+            <span><b>${esc(part.label)}</b><small>${esc(note)}</small></span>
+        </label>`;
+}
+
+/**
+ * Where this page will be after a console settings change, or null when it stays. Only a page reached straight at
+ * the console's own port moves: behind a reverse proxy, the proxy's address doesn't change. The host stays unless it
+ * is an IP address the console no longer listens on.
+ */
+function consoleUrl(before, after) {
+    const secure = location.protocol === "https:";
+    const port = Number(location.port || (secure ? 443 : 80));
+    if (port !== (secure ? before.httpsPort : before.httpPort)) return null;
+
+    const https = secure && after.https;
+    let host = location.hostname;
+    const bare = host.replace(/^\[|\]$/g, "");
+    const isAddress = /^[\d.]+$/.test(bare) || bare.includes(":");
+    const everywhere = after.listenAddresses.some(a => a === "0.0.0.0" || a === "::");
+    if (isAddress && !everywhere && !after.listenAddresses.includes(bare) && after.listenAddresses.length > 0) {
+        const address = after.listenAddresses[0];
+        host = address.includes(":") ? `[${address}]` : address;
+    }
+
+    const target = `${https ? "https:" : "http:"}//${host}:${https ? after.httpsPort : after.httpPort}${location.pathname}`;
+    return target === location.origin + location.pathname ? null : target;
+}
+
+/** Tells the user where the console went and follows it there once the restart has had time to finish. */
+function follow(target) {
+    const here = location.origin + location.pathname;
+    const dialog = document.createElement("dialog");
+    dialog.className = "confirm";
+    dialog.setAttribute("aria-labelledby", "move-title");
+    dialog.setAttribute("aria-describedby", "move-text");
+    dialog.innerHTML = `
+        <form method="dialog">
+            <h2 id="move-title">The console is moving</h2>
+            <p id="move-text">Porter is restarting the console at <a href="${esc(target)}">${esc(target)}</a>, and this page goes there in a few seconds. If it doesn't load, come back to ${esc(here)} within ${FORMER_ADDRESS_MINUTES} minutes.</p>
+            <footer><button class="btn primary" type="submit" value="go">Go now</button></footer>
+        </form>`;
+    const go = () => location.assign(target);
+    const timer = setTimeout(go, FOLLOW_DELAY_MS);
+    dialog.addEventListener("close", () => {
+        clearTimeout(timer);
+        go();
+    });
+    document.body.append(dialog);
+    showModal(dialog);
+}
+
+/**
+ * Restoring from a file: the user picks a backup, the server says which parts it holds, the user picks which to
+ * restore, and a confirm step says what restoring replaces and restarts.
+ */
+function openRestoreSheet(me) {
+    const dialog = sheet(
+        RESTORE_SHEET,
+        "Restore from a backup",
+        `
+        <p class="muted">Restoring replaces each part you pick with the file's copy, and can't be undone. Restoring settings restarts the DNS service and the web console, as the old console's restore did. Restoring sign-in replaces every user, group, permission, session, and token with the file's; you stay signed in, and join Administrators so you can't be locked out.</p>
+        <div class="field">
+            <label for="restore-file">Backup file</label>
+            <input class="input" id="restore-file" type="file" accept=".zip,application/zip" aria-describedby="restore-file-hint restore-file-error">
+            <span class="hint" id="restore-file-hint">A zip Porter made, of at most 64 MiB.</span>
+            <p class="err" id="restore-file-error"></p>
+        </div>
+        <fieldset class="field" id="restore-parts" hidden aria-describedby="restore-parts-error">
+            <legend>Parts to restore</legend>
+            <div class="check-list" id="restore-part-list"></div>
+            <p class="err" id="restore-parts-error"></p>
+        </fieldset>
+        <p class="err" id="restore-error" role="alert"></p>`,
+        `<button class="btn quiet" type="button" data-close>Cancel</button><button class="btn danger" type="submit" disabled>Restore</button>`
+    );
+
+    const file = dialog.querySelector("#restore-file");
+    const partsBox = dialog.querySelector("#restore-parts");
+    const list = dialog.querySelector("#restore-part-list");
+    const submit = dialog.querySelector("button[type=submit]");
+    const clear = () => {
+        for (const id of ["restore-file-error", "restore-parts-error", "restore-error"]) setError(dialog, id, null);
+    };
+    const showFailure = error => {
+        const fileError = error instanceof ApiError ? error.fieldError("file") : null;
+        const partsError = error instanceof ApiError ? error.fieldError("parts") : null;
+        if (fileError) setError(dialog, "restore-file-error", fileError);
+        else if (partsError) setError(dialog, "restore-parts-error", partsError);
+        else setError(dialog, "restore-error", error instanceof ApiError && error.code === "too-large" ? "The file is larger than 64 MiB." : errorText(error));
+    };
+
+    file.addEventListener("change", async () => {
+        clear();
+        partsBox.hidden = true;
+        submit.disabled = true;
+        const chosen = file.files?.[0];
+        if (!chosen) return;
+        const form = new FormData();
+        form.append("file", chosen, chosen.name);
+        try {
+            const inspected = await api.upload("POST", "/backup/inspect", form);
+            list.innerHTML = BACKUP_PARTS.filter(part => inspected.parts.includes(part.id)).map(part => partCheckHtml("restore-part", part, me, "restore", true)).join("");
+            partsBox.hidden = false;
+            submit.disabled = list.querySelector("input:not(:disabled)") === null;
+        } catch (error) {
+            showFailure(error);
+        }
+    });
+
+    dialog.querySelector("form").addEventListener("submit", async event => {
+        event.preventDefault();
+        clear();
+        const chosen = file.files?.[0];
+        const parts = [...list.querySelectorAll("input:checked")].map(input => input.value);
+        if (!chosen) {
+            setError(dialog, "restore-file-error", "Choose a backup file.");
+            return;
+        }
+        if (parts.length === 0) {
+            setError(dialog, "restore-parts-error", "Pick at least one part.");
+            return;
+        }
+
+        const labels = BACKUP_PARTS.filter(part => parts.includes(part.id)).map(part => part.label.toLowerCase());
+        const restarts = parts.includes("settings") ? " Porter then restarts the DNS service and the web console, so this page reloads." : "";
+        const signIn = parts.includes("signIn") ? " Everyone else's sessions and tokens become the file's." : "";
+        const confirmed = await confirmDialog({
+            title: "Restore from this backup?",
+            text: `This replaces ${labels.join(", ")} with the file's copy and can't be undone.${signIn}${restarts}`,
+            confirmLabel: "Restore",
+        });
+        if (!confirmed) return;
+
+        const form = new FormData();
+        form.append("parts", parts.join(","));
+        form.append("file", chosen, chosen.name);
+        submit.disabled = true;
+        try {
+            const restored = await api.upload("POST", "/backup/restore", form);
+            dialog.close();
+            toast(`Restored ${BACKUP_PARTS.filter(part => restored.parts.includes(part.id)).map(part => part.label.toLowerCase()).join(", ")}.`);
+            if (restored.restarting || restored.parts.includes("signIn")) {
+                toast("Porter is restarting. This page reloads in a few seconds.", { level: "warning" });
+                setTimeout(() => location.reload(), FOLLOW_DELAY_MS);
+            } else {
+                for (const state of view.states.values()) if (!state.dirty) state.data = null;
+            }
+        } catch (error) {
+            submit.disabled = false;
+            showFailure(error);
+        }
+    });
+
+    showModal(dialog);
+    file.focus();
 }

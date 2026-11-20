@@ -1,14 +1,11 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Api;
 using DnsServerCore.Auth;
@@ -23,18 +20,6 @@ namespace DnsServerCore.Tests.Api;
 /// </summary>
 public sealed class AppTests : IClassFixture<RunningWebService>
 {
-    private const string GoodConfig = """
-        {
-          "enableProtection": true,
-          "bypassNetworks": [],
-          "privateNetworks": ["10.0.0.0/8"],
-          "privateDomains": ["home.arpa"]
-        }
-        """;
-
-    private static readonly string[] AppFiles =
-        ["DnsRebindingProtectionApp.dll", "DnsRebindingProtectionApp.deps.json", "TechnitiumLibrary.IO.dll"];
-
     private readonly WebServiceHarness _web;
 
     public AppTests(RunningWebService running)
@@ -47,7 +32,12 @@ public sealed class AppTests : IClassFixture<RunningWebService>
     {
         string session = await _web.AdminSessionAsync();
 
-        V1Reply installed = await _web.V1Async(HttpMethod.Post, "apps", Upload("Rebinding", AppZip()), session);
+        V1Reply installed = await _web.V1Async(
+            HttpMethod.Post,
+            "apps",
+            Upload("Rebinding", Zips.RebindingApp()),
+            session
+        );
         installed.Expect(HttpStatusCode.Created);
         Assert.Equal("Rebinding", installed.Json.GetProperty("name").GetString());
         Assert.False(string.IsNullOrEmpty(installed.Json.GetProperty("version").GetString()));
@@ -61,7 +51,8 @@ public sealed class AppTests : IClassFixture<RunningWebService>
         config.Expect(HttpStatusCode.OK);
         Assert.StartsWith("text/plain", config.ContentType, StringComparison.Ordinal);
 
-        string edited = GoodConfig.Replace("home.arpa", "lan.example", StringComparison.Ordinal) + "\n// kept\n";
+        string edited =
+            Zips.RebindingConfig.Replace("home.arpa", "lan.example", StringComparison.Ordinal) + "\n// kept\n";
         (await PutConfigAsync("Rebinding", edited, session)).Expect(HttpStatusCode.NoContent);
         Assert.Equal(edited, await ConfigTextAsync("Rebinding", session));
 
@@ -101,7 +92,7 @@ public sealed class AppTests : IClassFixture<RunningWebService>
         string session = await _web.AdminSessionAsync();
         string name = await InstallAsync("Refused", session);
         string before = await ConfigTextAsync(name, session);
-        string refused = GoodConfig.Replace("10.0.0.0/8", "not-a-network", StringComparison.Ordinal);
+        string refused = Zips.RebindingConfig.Replace("10.0.0.0/8", "not-a-network", StringComparison.Ordinal);
 
         V1Reply reply = await PutConfigAsync(name, refused, session);
 
@@ -111,8 +102,8 @@ public sealed class AppTests : IClassFixture<RunningWebService>
         Assert.DoesNotContain("   at ", reply.Json.GetRawText(), StringComparison.Ordinal);
         Assert.Equal(before, await ConfigTextAsync(name, session));
 
-        (await PutConfigAsync(name, GoodConfig, session)).Expect(HttpStatusCode.NoContent);
-        Assert.Equal(GoodConfig, await ConfigTextAsync(name, session));
+        (await PutConfigAsync(name, Zips.RebindingConfig, session)).Expect(HttpStatusCode.NoContent);
+        Assert.Equal(Zips.RebindingConfig, await ConfigTextAsync(name, session));
     }
 
     [Fact]
@@ -120,17 +111,17 @@ public sealed class AppTests : IClassFixture<RunningWebService>
     {
         string session = await _web.AdminSessionAsync();
         string name = await InstallAsync("Updated", session);
-        string edited = GoodConfig.Replace("home.arpa", "kept.example", StringComparison.Ordinal);
+        string edited = Zips.RebindingConfig.Replace("home.arpa", "kept.example", StringComparison.Ordinal);
         (await PutConfigAsync(name, edited, session)).Expect(HttpStatusCode.NoContent);
 
-        MultipartFormDataContent body = new() { { new ByteArrayContent(AppZip()), "file", "app.zip" } };
+        MultipartFormDataContent body = new() { { new ByteArrayContent(Zips.RebindingApp()), "file", "app.zip" } };
         V1Reply updated = await _web.V1Async(HttpMethod.Put, "apps/" + name + "/package", body, session);
 
         updated.Expect(HttpStatusCode.OK);
         Assert.Equal(name, updated.Json.GetProperty("name").GetString());
         Assert.Equal(edited, await ConfigTextAsync(name, session));
 
-        MultipartFormDataContent missing = new() { { new ByteArrayContent(AppZip()), "file", "app.zip" } };
+        MultipartFormDataContent missing = new() { { new ByteArrayContent(Zips.RebindingApp()), "file", "app.zip" } };
         (await _web.V1Async(HttpMethod.Put, "apps/no-such-app/package", missing, session))
             .Expect(HttpStatusCode.NotFound, "not-found");
     }
@@ -141,7 +132,7 @@ public sealed class AppTests : IClassFixture<RunningWebService>
         string session = await _web.AdminSessionAsync();
         string name = await InstallAsync("Twice", session);
 
-        V1Reply again = await _web.V1Async(HttpMethod.Post, "apps", Upload(name, AppZip()), session);
+        V1Reply again = await _web.V1Async(HttpMethod.Post, "apps", Upload(name, Zips.RebindingApp()), session);
 
         again.Expect(HttpStatusCode.Conflict, "conflict");
     }
@@ -163,7 +154,12 @@ public sealed class AppTests : IClassFixture<RunningWebService>
         string appsFolder = Path.Combine(configFolder, "apps");
         string[] before = Snapshot(appsFolder);
 
-        V1Reply reply = await _web.V1Async(HttpMethod.Post, "apps", Upload(name, AppZip(extra: entry)), session);
+        V1Reply reply = await _web.V1Async(
+            HttpMethod.Post,
+            "apps",
+            Upload(name, Zips.RebindingApp(extra: entry)),
+            session
+        );
 
         reply.Expect(HttpStatusCode.UnprocessableEntity, "validation-failed");
         Assert.Contains("outside", FieldError(reply, "file"), StringComparison.Ordinal);
@@ -198,7 +194,7 @@ public sealed class AppTests : IClassFixture<RunningWebService>
     public async Task AZipWithNoAssembly_IsRefused()
     {
         string session = await _web.AdminSessionAsync();
-        byte[] zip = Zip(("README.md", "no code here"u8.ToArray()));
+        byte[] zip = Zips.Of(("README.md", "no code here"u8.ToArray()));
 
         V1Reply reply = await _web.V1Async(HttpMethod.Post, "apps", Upload("NoAssembly", zip), session);
 
@@ -218,7 +214,7 @@ public sealed class AppTests : IClassFixture<RunningWebService>
     {
         string session = await _web.AdminSessionAsync();
 
-        V1Reply reply = await _web.V1Async(HttpMethod.Post, "apps", Upload(name, AppZip()), session);
+        V1Reply reply = await _web.V1Async(HttpMethod.Post, "apps", Upload(name, Zips.RebindingApp()), session);
 
         reply.Expect(HttpStatusCode.UnprocessableEntity, "validation-failed");
         Assert.False(string.IsNullOrEmpty(FieldError(reply, "name")));
@@ -240,7 +236,7 @@ public sealed class AppTests : IClassFixture<RunningWebService>
     public async Task AnUploadOverTheLimit_IsTooLarge(bool declaresLength)
     {
         string session = await _web.AdminSessionAsync();
-        long size = AppPackageLimits.Default.MaxBytes + (1024 * 1024);
+        long size = ZipUploadLimits.Default.MaxBytes + (1024 * 1024);
         StreamContent file = new(new ZeroStream(size, declaresLength));
         MultipartFormDataContent body = new() { { new StringContent("Huge"), "name" }, { file, "file", "app.zip" } };
 
@@ -262,7 +258,8 @@ public sealed class AppTests : IClassFixture<RunningWebService>
         string huge = "{\"pad\": \"" + new string('x', AppEndpoints.MaxConfigBytes) + "\"}";
         (await PutConfigAsync(name, huge, session)).Expect(HttpStatusCode.RequestEntityTooLarge, "too-large");
 
-        (await PutConfigAsync("no-such-app", GoodConfig, session)).Expect(HttpStatusCode.NotFound, "not-found");
+        (await PutConfigAsync("no-such-app", Zips.RebindingConfig, session))
+            .Expect(HttpStatusCode.NotFound, "not-found");
         (await _web.V1Async(HttpMethod.Get, "apps/no-such-app/config", session: session))
             .Expect(HttpStatusCode.NotFound, "not-found");
     }
@@ -283,13 +280,16 @@ public sealed class AppTests : IClassFixture<RunningWebService>
         AssertForbidden(await _web.V1WithTokenAsync(HttpMethod.Get, "apps/" + name + "/config", blind), "view");
 
         (await _web.V1Async(HttpMethod.Get, "apps", session: viewer)).Expect(HttpStatusCode.OK);
-        AssertForbidden(await PutConfigAsync(name, GoodConfig, viewer), "modify");
+        AssertForbidden(await PutConfigAsync(name, Zips.RebindingConfig, viewer), "modify");
 
         _web.AuthManager.SetPermission(PermissionSection.Apps, holder, PermissionFlag.View | PermissionFlag.Modify);
-        (await PutConfigAsync(name, GoodConfig, viewer)).Expect(HttpStatusCode.NoContent);
-        AssertForbidden(await _web.V1Async(HttpMethod.Post, "apps", Upload("ByModify", AppZip()), viewer), "delete");
+        (await PutConfigAsync(name, Zips.RebindingConfig, viewer)).Expect(HttpStatusCode.NoContent);
         AssertForbidden(
-            await _web.V1Async(HttpMethod.Put, "apps/" + name + "/package", Upload(name, AppZip()), viewer),
+            await _web.V1Async(HttpMethod.Post, "apps", Upload("ByModify", Zips.RebindingApp()), viewer),
+            "delete"
+        );
+        AssertForbidden(
+            await _web.V1Async(HttpMethod.Put, "apps/" + name + "/package", Upload(name, Zips.RebindingApp()), viewer),
             "delete"
         );
         AssertForbidden(await _web.V1Async(HttpMethod.Delete, "apps/" + name, session: viewer), "delete");
@@ -300,9 +300,13 @@ public sealed class AppTests : IClassFixture<RunningWebService>
     [Fact]
     public void Check_RefusesTooManyEntries_AndTooManyBytesUnpacked()
     {
-        byte[] three = Zip(("a.dll", new byte[10]), ("b.txt", new byte[10]), ("c.txt", new byte[10]));
+        byte[] three = Zips.Of(("a.dll", new byte[10]), ("b.txt", new byte[10]), ("c.txt", new byte[10]));
         string? Check(long unpacked, int entries) =>
-            AppPackage.Check(new MemoryStream(three), new AppPackageLimits(1024, unpacked, entries));
+            ZipUpload.Check(
+                new MemoryStream(three),
+                new ZipUploadLimits(1024, unpacked, entries),
+                AppPackage.HasAssembly
+            );
 
         Assert.Null(Check(1024, 3));
         Assert.Contains("more than 2 files", Check(1024, 2));
@@ -318,7 +322,7 @@ public sealed class AppTests : IClassFixture<RunningWebService>
     [Fact]
     public void AnEntry_YieldsNoMoreThanItsDeclaredSize()
     {
-        byte[] zip = Zip(("a.dll", new byte[100_000]));
+        byte[] zip = Zips.Of(("a.dll", new byte[100_000]));
         DeclareUncompressedSize(zip, 1);
 
         using ZipArchive archive = new(new MemoryStream(zip), ZipArchiveMode.Read);
@@ -374,12 +378,12 @@ public sealed class AppTests : IClassFixture<RunningWebService>
     [InlineData("", false)]
     public void IsInsideFolder_FollowsEverySeparator(string path, bool inside)
     {
-        Assert.Equal(inside, AppPackage.IsInsideFolder(path));
+        Assert.Equal(inside, ZipUpload.IsInsideFolder(path));
     }
 
     private async Task<string> InstallAsync(string name, string session)
     {
-        V1Reply reply = await _web.V1Async(HttpMethod.Post, "apps", Upload(name, AppZip()), session);
+        V1Reply reply = await _web.V1Async(HttpMethod.Post, "apps", Upload(name, Zips.RebindingApp()), session);
         reply.Expect(HttpStatusCode.Created);
         return name;
     }
@@ -408,42 +412,6 @@ public sealed class AppTests : IClassFixture<RunningWebService>
     private static MultipartFormDataContent Upload(string name, byte[] zip) =>
         new() { { new StringContent(name), "name" }, { new ByteArrayContent(zip), "file", "app.zip" } };
 
-    /// <summary>
-    /// DnsRebindingProtectionApp's assembly and a config it accepts, plus an empty entry at <paramref name="extra"/>
-    /// when given.
-    /// </summary>
-    private static byte[] AppZip(string? extra = null)
-    {
-        string output = typeof(AppTests).Assembly
-            .GetCustomAttributes<AssemblyMetadataAttribute>()
-            .Single(static attribute => attribute.Key == "DnsRebindingProtectionAppOutput")
-            .Value ?? throw new InvalidOperationException("No path to the app's build output.");
-
-        List<(string, byte[])> entries = [("dnsApp.config", Encoding.UTF8.GetBytes(GoodConfig))];
-        foreach (string file in AppFiles)
-            entries.Add((file, File.ReadAllBytes(Path.Combine(output, file))));
-
-        if (extra is not null)
-            entries.Add((extra, "planted"u8.ToArray()));
-
-        return Zip([.. entries]);
-    }
-
-    private static byte[] Zip(params (string Name, byte[] Content)[] entries)
-    {
-        using MemoryStream stream = new();
-        using (ZipArchive zip = new(stream, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            foreach ((string name, byte[] content) in entries)
-            {
-                using Stream entry = zip.CreateEntry(name).Open();
-                entry.Write(content);
-            }
-        }
-
-        return stream.ToArray();
-    }
-
     private static JsonElement[] Items(V1Reply reply) =>
         [.. reply.Expect(HttpStatusCode.OK).Json.GetProperty("items").EnumerateArray()];
 
@@ -461,70 +429,5 @@ public sealed class AppTests : IClassFixture<RunningWebService>
         JsonElement required = reply.Json.GetProperty("required");
         Assert.Equal("apps", required.GetProperty("section").GetString());
         Assert.Equal(flag, required.GetProperty("flag").GetString());
-    }
-
-    /// <summary>Zeros, as a stream that does or doesn't report its length, so a large upload costs no memory.</summary>
-    private sealed class ZeroStream : Stream
-    {
-        private readonly long _length;
-        private readonly bool _seekable;
-        private long _position;
-
-        public ZeroStream(long length, bool seekable)
-        {
-            _length = length;
-            _seekable = seekable;
-        }
-
-        public override bool CanRead => true;
-
-        public override bool CanSeek => _seekable;
-
-        public override bool CanWrite => false;
-
-        public override long Length => _seekable ? _length : throw new NotSupportedException();
-
-        public override long Position
-        {
-            get => _position;
-            set => _position = _seekable ? value : throw new NotSupportedException();
-        }
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            int n = (int)Math.Min(count, _length - _position);
-            Array.Clear(buffer, offset, n);
-            _position += n;
-            return n;
-        }
-
-        public override Task<int> ReadAsync(
-            byte[] buffer,
-            int offset,
-            int count,
-            CancellationToken cancellationToken
-        ) => Task.FromResult(Read(buffer, offset, count));
-
-        public override long Seek(long offset, SeekOrigin origin)
-        {
-            if (!_seekable)
-                throw new NotSupportedException();
-
-            _position = origin switch
-            {
-                SeekOrigin.Begin => offset,
-                SeekOrigin.Current => _position + offset,
-                _ => _length + offset,
-            };
-            return _position;
-        }
-
-        public override void Flush()
-        {
-        }
-
-        public override void SetLength(long value) => throw new NotSupportedException();
-
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

@@ -2,9 +2,7 @@
 
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
@@ -113,14 +111,14 @@ internal sealed class EncryptedDnsSettingsEndpoints
             int proxyTcpPort = errors.Number(body.ProxyProtocolTcpPort, "proxyProtocolTcpPort", 1, ushort.MaxValue);
 
             List<NetworkAccessControl> trustedProxies = errors.AccessList(body.TrustedProxies, "trustedProxies");
-            string realIpHeader = ReadHeaderName(body.RealIpHeader, errors);
+            string realIpHeader = errors.HeaderName(body.RealIpHeader, "realIpHeader");
 
-            if (doq && !QuicSupported())
-                errors.Add("doq", "This system has no QUIC support. On Linux, install libmsquic.");
+            if (doq && !SettingsStore.QuicSupported())
+                errors.Add("doq", SettingsStore.NoQuicMessage);
 
             string? path = string.IsNullOrWhiteSpace(body.CertificatePath) ? null : body.CertificatePath.Trim();
-            if ((path is not null) && ((path.Length > MaxLength) || !HasCertificateExtension(path)))
-                errors.Add("certificatePath", "Enter the path of a .pfx or .p12 file, of at most 255 characters.");
+            if ((path is not null) && ((path.Length > MaxLength) || !CertificateFiles.HasExtension(path)))
+                errors.Add("certificatePath", CertificateFiles.PathMessage);
 
             if (body.CertificatePassword?.Length > MaxLength)
                 errors.Add("certificatePassword", "Use at most 255 characters.");
@@ -139,8 +137,12 @@ internal sealed class EncryptedDnsSettingsEndpoints
             {
                 string? password = body.CertificatePassword ?? server.DnsTlsCertificatePassword;
                 bool samePath = string.Equals(path, server.DnsTlsCertificatePath, StringComparison.Ordinal);
+                // A relative path is under the config folder, as the engine reads it.
                 if ((!samePath || (password != server.DnsTlsCertificatePassword))
-                    && (LoadCertificate(_store.Host.Log, server, path, password) is string problem))
+                    && (CertificateFiles.Load(
+                        _store.Host.Log.ConvertToAbsolutePath(path),
+                        () => server.SetDnsTlsCertificate(path, password, true)
+                    ) is string problem))
                 {
                     errors.Add("certificatePath", problem);
                     return errors.ToProblem();
@@ -220,59 +222,4 @@ internal sealed class EncryptedDnsSettingsEndpoints
         return port;
     }
 
-    /// <summary>An HTTP header name: 1 to 255 token characters.</summary>
-    private static string ReadHeaderName(string? value, FieldErrors errors)
-    {
-        string name = value?.Trim() ?? "";
-        if ((name.Length is > 0 and <= MaxLength) && name.All(IsTokenChar))
-            return name;
-
-        errors.Add("realIpHeader", name.Length == 0 ? FieldErrors.Required : "Enter a header name, such as X-Real-IP.");
-        return name;
-    }
-
-    private static bool IsTokenChar(char c) =>
-        char.IsAsciiLetterOrDigit(c) || "!#$%&'*+-.^_`|~".Contains(c, StringComparison.Ordinal);
-
-    private static bool HasCertificateExtension(string path)
-    {
-        string extension = Path.GetExtension(path);
-        return extension.Equals(".pfx", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".p12", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool QuicSupported()
-    {
-        try
-        {
-            DnsServer.ValidateQuicSupport();
-            return true;
-        }
-        catch (DnsServerException)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>Loads the certificate, or says in our words why it didn't. A failed load changes nothing.</summary>
-    private static string? LoadCertificate(LogManager log, DnsServer server, string path, string? password)
-    {
-        // A relative path is under the config folder, as the engine reads it.
-        if (!File.Exists(log.ConvertToAbsolutePath(path)))
-            return "No file is at this path.";
-
-        try
-        {
-            server.SetDnsTlsCertificate(path, password, true);
-            return null;
-        }
-        catch (CryptographicException)
-        {
-            return "The file didn't open. Check that it's a PKCS #12 file and the password is right.";
-        }
-        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
-        {
-            return "Porter couldn't load a certificate with a private key from this file.";
-        }
-    }
 }

@@ -56,9 +56,9 @@ internal sealed class AppEndpoints
     );
 
     private readonly IApiHost _host;
-    private readonly AppPackageLimits _limits;
+    private readonly ZipUploadLimits _limits;
 
-    private AppEndpoints(IApiHost host, AppPackageLimits limits)
+    private AppEndpoints(IApiHost host, ZipUploadLimits limits)
     {
         _host = host;
         _limits = limits;
@@ -66,7 +66,7 @@ internal sealed class AppEndpoints
 
     public static void Map(RouteGroupBuilder api, IApiHost host)
     {
-        AppEndpoints endpoints = new(host, AppPackageLimits.Default);
+        AppEndpoints endpoints = new(host, ZipUploadLimits.Default);
         RouteGroupBuilder apps = api.MapGroup("/apps").RequireSection(PermissionSection.Apps);
 
         apps.MapGet("", endpoints.List);
@@ -91,10 +91,10 @@ internal sealed class AppEndpoints
     private async Task<IResult> InstallAsync(HttpContext context, CancellationToken cancellationToken)
     {
         UserSession caller = ApiCaller.Require(context);
-        IFormCollection form = await AppPackage.ReadFormAsync(context, _limits, cancellationToken);
+        IFormCollection form = await ZipUpload.ReadFormAsync(context, _limits, cancellationToken);
 
         string name = form["name"].ToString().Trim();
-        IFormFile? file = AppPackage.FileOf(form);
+        IFormFile? file = ZipUpload.FileOf(form);
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
 
         if (AppPackage.NameError(name) is string nameError)
@@ -146,9 +146,9 @@ internal sealed class AppEndpoints
         if (!manager.Applications.ContainsKey(name))
             return ApiProblem.NotFound();
 
-        IFormCollection form = await AppPackage.ReadFormAsync(context, _limits, cancellationToken);
+        IFormCollection form = await ZipUpload.ReadFormAsync(context, _limits, cancellationToken);
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
-        await using Stream? zip = await OpenZipAsync(AppPackage.FileOf(form), errors, cancellationToken);
+        await using Stream? zip = await OpenZipAsync(ZipUpload.FileOf(form), errors, cancellationToken);
 
         if (zip is null)
             return ApiProblem.ValidationFailed(errors);
@@ -255,44 +255,20 @@ internal sealed class AppEndpoints
         return TypedResults.NoContent();
     }
 
-    /// <summary>
-    /// The upload's zip, checked, as a seekable stream; or null with the reason under <c>file</c> in
-    /// <paramref name="errors"/>.
-    /// </summary>
-    private async Task<Stream?> OpenZipAsync(
+    /// <summary>The upload's app zip, checked; or null with the reason under <c>file</c>.</summary>
+    private Task<Stream?> OpenZipAsync(
         IFormFile? file,
         Dictionary<string, string[]> errors,
         CancellationToken cancellationToken
-    )
-    {
-        if ((file is null) || (file.Length == 0))
-        {
-            errors["file"] = ["Choose the app's zip file."];
-            return null;
-        }
-
-        if (file.Length > _limits.MaxBytes)
-            throw new ApiProblemException(ApiProblem.TooLarge());
-
-        Stream zip = file.OpenReadStream();
-        if (!zip.CanSeek)
-        {
-            MemoryStream copy = new((int)file.Length);
-            await zip.CopyToAsync(copy, cancellationToken);
-            await zip.DisposeAsync();
-            copy.Position = 0;
-            zip = copy;
-        }
-
-        if (AppPackage.Check(zip, _limits) is string problem)
-        {
-            await zip.DisposeAsync();
-            errors["file"] = [problem];
-            return null;
-        }
-
-        return zip;
-    }
+    ) =>
+        ZipUpload.OpenAsync(
+            file,
+            _limits,
+            AppPackage.HasAssembly,
+            "Choose the app's zip file.",
+            errors,
+            cancellationToken
+        );
 
     /// <summary>Reads a text/plain UTF-8 body of at most <see cref="MaxConfigBytes"/>.</summary>
     private static async Task<string> ReadTextAsync(HttpContext context, CancellationToken cancellationToken)

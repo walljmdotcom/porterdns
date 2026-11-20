@@ -9,11 +9,11 @@ using Xunit;
 
 namespace DnsServerCore.Tests.Api;
 
-/// <summary>Every DNS settings section needs settings: view to read and settings: modify to replace.</summary>
+/// <summary>Every settings section but sign-in needs settings: view to read and settings: modify to replace.</summary>
 public sealed class SettingsPermissionTests : IClassFixture<RunningWebService>
 {
     public static readonly TheoryData<string> Sections =
-        ["recursion", "cache", "server", "encrypted-dns", "rate-limiting", "tsig-keys"];
+        ["recursion", "cache", "server", "encrypted-dns", "rate-limiting", "tsig-keys", "console"];
 
     private readonly WebServiceHarness _web;
 

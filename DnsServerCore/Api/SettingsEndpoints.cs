@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using DnsServerCore.Auth;
 using DnsServerCore.Dns;
@@ -15,9 +16,9 @@ using TechnitiumLibrary.Net;
 namespace DnsServerCore.Api;
 
 /// <summary>
-/// The DNS settings under /api/v1/settings. Each section is one resource: GET returns it, and PUT replaces it after
-/// checking every field, so a refused PUT changes nothing. A change applies to the running server and is saved to
-/// dns.config. Section: settings, view to read and modify to change.
+/// The server's settings under /api/v1/settings. Each section is one resource: GET returns it, and PUT replaces it
+/// after checking every field, so a refused PUT changes nothing. A change applies to the running server and is saved
+/// to dns.config, or webservice.config for the console's own. Section: settings, view to read and modify to change.
 /// </summary>
 internal static class SettingsEndpoints
 {
@@ -32,6 +33,7 @@ internal static class SettingsEndpoints
         EncryptedDnsSettingsEndpoints.Map(settings, store);
         RateLimitSettingsEndpoints.Map(settings, store);
         TsigKeySettingsEndpoints.Map(settings, store);
+        ConsoleSettingsEndpoints.Map(settings, store);
     }
 }
 
@@ -50,16 +52,37 @@ internal sealed class SettingsStore
     /// <summary>Held from validating a PUT through applying it.</summary>
     public Lock Lock { get; } = new();
 
+    public const string NoQuicMessage = "This system has no QUIC support. On Linux, install libmsquic.";
+
     /// <summary>Saves dns.config the way other changes do, after a short delay, and logs who changed what.</summary>
     public void Saved(HttpContext context, string section)
     {
         Server.SaveConfigFile();
+        Logged(context, section);
+    }
 
+    /// <summary>Logs who changed a section, for a section saved to a file other than dns.config.</summary>
+    public void Logged(HttpContext context, string section)
+    {
         UserSession caller = ApiCaller.Require(context);
         Host.Log.Write(
             Host.GetClientEndPoint(context),
             "[" + caller.User.Username + "] " + section + " settings were updated."
         );
+    }
+
+    /// <summary>Whether this system can serve QUIC, which DNS over QUIC and HTTP/3 need.</summary>
+    public static bool QuicSupported()
+    {
+        try
+        {
+            DnsServer.ValidateQuicSupport();
+            return true;
+        }
+        catch (DnsServerException)
+        {
+            return false;
+        }
     }
 }
 
@@ -76,6 +99,9 @@ internal sealed class FieldErrors
 
     /// <summary>The engine writes each list's length in one byte.</summary>
     public const int MaxListLength = 255;
+
+    /// <summary>The engine writes each text setting's length in one byte.</summary>
+    public const int MaxTextLength = 255;
 
     /// <summary>The largest TTL RFC 2181 allows.</summary>
     public const long MaxTtl = int.MaxValue;
@@ -201,6 +227,20 @@ internal sealed class FieldErrors
 
         return parsed;
     }
+
+    /// <summary>An HTTP header name: 1 to 255 token characters.</summary>
+    public string HeaderName(string? value, string field)
+    {
+        string name = value?.Trim() ?? "";
+        if ((name.Length is > 0 and <= MaxTextLength) && name.All(IsTokenChar))
+            return name;
+
+        Add(field, name.Length == 0 ? Required : "Enter a header name, such as X-Real-IP.");
+        return name;
+    }
+
+    private static bool IsTokenChar(char c) =>
+        char.IsAsciiLetterOrDigit(c) || "!#$%&'*+-.^_`|~".Contains(c, StringComparison.Ordinal);
 
     /// <summary>Text quoted back in a message, cut short so a long value can't fill the response.</summary>
     public static string Shorten(string text) => text.Length <= 64 ? text : text[..61] + "...";

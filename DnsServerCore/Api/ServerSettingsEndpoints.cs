@@ -319,52 +319,16 @@ internal sealed class ServerSettingsEndpoints
             if (endPoint is InterfaceEndPoint { InterfaceName: not null })
                 continue;
 
-            if (current.Any(held => Overlaps(held, endPoint)))
+            if (current.Any(held => ListenEndPoints.Overlaps(held, endPoint)))
                 continue;
 
-            if (!CanBind(endPoint, SocketType.Dgram, ProtocolType.Udp)
-                || !CanBind(endPoint, SocketType.Stream, ProtocolType.Tcp))
+            if (!ListenEndPoints.CanBind(endPoint, SocketType.Dgram, ProtocolType.Udp)
+                || !ListenEndPoints.CanBind(endPoint, SocketType.Stream, ProtocolType.Tcp))
             {
                 return endPoint;
             }
         }
 
         return null;
-    }
-
-    private static bool Overlaps(IPEndPoint held, IPEndPoint wanted)
-    {
-        if (held.Port != wanted.Port)
-            return false;
-
-        if (held.Address.Equals(wanted.Address))
-            return true;
-
-        return IsWildcard(held.Address) || IsWildcard(wanted.Address);
-    }
-
-    private static bool IsWildcard(IPAddress address) =>
-        address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any);
-
-    private static bool CanBind(IPEndPoint endPoint, SocketType socketType, ProtocolType protocolType)
-    {
-        try
-        {
-            using Socket socket = new(endPoint.AddressFamily, socketType, protocolType);
-
-            // The server's TCP listener reuses addresses on Unix, so a closing connection doesn't block it either.
-            if ((protocolType == ProtocolType.Tcp) && !OperatingSystem.IsWindows())
-                socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-
-            if (endPoint.AddressFamily == AddressFamily.InterNetworkV6)
-                socket.DualMode = false;
-
-            socket.Bind(endPoint);
-            return true;
-        }
-        catch (SocketException)
-        {
-            return false;
-        }
     }
 }

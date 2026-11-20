@@ -38,6 +38,7 @@ internal static class ApiV1
         PermissionEndpoints.Map(api, host);
         SignInSettingsEndpoints.Map(api, host);
         SettingsEndpoints.Map(api, host);
+        BackupEndpoints.Map(api, host);
         MetricsEndpoints.Map(api, host);
         EventEndpoints.Map(api, host);
         AppEndpoints.Map(api, host);

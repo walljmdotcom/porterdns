@@ -830,8 +830,11 @@ namespace DnsServerCore
             }
         }
 
-        internal async Task RestoreConfigAsync(Stream zipStream, bool authConfig, bool webServiceSettings, bool dnsSettings, bool logSettings, bool zones, bool allowedZones, bool blockedZones, bool blockLists, bool apps, bool scopes, bool stats, bool logs, bool deleteExistingFiles, UserSession implantSession = null)
+        /// <returns>Whether the restored sign-in settings changed how the web service reaches single sign-on.</returns>
+        internal async Task<bool> RestoreConfigAsync(Stream zipStream, bool authConfig, bool webServiceSettings, bool dnsSettings, bool logSettings, bool zones, bool allowedZones, bool blockedZones, bool blockLists, bool apps, bool scopes, bool stats, bool logs, bool deleteExistingFiles, UserSession implantSession = null)
         {
+            bool signInChanged = false;
+
             await using (ZipArchive backupZip = new ZipArchive(zipStream, ZipArchiveMode.Read, false, Encoding.UTF8))
             {
                 {
@@ -896,7 +899,7 @@ namespace DnsServerCore
                             //dynamically load and apply auth config
                             await using (Stream stream = entry.Open())
                             {
-                                _authManager.LoadConfig(stream, out _, implantSession);
+                                _authManager.LoadConfig(stream, out signInChanged, implantSession);
                             }
                         }
 
@@ -1252,6 +1255,8 @@ namespace DnsServerCore
                     }
                 }
             }
+
+            return signInChanged;
         }
 
         private static async Task CreateBackupEntryFromSharedFileAsync(ZipArchive backupZip, string sourceFileName, string entryName)
@@ -1285,9 +1290,12 @@ namespace DnsServerCore
             RestartService(restartDnsService, restartWebService, _webServiceLocalAddresses, _webServiceHttpPort, _webServiceTlsPort);
         }
 
+        /// <summary>The most recent restart of the web service or DNS service, which tests wait on.</summary>
+        internal Task LastRestart { get; private set; } = Task.CompletedTask;
+
         private void RestartService(bool restartDnsService, bool restartWebService, IReadOnlyList<IPAddress> oldWebServiceLocalAddresses, int oldWebServiceHttpPort, int oldWebServiceTlsPort)
         {
-            ThreadPool.QueueUserWorkItem(async delegate (object state)
+            LastRestart = Task.Run(async delegate ()
             {
                 if (restartWebService)
                 {
@@ -2443,6 +2451,10 @@ namespace DnsServerCore
 
             if (_webServiceUseSelfSignedTlsCertificate)
             {
+                // Making a key is skipped until HTTPS is on, so choosing the option alone writes no certificate.
+                if (!_webServiceEnableTls)
+                    return;
+
                 string oldSelfSignedCertificateFilePath = Path.Combine(_configFolder, "cert.pfx");
 
                 if (!oldSelfSignedCertificateFilePath.Equals(_log.ConvertToAbsolutePath(_webServiceTlsCertificatePath), Environment.OSVersion.Platform == PlatformID.Win32NT ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) && File.Exists(oldSelfSignedCertificateFilePath) && !File.Exists(selfSignedCertificateFilePath))
