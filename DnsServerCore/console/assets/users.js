@@ -4,11 +4,14 @@
 
 import { api, ApiError, errorText as message } from "./api.js";
 import { buttonHtml, confirmDialog, esc, formatAgo, setError, sheet, showModal } from "./dom.js";
-import { navigate, onNavigate, param, parseRoute, withParam } from "./router.js";
+import { navigate, param, withParam } from "./router.js";
+import { closeSheet, closeSheetOffPage, showSheet, syncSheet } from "./sheets.js";
 import { toast, undoToast } from "./toast.js";
 
 const ROOT = "/console/users";
 const SHEET_ID = "users-sheet";
+
+closeSheetOffPage(SHEET_ID, "users");
 
 const TABS = [
     { id: "users", path: "", label: "Users" },
@@ -115,18 +118,9 @@ function checkHtml({ name, value, label, sub = "", checked, why = null, readOnly
 }
 
 let view = null;
-let watching = false;
 
 /** Draws the page for the URL. Called on every change of URL while the page is showing. */
 export function renderUsers(main, { page, route, me }) {
-    if (!watching) {
-        watching = true;
-        // A sheet belongs to this page, so it closes when the browser goes to another one.
-        onNavigate(() => {
-            if (parseRoute(location.pathname)?.page !== "users") closeSheet();
-        });
-    }
-
     if (view === null || !main.contains(view.root)) {
         main.innerHTML = `
             <div class="users-page">
@@ -155,7 +149,7 @@ export function renderUsers(main, { page, route, me }) {
     const body = view.root.querySelector("#users-body");
     if (tab === undefined) {
         view.tab = null;
-        closeSheet();
+        closeSheet(SHEET_ID);
         body.innerHTML = `<div class="panel"><div class="empty"><strong>Nothing is here</strong>There's no tab at this address.<br><a class="btn" href="${ROOT}">Go to users</a></div></div>`;
         view.root.querySelector("#users-actions").innerHTML = "";
         return;
@@ -165,7 +159,7 @@ export function renderUsers(main, { page, route, me }) {
         view.tab = tab.id;
         view.data = null;
         view.edit = null;
-        closeSheet();
+        closeSheet(SHEET_ID);
         body.innerHTML = VIEWS[tab.id].skeleton(view);
         VIEWS[tab.id].wire(view, body);
         drawActions(view);
@@ -213,43 +207,12 @@ function drawActions(v) {
     actions.querySelector("#new-group")?.addEventListener("click", () => openNewGroup());
 }
 
-function openSheetElement() {
-    return document.getElementById(SHEET_ID);
-}
-
-function closeSheet() {
-    const open = openSheetElement();
-    if (open !== null) {
-        open.dataset.closing = "page";
-        open.close();
-    }
-}
-
-/**
- * Opens, keeps, or closes the user or group sheet to match the URL. The URL owns which one is open, so closing the
- * sheet takes its name out of the URL.
- */
-function syncSheet(v, kind, name, open) {
-    const existing = openSheetElement();
+/** Opens, keeps, or closes the user or group sheet to match the URL, rebuilding it when `v.reopen` is set. */
+function syncNamedSheet(v, kind, name, open) {
     const key = name ? kind + ":" + name.toLowerCase() : "";
-    if (existing !== null && existing.dataset.key === key && !v.reopen) return;
+    const reopen = v.reopen;
     v.reopen = false;
-    if (existing !== null) {
-        existing.dataset.closing = "page";
-        // Closing gives focus back to what opened the sheet; a sheet about to be replaced is just removed.
-        if (key) existing.remove();
-        else existing.close();
-    }
-    if (key) open(name, key);
-}
-
-function showSheet(dialog, key, paramName) {
-    dialog.dataset.key = key;
-    dialog.addEventListener("close", () => {
-        if (dialog.dataset.closing === "page") return;
-        if (param(paramName) !== "") navigate(withParam(paramName, ""), { replace: true });
-    });
-    showModal(dialog);
+    syncSheet(SHEET_ID, key, () => open(name, key), { reopen });
 }
 
 /** Puts a replaced sheet's focus back on the control that had it. */
@@ -300,7 +263,7 @@ const usersView = {
                 </table>`;
         }
 
-        syncSheet(v, "user", param("user"), (name, key) => openUserSheet(v, name, key));
+        syncNamedSheet(v, "user", param("user"), (name, key) => openUserSheet(v, name, key));
     },
 };
 
@@ -341,7 +304,6 @@ async function openUserSheet(v, username, key) {
     if (param("user").toLowerCase() !== username.toLowerCase()) return;
 
     const focusedId = document.activeElement?.closest(`#${SHEET_ID}`) ? document.activeElement.id : null;
-    openSheetElement()?.remove();
 
     const me = v.me;
     const write = canWrite(me);
@@ -647,7 +609,7 @@ const groupsView = {
                 </tr>`).join("")}</tbody>
             </table>`;
 
-        syncSheet(v, "group", param("group"), (name, key) => openGroupSheet(v, name, key));
+        syncNamedSheet(v, "group", param("group"), (name, key) => openGroupSheet(v, name, key));
     },
 };
 
@@ -667,7 +629,6 @@ async function openGroupSheet(v, name, key) {
     if (param("group").toLowerCase() !== name.toLowerCase()) return;
 
     const focusedId = document.activeElement?.closest(`#${SHEET_ID}`) ? document.activeElement.id : null;
-    openSheetElement()?.remove();
 
     const me = v.me;
     const write = canWrite(me);

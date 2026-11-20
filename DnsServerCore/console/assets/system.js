@@ -4,7 +4,8 @@
 
 import { api, ApiError, apiUrl, errorText } from "./api.js";
 import { confirmDialog, esc, formatAgo, setError, sheet, showModal, wireCopy } from "./dom.js";
-import { LOGIN, currentLocation, navigate, onNavigate, param, parseRoute, withParam } from "./router.js";
+import { LOGIN, currentLocation, navigate, param, parseRoute, withParam } from "./router.js";
+import { closeSheet, closeSheetOffPage, showSheet, syncSheet } from "./sheets.js";
 import { toast } from "./toast.js";
 import { SECTIONS, sectionLabel } from "./users.js";
 
@@ -12,6 +13,8 @@ const ROOT = "/console/system";
 const SHEET_ID = "system-sheet";
 const LOG_PAGE = 200;
 const FLAGS = ["view", "modify", "delete"];
+
+closeSheetOffPage(SHEET_ID, "system");
 
 const TABS = [
     { id: "apps", label: "Apps", can: me => me.permissions.apps?.view === true },
@@ -39,18 +42,9 @@ function fail(error) {
 }
 
 let view = null;
-let watching = false;
 
 /** Draws the page for the URL. Called on every change of URL while the page is showing. */
 export function renderSystem(main, { page, route, me }) {
-    if (!watching) {
-        watching = true;
-        // A sheet belongs to this page, so it closes when the browser goes to another one.
-        onNavigate(() => {
-            if (parseRoute(location.pathname)?.page !== "system") closeSheet();
-        });
-    }
-
     const tabs = TABS.filter(t => t.can(me));
     if (view === null || !main.contains(view.root)) {
         main.innerHTML = `
@@ -83,7 +77,7 @@ export function renderSystem(main, { page, route, me }) {
     const body = view.root.querySelector("#system-body");
     if (tab === undefined || extra) {
         view.tab = null;
-        closeSheet();
+        closeSheet(SHEET_ID);
         const hidden = TABS.some(t => t.id === tabId);
         body.innerHTML = `<div class="panel"><div class="empty"><strong>${hidden ? "No access" : "Nothing is here"}</strong>${hidden ? "Your account doesn't have access to this tab." : "There's no tab at this address."}<br><a class="btn" href="${ROOT}">Go to System</a></div></div>`;
         return;
@@ -92,7 +86,7 @@ export function renderSystem(main, { page, route, me }) {
     if (view.tab !== tab.id) {
         view.tab = tab.id;
         view.data = null;
-        closeSheet();
+        closeSheet(SHEET_ID);
         body.innerHTML = VIEWS[tab.id].skeleton(view);
         VIEWS[tab.id].wire(view, body);
     }
@@ -125,18 +119,6 @@ async function show(v, route, anchor) {
         const target = v.root.querySelector("#system-content");
         target.innerHTML = `<div class="empty"><strong>${error.code === "forbidden" ? "No access" : "This didn't load"}</strong>${esc(errorText(error))}<br><button class="btn" type="button" id="system-retry">Try again</button></div>`;
         target.querySelector("#system-retry").addEventListener("click", () => refresh());
-    }
-}
-
-function openSheetElement() {
-    return document.getElementById(SHEET_ID);
-}
-
-function closeSheet() {
-    const open = openSheetElement();
-    if (open !== null) {
-        open.dataset.closing = "page";
-        open.close();
     }
 }
 
@@ -195,15 +177,8 @@ const appsView = {
 /** Opens, keeps, or closes the app settings sheet to match the URL's `app`. */
 function syncAppSheet(v) {
     const name = param("app");
-    const open = openSheetElement();
     const key = name ? "app:" + name : "";
-    if (open !== null && open.dataset.key === key) return;
-    if (open !== null && open.dataset.key) {
-        open.dataset.closing = "page";
-        if (key) open.remove();
-        else open.close();
-    }
-    if (key) openAppSheet(v, name, key);
+    syncSheet(SHEET_ID, key, () => openAppSheet(v, name, key));
 }
 
 async function openAppSheet(v, name, key) {
@@ -238,8 +213,6 @@ async function openAppSheet(v, name, key) {
         </div>`,
         `${write ? `<button class="btn quiet footer-start" type="button" id="app-format">Format</button>` : ""}<button class="btn quiet" type="button" data-close>${write ? "Cancel" : "Close"}</button>${write ? `<button class="btn primary" type="submit" id="app-save">Save settings</button>` : ""}`
     );
-    dialog.dataset.key = key;
-
     const text = dialog.querySelector("#app-config");
     const state = dialog.querySelector("#app-config-state");
     text.value = typeof saved === "string" ? saved : "";
@@ -297,11 +270,7 @@ async function openAppSheet(v, name, key) {
         }
     });
 
-    dialog.addEventListener("close", () => {
-        if (dialog.dataset.closing === "page") return;
-        if (param("app") !== "") navigate(withParam("app", ""), { replace: true });
-    });
-    showModal(dialog);
+    showSheet(dialog, key, "app");
     text.focus();
 }
 
@@ -375,7 +344,7 @@ function showUploadErrors(dialog, error, fields, fallbackId) {
 }
 
 function openInstallSheet() {
-    closeSheet();
+    closeSheet(SHEET_ID);
     const dialog = sheet(
         SHEET_ID,
         "Install an app",
@@ -434,7 +403,7 @@ function openInstallSheet() {
 }
 
 function openUpdateSheet(name) {
-    closeSheet();
+    closeSheet(SHEET_ID);
     const dialog = sheet(
         SHEET_ID,
         `Update ${name}`,
@@ -600,7 +569,7 @@ function browserName(agent) {
 }
 
 function openTokenSheet(v) {
-    closeSheet();
+    closeSheet(SHEET_ID);
     const me = v.me;
     const sections = Object.keys(me.permissions);
     const rows = sections.map(section => `

@@ -6,13 +6,16 @@
 
 import { api, ApiError, apiUrl, errorText, request } from "./api.js";
 import { buttonHtml, confirmDialog, esc, formatAgo, setError, sheet, showModal, wireCopy } from "./dom.js";
-import { navigate, onNavigate, param, parseRoute } from "./router.js";
+import { navigate, param, parseRoute } from "./router.js";
+import { closeSheet, closeSheetOffPage, showSheet, syncSheet } from "./sheets.js";
 import { toast, undoToast } from "./toast.js";
 import { holdsOnZone } from "./users.js";
 
 const ROOT = "/console/zones";
 const RECORD_SHEET = "zone-record-sheet";
 const ZONE_WHY = "zone-why";
+
+closeSheetOffPage(RECORD_SHEET, "zones");
 
 const TABS = [
     { id: "records", path: "", label: "Records" },
@@ -332,18 +335,9 @@ function lockedAttrs(locked) {
 // ---------- Page ----------
 
 let view = null;
-let watching = false;
 
 /** Draws the page for the URL. Called on every change of URL while the page is showing. */
 export function renderZones(main, { page, route, me }) {
-    if (!watching) {
-        watching = true;
-        // A sheet belongs to this page, so it closes when the browser goes to another one.
-        onNavigate(() => {
-            if (parseRoute(location.pathname)?.page !== "zones") closeRecordSheet();
-        });
-    }
-
     if (view === null || !main.contains(view.root)) {
         main.innerHTML = `
             <div class="zones-page">
@@ -452,17 +446,17 @@ async function showZone(v, zoneName, tab) {
         v.headKey = null;
         v.tabKey = null;
         v.tabData = null;
-        closeRecordSheet();
+        closeSheet(RECORD_SHEET);
     }
     v.tab = tab;
 
     if (zoneName === null) {
-        closeRecordSheet();
+        closeSheet(RECORD_SHEET);
         main.innerHTML = `<div class="empty"><strong>Pick a zone</strong>Choose a zone on the left to see its records and settings.</div>`;
         return;
     }
     if (tab === undefined) {
-        closeRecordSheet();
+        closeSheet(RECORD_SHEET);
         main.innerHTML = `<div class="empty"><strong>Nothing is here</strong>There's no tab at this address.<br><a class="btn" href="${esc(zoneUrl(zoneName))}">Go to the records</a></div>`;
         v.headKey = null;
         return;
@@ -482,7 +476,7 @@ async function showZone(v, zoneName, tab) {
             v.headKey = null;
         } catch (error) {
             if (gen !== v.zoneGen) return;
-            closeRecordSheet();
+            closeSheet(RECORD_SHEET);
             v.headKey = null;
             const forbidden = error instanceof ApiError && error.code === "forbidden";
             main.innerHTML = forbidden
@@ -514,7 +508,7 @@ async function showZone(v, zoneName, tab) {
                 v.tabData = { tab: tab.id, ...data };
             } catch (error) {
                 if (gen !== v.tabGen) return;
-                closeRecordSheet();
+                closeSheet(RECORD_SHEET);
                 body.innerHTML = `<div class="empty"><strong>This didn't load</strong>${esc(errorText(error))}<br><button class="btn" type="button" id="tab-retry">Try again</button></div>`;
                 body.querySelector("#tab-retry").addEventListener("click", () => reload(v, { list: false }));
                 return;
@@ -803,38 +797,22 @@ async function deleteRecord(v, rec) {
 
 // ---------- Record sheet ----------
 
-function closeRecordSheet() {
-    const open = document.getElementById(RECORD_SHEET);
-    if (open !== null) {
-        open.dataset.closing = "page";
-        open.close();
-    }
-}
-
 /** Opens, keeps, or closes the record sheet to match the URL's `record`. */
 function syncRecordSheet(v) {
     const wanted = v.tab?.id === "records" && v.tabData?.tab === "records" ? param("record") : "";
-    const existing = document.getElementById(RECORD_SHEET);
-    if (existing !== null && existing.open && existing.dataset.key === wanted) return;
-    if (existing !== null) {
-        existing.dataset.closing = "page";
-        // A sheet that just closed stays in the page until its close event removes it.
-        if (wanted || !existing.open) existing.remove();
-        else existing.close();
-    }
-    if (!wanted) return;
-
-    if (wanted === "new") {
-        openRecordSheet(v, null);
-        return;
-    }
-    const record = v.tabData.page.items.find(rec => rec.id === wanted);
-    if (record === undefined) {
-        toast("That record changed or isn't on this page. Open it again from the list.", { level: "warning" });
-        navigate(urlWith({ record: null }), { replace: true });
-        return;
-    }
-    openRecordSheet(v, record);
+    syncSheet(RECORD_SHEET, wanted, () => {
+        if (wanted === "new") {
+            openRecordSheet(v, null);
+            return;
+        }
+        const record = v.tabData.page.items.find(rec => rec.id === wanted);
+        if (record === undefined) {
+            toast("That record changed or isn't on this page. Open it again from the list.", { level: "warning" });
+            navigate(urlWith({ record: null }), { replace: true });
+            return;
+        }
+        openRecordSheet(v, record);
+    });
 }
 
 let appsCache = null;
@@ -889,8 +867,6 @@ function openRecordSheet(v, record) {
          <button class="btn quiet" type="button" data-close>${editable ? "Cancel" : "Close"}</button>
          ${editable ? `<button class="btn primary" type="submit" id="zr-save">${isNew ? "Add record" : "Save record"}</button>` : ""}`
     );
-    dialog.dataset.key = isNew ? "new" : record.id;
-
     const typeSelect = dialog.querySelector("#zr-type");
     const nameInput = dialog.querySelector("#zr-name");
     const currentType = () => (typeSelect.value === OTHER_TYPE ? dialog.querySelector("#zr-otherType").value.trim().toUpperCase() : typeSelect.value);
@@ -963,8 +939,7 @@ function openRecordSheet(v, record) {
                 const before = recordBody(record, ptr);
                 undoToast(`Saved ${fullName(saved.name, z.name)} ${saved.type}.`, () => api.put(records + "/" + encodeURIComponent(saved.id), before), () => reload(view, { list: ptr }));
             }
-            dialog.dataset.closing = "page";
-            dialog.close();
+            closeSheet(RECORD_SHEET);
             navigate(urlWith({ record: null }), { replace: true });
             reload(v, { list: ptr || type === "SOA" });
         } catch (error) {
@@ -975,11 +950,7 @@ function openRecordSheet(v, record) {
 
     dialog.querySelector("#zr-delete:not([disabled])")?.addEventListener("click", () => deleteRecord(v, record));
 
-    dialog.addEventListener("close", () => {
-        if (dialog.dataset.closing === "page") return;
-        if (param("record")) navigate(urlWith({ record: null }), { replace: true });
-    });
-    showModal(dialog);
+    showSheet(dialog, isNew ? "new" : record.id, "record");
     (editable ? (isNew ? nameInput : dialog.querySelector("#zr-data input, #zr-data select, #zr-data textarea")) : dialog.querySelector("[data-close]"))?.focus();
 }
 
