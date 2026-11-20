@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using DnsServerCore.Dhcp;
 using DnsServerCore.Dhcp.Options;
 using DnsServerCore.Dns.ResourceRecords;
+using TechnitiumLibrary.Net;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
 using Xunit;
@@ -14,7 +15,8 @@ namespace DnsServerCore.Tests.Dhcp;
 
 /// <summary>
 /// The options a client sends that change the reply: client FQDN (81) and the parameter request
-/// list (55), plus the domain search option (119) the scope sends back.
+/// list (55), plus the domain search option (119) the scope sends back, and how each option
+/// reads off the wire.
 /// </summary>
 public sealed class DhcpOptionTests
 {
@@ -237,24 +239,140 @@ public sealed class DhcpOptionTests
         Assert.Equal(expected, stream.ToArray());
     }
 
-    /// <summary>
-    /// Records current behavior, which looks like a bug. Reading option 119 keeps going while the
-    /// value has any length at all rather than while bytes remain, so it reads past the end and
-    /// throws, and no message carrying the option parses. The server never reads one in practice:
-    /// clients ask for it in the parameter request list rather than send it.
-    /// </summary>
+    /// <summary>The domain search list reads back off the wire as the scope wrote it, compression included.</summary>
     [Fact]
-    public async Task DomainSearch_ReadBackFromTheWire_Throws_RecordsCurrentBehavior()
+    public async Task DomainSearch_ReadsBackFromTheWire()
     {
         await using DhcpHarness harness = new();
         Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
-        scope.DomainSearchList = [Domain];
-        DhcpMessage? offer = await harness.ReplyAsync(DhcpHarness.Discover(ClientA));
-        Assert.NotNull(offer);
-        using MemoryStream stream = new();
-        offer.WriteTo(stream);
-        stream.Position = 0;
+        string[] names = [Domain, "lab." + Domain, "other.example"];
+        scope.DomainSearchList = names;
 
-        Assert.Throws<EndOfStreamException>(() => new DhcpMessage(stream));
+        DhcpMessage? offer = await harness.OfferAsync(DhcpHarness.Discover(ClientA));
+
+        Assert.NotNull(offer);
+        Assert.Equal(names, DhcpHarness.OptionOf<DomainSearchOption>(offer).SearchStrings);
     }
+
+    public static TheoryData<byte> OptionCodes =>
+    [
+        1, 3, 6, 12, 15, 28, 43, 44, 50, 51, 54, 55, 57, 58, 59, 60, 61, 81, 119, 121, 138, 150,
+    ];
+
+    /// <summary>
+    /// Every option the server reads by type writes to the same bytes after a trip through a
+    /// message. Message type (53) is in every message already, and option overload (52) changes
+    /// how the sname and file fields parse, so neither is listed. NTP servers (42) is read as a
+    /// plain option, not by type.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(OptionCodes))]
+    public void Option_ReadsBackAsWritten(byte code)
+    {
+        DhcpOption option = SampleOption((DhcpOptionCode)code);
+
+        DhcpMessage message = DhcpHarness.Client(DhcpMessageType.Discover, ClientA, [option]);
+
+        DhcpOption parsed = Assert.Single(message.Options, candidate => candidate.Code == option.Code);
+        Assert.Equal(option.GetType(), parsed.GetType());
+        Assert.Equal(Bytes(option), Bytes(parsed));
+    }
+
+    /// <summary>
+    /// Malformed domain search values are refused: empty, a label or pointer cut short, a name
+    /// with no terminating zero, a pointer past the end, a pointer loop, and a label too long.
+    /// </summary>
+    [Theory]
+    [InlineData(new byte[] { }, typeof(InvalidDataException))]
+    [InlineData(new byte[] { 4, (byte)'d', (byte)'h' }, typeof(EndOfStreamException))]
+    [InlineData(new byte[] { 1, (byte)'a' }, typeof(EndOfStreamException))]
+    [InlineData(new byte[] { 1, (byte)'a', 0, 1, (byte)'b' }, typeof(EndOfStreamException))]
+    [InlineData(new byte[] { 0xC0 }, typeof(EndOfStreamException))]
+    [InlineData(new byte[] { 0xC0, 0x10 }, typeof(EndOfStreamException))]
+    [InlineData(new byte[] { 1, (byte)'a', 0xC0, 0x05 }, typeof(EndOfStreamException))]
+    [InlineData(new byte[] { 0xC0, 0x00 }, typeof(DnsClientException))]
+    [InlineData(new byte[] { 1, (byte)'a', 0, 0xC0, 0x03 }, typeof(DnsClientException))]
+    [InlineData(new byte[] { 64, 0 }, typeof(DnsClientException))]
+    public void DomainSearch_RefusesAMalformedValue(byte[] value, Type expected)
+    {
+        Assert.Throws(expected, () => ParseOption(DhcpOptionCode.DomainSearch, value));
+    }
+
+    /// <summary>A CAPWAP access controller list is whole IPv4 addresses, at least one.</summary>
+    [Theory]
+    [InlineData(new byte[] { })]
+    [InlineData(new byte[] { 192, 0, 2 })]
+    [InlineData(new byte[] { 192, 0, 2, 6, 192 })]
+    [InlineData(new byte[] { 192, 0, 2, 6, 192, 0, 2 })]
+    public void CapwapAccessControllers_RefusesAMalformedValue(byte[] value)
+    {
+        Assert.Throws<InvalidDataException>(() => ParseOption(DhcpOptionCode.CAPWAPAccessControllerAddresses, value));
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0 }, new string[] { "" })]
+    [InlineData(new byte[] { 1, (byte)'a', 0 }, new string[] { "a" })]
+    [InlineData(new byte[] { 1, (byte)'a', 0, 1, (byte)'b', 0xC0, 0x00 }, new string[] { "a", "b.a" })]
+    public void DomainSearch_ReadsAWellFormedValue(byte[] value, string[] names)
+    {
+        DomainSearchOption option = Assert.IsType<DomainSearchOption>(ParseOption(DhcpOptionCode.DomainSearch, value));
+
+        Assert.Equal(names, option.SearchStrings);
+    }
+
+    private static DhcpOption ParseOption(DhcpOptionCode code, byte[] value)
+    {
+        using MemoryStream stream = new([(byte)code, (byte)value.Length, .. value]);
+        DhcpOption option = DhcpOption.Parse(stream);
+        option.ParseOptionValue();
+        return option;
+    }
+
+    private static byte[] Bytes(DhcpOption option)
+    {
+        using MemoryStream stream = new();
+        option.WriteTo(stream);
+        return stream.ToArray();
+    }
+
+    private static DhcpOption SampleOption(DhcpOptionCode code) => code switch
+    {
+        DhcpOptionCode.SubnetMask => new SubnetMaskOption(IPAddress.Parse("255.255.255.0")),
+        DhcpOptionCode.Router => new RouterOption([IPAddress.Parse("192.0.2.1"), IPAddress.Parse("192.0.2.2")]),
+        DhcpOptionCode.DomainNameServer => new DomainNameServerOption([IPAddress.Parse("192.0.2.3")]),
+        DhcpOptionCode.HostName => new HostNameOption("laptop"),
+        DhcpOptionCode.DomainName => new DomainNameOption(Domain),
+        DhcpOptionCode.BroadcastAddress => new BroadcastAddressOption(IPAddress.Parse("192.0.2.255")),
+        DhcpOptionCode.VendorSpecificInformation => new VendorSpecificInformationOption([1, 2, 0xAB]),
+        DhcpOptionCode.NetBiosOverTcpIpNameServer => new NetBiosNameServerOption([IPAddress.Parse("192.0.2.5")]),
+        DhcpOptionCode.RequestedIpAddress => new RequestedIpAddressOption(IPAddress.Parse("192.0.2.10")),
+        DhcpOptionCode.IpAddressLeaseTime => new IpAddressLeaseTimeOption(86400),
+        DhcpOptionCode.ServerIdentifier => new ServerIdentifierOption(DhcpHarness.ServerAddress),
+        DhcpOptionCode.ParameterRequestList => new ParameterRequestListOption(
+            [DhcpOptionCode.SubnetMask, DhcpOptionCode.DomainSearch]
+        ),
+        DhcpOptionCode.MaximumDhcpMessageSize => new MaximumDhcpMessageSizeOption(1500),
+        DhcpOptionCode.RenewalTimeValue => new RenewalTimeValueOption(43200),
+        DhcpOptionCode.RebindingTimeValue => new RebindingTimeValueOption(75600),
+        DhcpOptionCode.VendorClassIdentifier => new VendorClassIdentifierOption("MSFT 5.0"),
+        DhcpOptionCode.ClientIdentifier => new ClientIdentifierOption(1, [0x00, 0x11, 0x22, 0x33, 0x44, 0x0A]),
+        DhcpOptionCode.ClientFullyQualifiedDomainName => new ClientFullyQualifiedDomainNameOption(
+            (ClientFullyQualifiedDomainNameFlags)(UpdateDns | WireFormat),
+            0,
+            0,
+            "laptop." + Domain
+        ),
+        DhcpOptionCode.DomainSearch => new DomainSearchOption([Domain, "lab." + Domain, "other.example"]),
+        DhcpOptionCode.ClasslessStaticRoute => new ClasslessStaticRouteOption(
+            [Route("10.0.0.0", 8, "192.0.2.1"), Route("198.51.100.0", 24, "192.0.2.2")]
+        ),
+        DhcpOptionCode.CAPWAPAccessControllerAddresses => new CAPWAPAccessControllerOption(
+            [IPAddress.Parse("192.0.2.6"), IPAddress.Parse("192.0.2.7")]
+        ),
+        DhcpOptionCode.TftpServerAddress => new TftpServerAddressOption([IPAddress.Parse("192.0.2.8")]),
+        _ => throw new ArgumentOutOfRangeException(nameof(code)),
+    };
+
+    private static ClasslessStaticRouteOption.Route Route(string destination, int prefixLength, string router) =>
+        new(IPAddress.Parse(destination), IPAddressExtensions.GetSubnetMask(prefixLength), IPAddress.Parse(router));
 }

@@ -50,12 +50,12 @@ namespace DnsServerCore.Dhcp.Options
 
         protected override void ParseOptionValue(Stream s)
         {
-            if (s.Length < 1)
+            if ((s.Length % 4 != 0) || (s.Length < 4))
                 throw new InvalidDataException();
 
             List<IPAddress> apIpAddresses = new List<IPAddress>();
 
-            while (s.Length > 0)
+            while (s.Position < s.Length)
                 apIpAddresses.Add(new IPAddress(s.ReadExactly(4)));
 
             _apIpAddresses = apIpAddresses;
