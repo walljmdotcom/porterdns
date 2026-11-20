@@ -77,19 +77,72 @@ public sealed class DhcpOptionTests
     }
 
     /// <summary>
-    /// Records current behavior, which looks like a bug. A client that sends an empty FQDN and no
-    /// host name leaves the scope no name to give it, so the scope adds a null option to the reply,
-    /// and building the reply throws. The server logs the exception and the client gets no OFFER.
+    /// A client FQDN with no usable first label (empty, blank, the root, or a leading dot) asks the
+    /// server to pick the name: a reservation's host name, then the client's host name option. With
+    /// neither, the server has no name to give, so the OFFER and ACK leave the option out and the
+    /// lease gets no name or A record. Asking for the domain name in a parameter request list takes
+    /// the same path.
     /// </summary>
-    [Fact]
-    public async Task EmptyClientFqdnWithoutAHostName_GetsNoOffer_RecordsCurrentBehavior()
+    [Theory]
+    [InlineData(UpdateDns, "", null, null, false, null)]
+    [InlineData(UpdateDns, "   ", null, null, false, null)]
+    [InlineData(UpdateDns, ".", null, null, false, null)]
+    [InlineData(UpdateDns, ".dhcp.test", null, null, false, null)]
+    [InlineData(UpdateDns | WireFormat, "", null, null, false, null)]
+    [InlineData(UpdateDns | WireFormat, ".", null, null, false, null)]
+    [InlineData(NoDnsUpdate, "", null, null, false, null)]
+    [InlineData(UpdateDns, "", "   ", null, false, null)]
+    [InlineData(UpdateDns, "", null, "", false, null)]
+    [InlineData(UpdateDns, "", null, null, true, null)]
+    [InlineData(UpdateDns, ".", null, "", true, null)]
+    [InlineData(UpdateDns, "", null, "printer", false, "printer.dhcp.test")]
+    [InlineData(UpdateDns, ".", null, "printer", true, "printer.dhcp.test")]
+    [InlineData(UpdateDns, "   ", "laptop", null, false, "laptop.dhcp.test")]
+    [InlineData(UpdateDns, ".", "Host Name", null, false, "Host-Name.dhcp.test")]
+    [InlineData(UpdateDns | WireFormat, ".", "laptop", null, true, "laptop.dhcp.test")]
+    [InlineData(UpdateDns, ".other.example", "laptop", null, false, "laptop.dhcp.test")]
+    public async Task ClientFqdnWithoutAName_TheServerPicksOneOrLeavesTheOptionOut(
+        int flags,
+        string fqdn,
+        string? hostName,
+        string? reservedHostName,
+        bool requestList,
+        string? leaseName
+    )
     {
         await using DhcpHarness harness = new();
         Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
         scope.DomainName = Domain;
-        ClientFullyQualifiedDomainNameOption[] option = [new(ClientFullyQualifiedDomainNameFlags.ShouldUpdateDns, 0, 0, "")];
+        if (reservedHostName is not null)
+            Assert.True(scope.TryAddReservedLease(ScopeTests.Reserved(ClientA, "192.0.2.15", reservedHostName)));
 
-        await Assert.ThrowsAsync<NullReferenceException>(() => harness.ReplyAsync(DhcpHarness.Discover(ClientA, options: option)));
+        DhcpOption[] options = requestList
+            ? [new ClientFullyQualifiedDomainNameOption((ClientFullyQualifiedDomainNameFlags)flags, 0, 0, fqdn), new ParameterRequestListOption([DhcpOptionCode.DomainName])]
+            : [new ClientFullyQualifiedDomainNameOption((ClientFullyQualifiedDomainNameFlags)flags, 0, 0, fqdn)];
+        DhcpMessage? offer = await harness.OfferAsync(DhcpHarness.Discover(ClientA, hostName, options: options));
+        Assert.NotNull(offer);
+        DhcpMessage? ack = await harness.ExchangeAsync(DhcpHarness.Request(ClientA, offer.YourClientIpAddress, hostName, options));
+        Assert.NotNull(ack);
+        Assert.Equal(DhcpMessageType.Ack, ack.DhcpMessageType.Type);
+
+        foreach (DhcpMessage reply in new[] { offer, ack })
+        {
+            Assert.Equal(Domain, DhcpHarness.OptionOf<DomainNameOption>(reply).DomainName);
+            ClientFullyQualifiedDomainNameOption? replied = reply.Options.OfType<ClientFullyQualifiedDomainNameOption>().SingleOrDefault();
+            Assert.Equal(leaseName, replied?.DomainName);
+        }
+
+        Lease lease = Assert.Single(scope.Leases).Value;
+        Assert.Equal(leaseName, lease.HostName);
+        if (leaseName is null)
+        {
+            Assert.Null(harness.Dns.AuthZoneManager.GetAuthZoneInfo(Domain));
+        }
+        else
+        {
+            DnsResourceRecord a = Assert.Single(harness.Dns.AuthZoneManager.GetRecords(Domain, leaseName, DnsResourceRecordType.A));
+            Assert.Equal(lease.Address, ((DnsARecordData)a.RDATA).Address);
+        }
     }
 
     [Fact]

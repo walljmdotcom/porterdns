@@ -578,9 +578,9 @@ namespace DnsServerCore.Dhcp
                 //domain name override by server
                 clientDomainName = DhcpServer.GetSanitizedHostName(reservedLeaseHostName) + "." + _domainName;
             }
-            else if (string.IsNullOrWhiteSpace(request.ClientFullyQualifiedDomainName.DomainName))
+            else if (string.IsNullOrWhiteSpace(request.ClientFullyQualifiedDomainName.DomainName?.Split('.')[0]))
             {
-                //client domain empty and expects server for a fqdn domain name
+                //client domain empty, or the root, or starts with an empty label; expects server for a fqdn domain name
                 if ((request.HostName is null) || string.IsNullOrWhiteSpace(request.HostName.HostName))
                     return null; //server unable to decide a name for client
 
@@ -1166,8 +1166,8 @@ namespace DnsServerCore.Dhcp
                 {
                     options.Add(new DomainNameOption(_domainName));
 
-                    if (request.ClientFullyQualifiedDomainName != null)
-                        options.Add(GetClientFullyQualifiedDomainNameOption(request, reservedLeaseHostName));
+                    if ((request.ClientFullyQualifiedDomainName != null) && (GetClientFullyQualifiedDomainNameOption(request, reservedLeaseHostName) is { } clientFqdn))
+                        options.Add(clientFqdn);
                 }
 
                 if (_domainSearchList is not null)
@@ -1210,8 +1210,8 @@ namespace DnsServerCore.Dhcp
                             {
                                 options.Add(new DomainNameOption(_domainName));
 
-                                if (request.ClientFullyQualifiedDomainName != null)
-                                    options.Add(GetClientFullyQualifiedDomainNameOption(request, reservedLeaseHostName));
+                                if ((request.ClientFullyQualifiedDomainName != null) && (GetClientFullyQualifiedDomainNameOption(request, reservedLeaseHostName) is { } clientFqdn))
+                                    options.Add(clientFqdn);
                             }
 
                             break;
