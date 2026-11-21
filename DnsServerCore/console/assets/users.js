@@ -212,7 +212,9 @@ function syncNamedSheet(v, kind, name, open) {
     const key = name ? kind + ":" + name.toLowerCase() : "";
     const reopen = v.reopen;
     v.reopen = false;
-    syncSheet(SHEET_ID, key, () => open(name, key), { reopen });
+    // Read before syncSheet removes the sheet being rebuilt, so the new one can put focus back.
+    const focusedId = document.activeElement?.closest(`#${SHEET_ID}`) ? document.activeElement.id : null;
+    syncSheet(SHEET_ID, key, () => open(name, key, focusedId), { reopen });
 }
 
 /** Puts a replaced sheet's focus back on the control that had it. */
@@ -263,7 +265,7 @@ const usersView = {
                 </table>`;
         }
 
-        syncNamedSheet(v, "user", param("user"), (name, key) => openUserSheet(v, name, key));
+        syncNamedSheet(v, "user", param("user"), (name, key, focusedId) => openUserSheet(v, name, key, focusedId));
     },
 };
 
@@ -288,7 +290,7 @@ async function loadGroupMapSet() {
     return signIn.oidc.groupMap.length > 0;
 }
 
-async function openUserSheet(v, username, key) {
+async function openUserSheet(v, username, key, focusedId) {
     let user;
     try {
         user = await api.get("/users/" + encodeURIComponent(username));
@@ -302,8 +304,6 @@ async function openUserSheet(v, username, key) {
         return;
     }
     if (param("user").toLowerCase() !== username.toLowerCase()) return;
-
-    const focusedId = document.activeElement?.closest(`#${SHEET_ID}`) ? document.activeElement.id : null;
 
     const me = v.me;
     const write = canWrite(me);
@@ -609,11 +609,11 @@ const groupsView = {
                 </tr>`).join("")}</tbody>
             </table>`;
 
-        syncNamedSheet(v, "group", param("group"), (name, key) => openGroupSheet(v, name, key));
+        syncNamedSheet(v, "group", param("group"), (name, key, focusedId) => openGroupSheet(v, name, key, focusedId));
     },
 };
 
-async function openGroupSheet(v, name, key) {
+async function openGroupSheet(v, name, key, focusedId) {
     let group;
     try {
         group = await api.get("/groups/" + encodeURIComponent(name));
@@ -627,8 +627,6 @@ async function openGroupSheet(v, name, key) {
         return;
     }
     if (param("group").toLowerCase() !== name.toLowerCase()) return;
-
-    const focusedId = document.activeElement?.closest(`#${SHEET_ID}`) ? document.activeElement.id : null;
 
     const me = v.me;
     const write = canWrite(me);
