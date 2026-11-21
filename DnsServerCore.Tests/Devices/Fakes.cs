@@ -47,6 +47,13 @@ internal sealed class ManualTime : TimeProvider
 
     public DateTime UtcNow => _now.UtcDateTime;
 
+    /// <summary>Now, cut to the millisecond, the precision porter.db keeps times at.</summary>
+    public static DateTime WholeMillisecondNow()
+    {
+        DateTime now = DateTime.UtcNow;
+        return new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
+    }
+
     public void Advance(TimeSpan by) => _now += by;
 
     public override DateTimeOffset GetUtcNow() => _now;

@@ -364,7 +364,8 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         _folder.Dispose();
     }
 
-    private static async Task WriteConfigAsync(
+    /// <summary>Writes the config <see cref="StartAsync"/> starts from: loopback ports, plain HTTP, no recursion.</summary>
+    internal static async Task WriteConfigAsync(
         ConfigFolder folder,
         int httpPort,
         int dnsPort,

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
+using DnsServerCore.Data;
 using DnsServerCore.Devices;
 using Xunit;
 
@@ -148,12 +149,14 @@ public sealed class VendorTableTests
     {
         using ConfigFolder folder = new();
         await using LogManager log = new(false, folder.Path);
-        await using VendorRegistry registry = new(
-            folder.Path,
+        DataStore data = await DataStore.OpenAsync(folder.Path, TestContext.Current.CancellationToken);
+        await using VendorRegistry registry = await VendorRegistry.OpenAsync(
+            data.Porter,
             Path.Combine(AppContext.BaseDirectory, "vendors"),
             log,
             FakeIeee.Unreachable,
-            TimeProvider.System
+            TimeProvider.System,
+            TestContext.Current.CancellationToken
         );
 
         VendorTable? table = await registry.GetTableAsync();

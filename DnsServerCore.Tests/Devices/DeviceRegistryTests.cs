@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
+using DnsServerCore.Data;
 using DnsServerCore.Devices;
 using DnsServerCore.Tests.Dhcp;
 using Xunit;
@@ -323,21 +324,89 @@ public sealed class DeviceRegistryTests
     }
 
     [Fact]
-    public async Task ADamagedDeviceFile_StartsEmpty()
+    public async Task ARestart_KeepsEveryDevice_WithItsAddressesNamesAndTimes()
     {
         await using Rig rig = await Rig.OpenAsync();
-        await System.IO.File.WriteAllTextAsync(
-            rig.Folder.PathOf("devices.json"),
-            "{ \"devices\": [ { \"id\": ",
-            TestContext.Current.CancellationToken
-        );
+        rig.Arp.Set(("192.168.1.20", PhoneMac), ("192.168.1.21", PhoneMac), ("192.168.1.30", LaptopMac));
+        rig.Leases.Add(rig.Lease("Home", "192.168.1.30", LaptopMac, "work-laptop", reserved: false, hoursLeft: 2));
+        rig.Ptr[IPAddress.Parse("192.168.1.21")] = "phone.home.";
+        rig.Registry.ObserveQuery(IPAddress.Parse("192.168.1.40"));
+        await rig.PollAsync();
+        string thermostat = Assert.Single(rig.Registry.List(DateTime.MinValue), static d => d.Mac is null).Id;
+        await rig.Registry.RenameAsync(thermostat, "Thermostat", CancellationToken.None);
+
+        rig.Time.Advance(TimeSpan.FromMinutes(1));
+        rig.Arp.Set(("192.168.1.20", LaptopMac), ("192.168.1.21", PhoneMac), ("192.168.1.30", LaptopMac));
+        rig.Registry.ObserveQuery(IPAddress.Parse("192.168.1.21"));
+        await rig.PollAsync();
+        IReadOnlyList<DeviceView> before = rig.Registry.List(DateTime.MinValue);
+        int lookups = rig.Lookups.Count;
 
         DeviceRegistry reopened = await rig.ReopenAsync();
 
-        Assert.Empty(reopened.List(DateTime.MinValue));
+        Assert.Equal(before, reopened.List(DateTime.MinValue), DeviceViewComparer.Instance);
+        Assert.Equal(["192.168.1.21"], rig.AddressesOf(PhoneMac));
+        Assert.Equal(["192.168.1.30", "192.168.1.20"], rig.AddressesOf(LaptopMac));
+        Assert.Equal("Thermostat", reopened.Get(thermostat)?.Name);
+
+        await rig.PollAsync();
+        Assert.Equal(lookups, rig.Lookups.Count);
     }
 
-    /// <summary>A registry over fakes, on a clock the test moves.</summary>
+    [Fact]
+    public async Task AForgottenDevice_StaysGoneAfterARestart_AndItsMacComesBackAsANewDevice()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        rig.Arp.Set(("192.168.1.20", PhoneMac));
+        await rig.PollAsync();
+        string forgotten = rig.IdOf(PhoneMac);
+
+        rig.Arp.Set();
+        rig.Time.Advance(DeviceRegistry.ForgetAfter + TimeSpan.FromSeconds(1));
+        await rig.PollAsync();
+        DeviceRegistry reopened = await rig.ReopenAsync();
+        Assert.Empty(reopened.List(DateTime.MinValue));
+
+        rig.Arp.Set(("192.168.1.20", PhoneMac));
+        await rig.PollAsync();
+        reopened = await rig.ReopenAsync();
+
+        DeviceView phone = Assert.Single(reopened.List(DateTime.MinValue));
+        Assert.Equal(PhoneMac, phone.Mac?.ToString());
+        Assert.NotEqual(forgotten, phone.Id);
+    }
+
+    [Fact]
+    public async Task AnAddressDeviceMergedIntoAMacDevice_IsGoneAfterARestart()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        rig.Registry.ObserveQuery(IPAddress.Parse("192.168.1.20"));
+        await rig.PollAsync();
+        string byAddress = Assert.Single(rig.Registry.List(DateTime.MinValue)).Id;
+
+        rig.Arp.Set(("192.168.1.20", PhoneMac));
+        await rig.PollAsync();
+        DeviceRegistry reopened = await rig.ReopenAsync();
+
+        DeviceView merged = Assert.Single(reopened.List(DateTime.MinValue));
+        Assert.Equal(PhoneMac, merged.Mac?.ToString());
+        Assert.Null(reopened.Get(byAddress));
+    }
+
+    /// <summary>Compares every field a restart must keep. Lease isn't stored; it's read from DHCP each time.</summary>
+    private sealed class DeviceViewComparer : IEqualityComparer<DeviceView>
+    {
+        public static DeviceViewComparer Instance { get; } = new();
+
+        public bool Equals(DeviceView? x, DeviceView? y) =>
+            (x is not null) && (y is not null) && (x.Id == y.Id) && (x.Name == y.Name) && (x.NameSource == y.NameSource)
+            && (x.Mac == y.Mac) && x.Addresses.SequenceEqual(y.Addresses) && (x.FirstSeenAt == y.FirstSeenAt)
+            && (x.LastSeenAt == y.LastSeenAt);
+
+        public int GetHashCode(DeviceView obj) => obj.Id.GetHashCode(StringComparison.Ordinal);
+    }
+
+    /// <summary>A registry over fakes and a porter.db of its own, on a clock the test moves.</summary>
     private sealed class Rig : IAsyncDisposable
     {
         private readonly LeaseReader? _leaseReader;
@@ -364,7 +433,8 @@ public sealed class DeviceRegistryTests
 
         public bool FailLookups { get; set; }
 
-        public ManualTime Time { get; } = new(DateTime.UtcNow);
+        /// <summary>Starts on a whole millisecond, since porter.db keeps times to the millisecond.</summary>
+        public ManualTime Time { get; } = new(ManualTime.WholeMillisecondNow());
 
         public DeviceRegistry Registry => _registries[^1];
 
@@ -372,18 +442,28 @@ public sealed class DeviceRegistryTests
         {
             ConfigFolder folder = new();
             Rig rig = new(folder, new LogManager(false, folder.Path), leaseReader);
-            await rig.ReopenAsync();
+            try
+            {
+                await rig.ReopenAsync();
+            }
+            catch
+            {
+                await rig.DisposeAsync();
+                throw;
+            }
+
             return rig;
         }
 
-        /// <summary>Opens the registry again from what the last one saved.</summary>
+        /// <summary>Opens porter.db and the registry again from what the last one saved, as a restart does.</summary>
         public async Task<DeviceRegistry> ReopenAsync()
         {
             if (_registries.Count > 0)
                 await Registry.DisposeAsync();
 
+            DataStore data = await DataStore.OpenAsync(Folder.Path, TestContext.Current.CancellationToken);
             DeviceRegistry registry = await DeviceRegistry.OpenAsync(
-                Folder.Path,
+                data.Porter,
                 Log,
                 Arp,
                 _leaseReader ?? (() => [.. Leases]),
@@ -424,7 +504,9 @@ public sealed class DeviceRegistryTests
 
         public async ValueTask DisposeAsync()
         {
-            await Registry.DisposeAsync();
+            if (_registries.Count > 0)
+                await Registry.DisposeAsync();
+
             await Log.DisposeAsync();
             Folder.Dispose();
         }

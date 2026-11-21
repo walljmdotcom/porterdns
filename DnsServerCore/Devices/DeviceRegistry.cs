@@ -6,11 +6,14 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using DnsServerCore.Data;
+using JMW.Database.Sqlite.Abstractions;
+using Microsoft.Data.Sqlite;
 using TechnitiumLibrary.Net;
 
 namespace DnsServerCore.Devices;
@@ -71,15 +74,13 @@ internal sealed class DeviceRegistry : IAsyncDisposable
     /// <summary>How long a reverse DNS name is kept before it is looked up again.</summary>
     public static readonly TimeSpan ReverseDnsAge = TimeSpan.FromDays(1);
 
-    private const string FileName = "devices.json";
-
     // Bounds the work a burst of queries from many addresses can cause between polls.
     private const int MaxPendingQueries = 4096;
 
     private const int MaxAddresses = 8;
     private const int MaxReverseLookupsPerPoll = 8;
 
-    private readonly string _path;
+    private readonly SqliteDataSource _database;
     private readonly LogManager _log;
     private readonly IArpSource _arp;
     private readonly LeaseReader _leases;
@@ -94,13 +95,16 @@ internal sealed class DeviceRegistry : IAsyncDisposable
     private readonly Dictionary<MacAddress, Device> _byMac = [];
     private readonly Dictionary<IPAddress, Device> _byAddress = [];
 
+    // What the next save writes: devices changed since the last one, and the IDs of devices gone since then.
+    private readonly HashSet<Device> _changed = [];
+    private readonly HashSet<string> _removed = new(StringComparer.Ordinal);
+
     private ConcurrentDictionary<IPAddress, DateTime> _queried = new();
     private int _pendingQueries;
-    private bool _dirty;
     private Task? _loop;
 
     private DeviceRegistry(
-        string configFolder,
+        SqliteDataSource database,
         LogManager log,
         IArpSource arp,
         LeaseReader leases,
@@ -108,7 +112,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
         TimeProvider time
     )
     {
-        _path = Path.Combine(configFolder, FileName);
+        _database = database;
         _log = log;
         _arp = arp;
         _leases = leases;
@@ -116,9 +120,9 @@ internal sealed class DeviceRegistry : IAsyncDisposable
         _time = time;
     }
 
-    /// <summary>Reads the devices saved in the config folder.</summary>
+    /// <summary>Reads the devices saved in porter.db.</summary>
     public static async Task<DeviceRegistry> OpenAsync(
-        string configFolder,
+        SqliteDataSource database,
         LogManager log,
         IArpSource arp,
         LeaseReader leases,
@@ -127,7 +131,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
         CancellationToken cancellationToken
     )
     {
-        DeviceRegistry registry = new(configFolder, log, arp, leases, resolveName, time);
+        DeviceRegistry registry = new(database, log, arp, leases, resolveName, time);
         await registry.LoadAsync(cancellationToken);
         return registry;
     }
@@ -210,7 +214,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
                 return null;
 
             device.ConsoleName = name;
-            _dirty = true;
+            _changed.Add(device);
             view = device.ToView(leases);
         }
 
@@ -250,7 +254,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
         {
             await SaveAsync(CancellationToken.None);
         }
-        catch (IOException ex)
+        catch (SqliteException ex)
         {
             _log.Write("The device registry couldn't be saved.", ex);
         }
@@ -322,7 +326,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
                 if (!string.IsNullOrEmpty(hostName) && (device.DhcpName != hostName))
                 {
                     device.DhcpName = hostName;
-                    _dirty = true;
+                    _changed.Add(device);
                 }
 
                 if ((lease.ObtainedAt > device.LastSeenAt) && (lease.ObtainedAt <= now))
@@ -373,7 +377,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
                 device.ReverseDnsName = name;
                 device.ReverseDnsAddress = address;
                 device.ReverseDnsCheckedAt = now;
-                _dirty = true;
+                _changed.Add(device);
             }
         }
 
@@ -412,7 +416,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
         if (mac is MacAddress key)
             _byMac.Add(key, device);
 
-        _dirty = true;
+        _changed.Add(device);
         return device;
     }
 
@@ -432,7 +436,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
             return;
 
         device.LastSeenAt = at;
-        _dirty = true;
+        _changed.Add(device);
     }
 
     /// <summary>
@@ -445,6 +449,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
         if (_byAddress.TryGetValue(address, out Device? holder) && !ReferenceEquals(holder, device))
         {
             holder.Addresses.Remove(address);
+            _changed.Add(holder);
 
             if ((holder.Mac is null) && (holder.Addresses.Count == 0))
             {
@@ -453,7 +458,8 @@ internal sealed class DeviceRegistry : IAsyncDisposable
                     device.FirstSeenAt = holder.FirstSeenAt;
 
                 Seen(device, holder.LastSeenAt);
-                _byId.Remove(holder.Id);
+                _changed.Add(device);
+                Remove(holder);
             }
         }
 
@@ -474,7 +480,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
                 _byAddress.Remove(dropped);
         }
 
-        _dirty = true;
+        _changed.Add(device);
     }
 
     private void Forget(DateTime now)
@@ -484,20 +490,24 @@ internal sealed class DeviceRegistry : IAsyncDisposable
             [.. _byId.Values.Where(device => (device.ConsoleName is null) && (device.LastSeenAt < cutoff))];
 
         foreach (Device device in gone)
+            Remove(device);
+    }
+
+    private void Remove(Device device)
+    {
+        _byId.Remove(device.Id);
+
+        if (device.Mac is MacAddress mac)
+            _byMac.Remove(mac);
+
+        foreach (IPAddress address in device.Addresses)
         {
-            _byId.Remove(device.Id);
-
-            if (device.Mac is MacAddress mac)
-                _byMac.Remove(mac);
-
-            foreach (IPAddress address in device.Addresses)
-            {
-                if (_byAddress.TryGetValue(address, out Device? holder) && ReferenceEquals(holder, device))
-                    _byAddress.Remove(address);
-            }
-
-            _dirty = true;
+            if (_byAddress.TryGetValue(address, out Device? holder) && ReferenceEquals(holder, device))
+                _byAddress.Remove(address);
         }
+
+        _changed.Remove(device);
+        _removed.Add(device.Id);
     }
 
     /// <summary>
@@ -533,32 +543,35 @@ internal sealed class DeviceRegistry : IAsyncDisposable
 
     private async Task LoadAsync(CancellationToken cancellationToken)
     {
-        if (!File.Exists(_path))
-            return;
+        List<DeviceRow> rows;
+        ILookup<string, IPAddress> addresses;
 
-        DeviceFile? file;
-        try
+        await using (SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken))
         {
-            await using FileStream stream = new(_path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, true);
-            file = await JsonSerializer.DeserializeAsync(stream, DevicesJson.Default.DeviceFile, cancellationToken);
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            _log.Write("The device registry couldn't read " + _path + ", so it starts empty.", ex);
-            return;
+            rows = await DeviceCommands.SelectDevicesAsync(connection, cancellationToken)
+                .ToListAsync(cancellationToken);
+            addresses = (await DeviceCommands.SelectDeviceAddressesAsync(connection, cancellationToken)
+                    .ToListAsync(cancellationToken))
+                .ToLookup(static row => row.DeviceId, static row => row.Address, StringComparer.Ordinal);
         }
 
         lock (_lock)
         {
-            foreach (DeviceRecord record in file?.Devices ?? [])
+            foreach (DeviceRow row in rows)
             {
-                if (Device.FromRecord(record) is not Device device || _byId.ContainsKey(device.Id))
-                    continue;
+                Device device = Device.FromRow(row, addresses[row.Id]);
 
-                if (device.Mac is MacAddress mac && !_byMac.TryAdd(mac, device))
+                // A device is known by its MAC or by an address; one with neither can never be seen again.
+                if ((device.Mac is null) && (device.Addresses.Count == 0))
+                {
+                    _removed.Add(device.Id);
                     continue;
+                }
 
                 _byId.Add(device.Id, device);
+
+                if (device.Mac is MacAddress mac)
+                    _byMac.Add(mac, device);
 
                 foreach (IPAddress address in device.Addresses)
                     _byAddress.TryAdd(address, device);
@@ -566,43 +579,44 @@ internal sealed class DeviceRegistry : IAsyncDisposable
         }
     }
 
-    /// <summary>Writes the devices through a temporary file when anything changed since the last save.</summary>
+    /// <summary>Writes the devices changed since the last save and deletes the ones gone, in one transaction.</summary>
     private async Task SaveAsync(CancellationToken cancellationToken)
     {
         await _saveGate.WaitAsync(cancellationToken);
         try
         {
-            DeviceFile file;
+            List<Device> changed;
+            List<string> removed;
+            List<(DeviceRow Row, List<IPAddress> Addresses)> writes;
+
             lock (_lock)
             {
-                if (!_dirty)
+                if ((_changed.Count == 0) && (_removed.Count == 0))
                     return;
 
-                file = new DeviceFile(
-                    [.. _byId.Values.OrderBy(static d => d.Id, StringComparer.Ordinal).Select(static d => d.ToRecord())]
-                );
-                _dirty = false;
+                changed = [.. _changed];
+                removed = [.. _removed];
+                writes = [.. changed.Select(static device => (device.ToRow(), device.Addresses.ToList()))];
+                _changed.Clear();
+                _removed.Clear();
             }
 
-            string temporary = _path + ".tmp";
             try
             {
-                await using (FileStream stream = File.Create(temporary))
-                {
-                    await JsonSerializer.SerializeAsync(
-                        stream,
-                        file,
-                        DevicesJson.Default.DeviceFile,
-                        cancellationToken
-                    );
-                }
-
-                File.Move(temporary, _path, true);
+                await WriteAsync(writes, removed, cancellationToken);
             }
             catch
             {
                 lock (_lock)
-                    _dirty = true;
+                {
+                    foreach (Device device in changed)
+                    {
+                        if (_byId.TryGetValue(device.Id, out Device? current) && ReferenceEquals(current, device))
+                            _changed.Add(device);
+                    }
+
+                    _removed.UnionWith(removed);
+                }
 
                 throw;
             }
@@ -611,6 +625,47 @@ internal sealed class DeviceRegistry : IAsyncDisposable
         {
             _saveGate.Release();
         }
+    }
+
+    private async Task WriteAsync(
+        List<(DeviceRow Row, List<IPAddress> Addresses)> writes,
+        List<string> removed,
+        CancellationToken cancellationToken
+    )
+    {
+        await using SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction();
+
+        // Deletes go first, so a MAC a forgotten device held is free for the device that holds it now.
+        if (removed.Count > 0)
+        {
+            await DeviceCommands.DeleteDevicesAsync(connection, removed, cancellationToken)
+                .ExecuteAsync(cancellationToken);
+        }
+
+        foreach ((DeviceRow row, List<IPAddress> addresses) in writes)
+        {
+            await DeviceCommands.UpsertDeviceAsync(
+                connection,
+                row.Id,
+                row.Mac,
+                row.ConsoleName,
+                row.DhcpName,
+                row.ReverseDnsName,
+                row.ReverseDnsAddress,
+                row.ReverseDnsCheckedAt,
+                row.FirstSeenAt,
+                row.LastSeenAt,
+                cancellationToken
+            ).ExecuteAsync(cancellationToken);
+
+            await DeviceCommands.DeleteDeviceAddressesAsync(connection, row.Id, cancellationToken)
+                .ExecuteAsync(cancellationToken);
+            await DeviceCommands.InsertDeviceAddressesAsync(connection, row.Id, addresses, cancellationToken)
+                .ExecuteAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
     }
 
     private sealed class Device
@@ -667,73 +722,35 @@ internal sealed class DeviceRegistry : IAsyncDisposable
             return new DeviceView(Id, name, source, Mac, [.. Addresses], FirstSeenAt, LastSeenAt, lease);
         }
 
-        public DeviceRecord ToRecord() =>
+        public DeviceRow ToRow() =>
             new(
                 Id,
-                Mac?.ToString(),
+                Mac is MacAddress mac ? new PhysicalAddress(mac.ToBytes()) : null,
                 ConsoleName,
                 DhcpName,
                 ReverseDnsName,
-                ReverseDnsAddress?.ToString(),
-                ReverseDnsCheckedAt,
-                [.. Addresses.Select(static address => address.ToString())],
-                FirstSeenAt,
-                LastSeenAt
+                ReverseDnsAddress,
+                StoredTime.From(ReverseDnsCheckedAt),
+                StoredTime.From(FirstSeenAt),
+                StoredTime.From(LastSeenAt)
             );
 
-        /// <returns>The device, or null when the record is damaged.</returns>
-        public static Device? FromRecord(DeviceRecord record)
+        /// <param name="addresses">The device's addresses, most recent first.</param>
+        public static Device FromRow(DeviceRow row, IEnumerable<IPAddress> addresses)
         {
-            if (string.IsNullOrEmpty(record.Id))
-                return null;
+            MacAddress? mac = row.Mac is PhysicalAddress stored ? MacAddress.FromBytes(stored.GetAddressBytes()) : null;
 
-            MacAddress? mac = null;
-            if (record.Mac is string text)
+            Device device = new(row.Id, mac, row.FirstSeenAt.UtcDateTime, row.LastSeenAt.UtcDateTime)
             {
-                if (!MacAddress.TryParse(text, out MacAddress parsed))
-                    return null;
-
-                mac = parsed;
-            }
-
-            Device device = new(record.Id, mac, record.FirstSeenAt, record.LastSeenAt)
-            {
-                ConsoleName = record.Name,
-                DhcpName = record.DhcpName,
-                ReverseDnsName = record.ReverseDnsName,
-                ReverseDnsAddress = IPAddress.TryParse(record.ReverseDnsAddress, out IPAddress? lookedUp)
-                    ? lookedUp
-                    : null,
-                ReverseDnsCheckedAt = record.ReverseDnsCheckedAt,
+                ConsoleName = row.ConsoleName,
+                DhcpName = row.DhcpName,
+                ReverseDnsName = row.ReverseDnsName,
+                ReverseDnsAddress = row.ReverseDnsAddress,
+                ReverseDnsCheckedAt = row.ReverseDnsCheckedAt?.UtcDateTime,
             };
 
-            foreach (string address in record.Addresses ?? [])
-            {
-                if (IPAddress.TryParse(address, out IPAddress? parsed) && !device.Addresses.Contains(parsed))
-                    device.Addresses.Add(parsed);
-            }
-
-            if ((mac is null) && (device.Addresses.Count == 0))
-                return null;
-
+            device.Addresses.AddRange(addresses);
             return device;
         }
     }
 }
-
-/// <summary>devices.json: every device the registry knows.</summary>
-internal sealed record DeviceFile(IReadOnlyList<DeviceRecord>? Devices);
-
-/// <summary>One device as devices.json stores it. <paramref name="Name"/> is the name the console gave it.</summary>
-internal sealed record DeviceRecord(
-    string Id,
-    string? Mac,
-    string? Name,
-    string? DhcpName,
-    string? ReverseDnsName,
-    string? ReverseDnsAddress,
-    DateTime? ReverseDnsCheckedAt,
-    IReadOnlyList<string>? Addresses,
-    DateTime FirstSeenAt,
-    DateTime LastSeenAt
-);

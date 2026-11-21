@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 using DnsServerCore.Api;
 using DnsServerCore.Auth;
+using DnsServerCore.Data;
 using DnsServerCore.Dhcp;
 using DnsServerCore.Dns;
 using DnsServerCore.Dns.Applications;
@@ -2529,6 +2530,9 @@ namespace DnsServerCore
 
             try
             {
+                // Migrates the databases before anything reads them, and fails the start when a migration fails.
+                DataStore data = await DataStore.OpenAsync(_configFolder, CancellationToken.None);
+
                 //init dns server
                 _dnsServer = new DnsServer(_configFolder, Path.Combine(_appFolder, "dohwww"), _log);
 
@@ -2568,7 +2572,7 @@ namespace DnsServerCore
                 await _dnsServer.StartAsync(throwIfBindFails);
                 _dhcpServer.Start();
 
-                await StartDeviceRegistriesAsync();
+                await StartDeviceRegistriesAsync(data);
 
                 _log.Write("DNS Server (v" + _currentVersion.ToString() + ") was started successfully.");
                 _isRunning = true;

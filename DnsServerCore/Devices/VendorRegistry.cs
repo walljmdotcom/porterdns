@@ -5,11 +5,14 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using DnsServerCore.Data;
+using JMW.Database.Sqlite.Abstractions;
+using Microsoft.Data.Sqlite;
 
 namespace DnsServerCore.Devices;
 
@@ -29,14 +32,17 @@ internal sealed record VendorRegistryStatus(
     string? LastError
 );
 
-/// <summary>What the registry keeps between restarts, in vendor-registry.json.</summary>
+/// <summary>What the registry keeps between restarts, in porter.db.</summary>
 /// <param name="RefreshedAt">The last successful download, whether or not it changed anything.</param>
-/// <param name="StoredAt">When the files under vendor-registry/ were downloaded, or null when there are none.</param>
+/// <param name="StoredAt">When the stored download was made, or null when none is stored.</param>
+/// <param name="Failures">Downloads failed in a row since the last success, which sets the retry backoff.</param>
 internal sealed record VendorRegistryState(
     int RefreshIntervalDays,
     DateTime? RefreshedAt,
     DateTime? StoredAt,
-    string? LastError
+    string? LastError,
+    int Failures,
+    DateTime? LastFailureAt
 );
 
 /// <summary>
@@ -61,14 +67,15 @@ internal sealed class VendorRegistry : IAsyncDisposable
     public static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan FirstRetryDelay = TimeSpan.FromHours(1);
 
-    private const string StoreFolderName = "vendor-registry";
-    private const string StateFileName = "vendor-registry.json";
     private const string SnapshotDateFileName = "snapshot.txt";
 
     // Timers can't wait longer than about 49 days, so a long wait is taken in steps.
     private static readonly TimeSpan MaxTimerStep = TimeSpan.FromDays(1);
 
-    private readonly string _configFolder;
+    private static readonly VendorRegistryState DefaultState =
+        new(DefaultRefreshIntervalDays, null, null, null, 0, null);
+
+    private readonly SqliteDataSource _database;
     private readonly string _snapshotFolder;
     private readonly LogManager _log;
     private readonly VendorHttpHandlerFactory _createHandler;
@@ -84,32 +91,43 @@ internal sealed class VendorRegistry : IAsyncDisposable
     private Task? _loading;
     private Task? _refreshing;
     private ITimer? _timer;
-    private int _failures;
-    private DateTime? _lastFailureAt;
 
-    /// <param name="snapshotFolder">The folder holding the snapshot that ships with the server.</param>
-    public VendorRegistry(
-        string configFolder,
+    private VendorRegistry(
+        SqliteDataSource database,
         string snapshotFolder,
         LogManager log,
         VendorHttpHandlerFactory createHandler,
-        TimeProvider time
+        TimeProvider time,
+        VendorRegistryState state
     )
     {
-        _configFolder = configFolder;
+        _database = database;
         _snapshotFolder = snapshotFolder;
         _log = log;
         _createHandler = createHandler;
         _time = time;
         _startedAt = time.GetUtcNow().UtcDateTime;
         _snapshotAt = ReadSnapshotDate(snapshotFolder);
-        _state = ReadState(Path.Combine(configFolder, StateFileName), log);
+        _state = state;
     }
 
     /// <summary>Raised after each refresh, scheduled or asked for.</summary>
     public event VendorRefreshedHandler? Refreshed;
 
-    private string StoreFolder => Path.Combine(_configFolder, StoreFolderName);
+    /// <summary>Reads the schedule saved in porter.db. The table itself is read on first use.</summary>
+    /// <param name="snapshotFolder">The folder holding the snapshot that ships with the server.</param>
+    public static async Task<VendorRegistry> OpenAsync(
+        SqliteDataSource database,
+        string snapshotFolder,
+        LogManager log,
+        VendorHttpHandlerFactory createHandler,
+        TimeProvider time,
+        CancellationToken cancellationToken
+    )
+    {
+        VendorRegistryState state = await ReadStateAsync(database, log, cancellationToken);
+        return new VendorRegistry(database, snapshotFolder, log, createHandler, time, state);
+    }
 
     /// <summary>Arms the scheduled refresh.</summary>
     public void Start()
@@ -227,9 +245,9 @@ internal sealed class VendorRegistry : IAsyncDisposable
         TimeSpan interval = TimeSpan.FromDays(_state.RefreshIntervalDays);
         DateTime due;
 
-        if ((_failures > 0) && (_lastFailureAt is DateTime failedAt))
+        if ((_state.Failures > 0) && (_state.LastFailureAt is DateTime failedAt))
         {
-            TimeSpan backoff = FirstRetryDelay * Math.Pow(2, Math.Min(_failures - 1, 16));
+            TimeSpan backoff = FirstRetryDelay * Math.Pow(2, Math.Min(_state.Failures - 1, 16));
             due = failedAt + (backoff < interval ? backoff : interval);
         }
         else
@@ -275,10 +293,9 @@ internal sealed class VendorRegistry : IAsyncDisposable
         lock (_lock)
             storedAt = _state.StoredAt;
 
-        if ((storedAt is DateTime stored) && ((_snapshotAt is not DateTime snapshot) || (stored >= snapshot))
-            && Directory.Exists(StoreFolder))
+        if ((storedAt is DateTime stored) && ((_snapshotAt is not DateTime snapshot) || (stored >= snapshot)))
         {
-            (table, string? error) = await ReadFolderAsync(StoreFolder, _stopping.Token);
+            (table, string? error) = await ReadStoredAsync(_stopping.Token);
             if (error is not null)
                 _log.Write("The downloaded vendor registry couldn't be read, so the snapshot is used: " + error);
         }
@@ -456,6 +473,7 @@ internal sealed class VendorRegistry : IAsyncDisposable
         }
     }
 
+    /// <summary>Reads the snapshot's gzipped files from a folder.</summary>
     private static async Task<(VendorTable? Table, string? Error)> ReadFolderAsync(
         string folder,
         CancellationToken cancellationToken
@@ -470,55 +488,113 @@ internal sealed class VendorRegistry : IAsyncDisposable
             try
             {
                 await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, true);
-                await using GZipStream gzip = new(stream, CompressionMode.Decompress);
-
-                byte[]? bytes = await ReadCappedAsync(gzip, cancellationToken);
+                (byte[]? bytes, string? error) = await DecompressAsync(stream, path, cancellationToken);
                 if (bytes is null)
-                    return (null, path + " is larger than " + (MaxFileBytes / (1024 * 1024)) + " MiB.");
+                    return (null, error);
 
                 files[block] = bytes;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 return (null, path + " couldn't be read: " + ex.Message);
             }
         }
 
-        return VendorTable.TryParse(files, out VendorTable? table, out string? error)
-            ? (table, null)
-            : (null, error);
+        return Parse(files);
     }
 
-    /// <summary>Writes the files to a new folder, then swaps it in for the stored one.</summary>
+    /// <summary>Reads the last download that changed the table from porter.db.</summary>
+    private async Task<(VendorTable? Table, string? Error)> ReadStoredAsync(CancellationToken cancellationToken)
+    {
+        Dictionary<string, byte[]> stored;
+        try
+        {
+            await using SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken);
+            stored = await VendorRegistryCommands.SelectVendorRegistryFilesAsync(connection, cancellationToken)
+                .ToDictionaryAsync(
+                    static row => row.Registry,
+                    static row => row.CsvGzip,
+                    StringComparer.Ordinal,
+                    cancellationToken
+                );
+        }
+        catch (SqliteException ex)
+        {
+            return (null, "porter.db couldn't be read: " + ex.Message);
+        }
+
+        Dictionary<VendorBlock, byte[]> files = [];
+
+        foreach (VendorBlock block in Enum.GetValues<VendorBlock>())
+        {
+            string registry = VendorBlocks.RegistryName(block);
+            if (!stored.TryGetValue(registry, out byte[]? gzipped))
+                return (null, "The stored download has no " + registry + " file.");
+
+            using MemoryStream stream = new(gzipped, writable: false);
+            (byte[]? bytes, string? error) = await DecompressAsync(stream, registry, cancellationToken);
+            if (bytes is null)
+                return (null, error);
+
+            files[block] = bytes;
+        }
+
+        return Parse(files);
+    }
+
+    /// <param name="name">What the error calls the file.</param>
+    /// <returns>The file, or null and the reason when it isn't gzip or is too large.</returns>
+    private static async Task<(byte[]? Bytes, string? Error)> DecompressAsync(
+        Stream gzipped,
+        string name,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            await using GZipStream gzip = new(gzipped, CompressionMode.Decompress, leaveOpen: true);
+
+            byte[]? bytes = await ReadCappedAsync(gzip, cancellationToken);
+            return bytes is null
+                ? (null, name + " is larger than " + (MaxFileBytes / (1024 * 1024)) + " MiB.")
+                : (bytes, null);
+        }
+        catch (InvalidDataException ex)
+        {
+            return (null, name + " couldn't be read: " + ex.Message);
+        }
+    }
+
+    private static (VendorTable? Table, string? Error) Parse(IReadOnlyDictionary<VendorBlock, byte[]> files) =>
+        VendorTable.TryParse(files, out VendorTable? table, out string? error) ? (table, null) : (null, error);
+
+    /// <summary>Replaces the stored download with these files, gzipped, in one transaction.</summary>
     private async Task StoreAsync(IReadOnlyDictionary<VendorBlock, byte[]> files)
     {
-        string store = StoreFolder;
-        string incoming = store + ".new";
-        string outgoing = store + ".old";
-
-        if (Directory.Exists(incoming))
-            Directory.Delete(incoming, true);
-
-        Directory.CreateDirectory(incoming);
+        List<(string Registry, byte[] Gzipped)> rows = [];
 
         foreach (KeyValuePair<VendorBlock, byte[]> file in files)
         {
-            string path = Path.Combine(incoming, VendorBlocks.FileName(file.Key) + ".gz");
-            await using FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, true);
-            await using GZipStream gzip = new(stream, CompressionLevel.SmallestSize);
-            await gzip.WriteAsync(file.Value, _stopping.Token);
+            using MemoryStream compressed = new();
+            await using (GZipStream gzip = new(compressed, CompressionLevel.SmallestSize, leaveOpen: true))
+                await gzip.WriteAsync(file.Value, _stopping.Token);
+
+            rows.Add((VendorBlocks.RegistryName(file.Key), compressed.ToArray()));
         }
 
-        if (Directory.Exists(outgoing))
-            Directory.Delete(outgoing, true);
+        await using SqliteConnection connection = await _database.OpenConnectionAsync(_stopping.Token);
+        await using SqliteTransaction transaction = connection.BeginTransaction();
 
-        if (Directory.Exists(store))
-            Directory.Move(store, outgoing);
+        await VendorRegistryCommands.DeleteVendorRegistryFilesAsync(connection, _stopping.Token)
+            .ExecuteAsync(_stopping.Token);
 
-        Directory.Move(incoming, store);
+        foreach ((string registry, byte[] gzipped) in rows)
+        {
+            await VendorRegistryCommands.InsertVendorRegistryFileAsync(connection, registry, gzipped, _stopping.Token)
+                .ExecuteAsync(_stopping.Token);
+        }
 
-        if (Directory.Exists(outgoing))
-            Directory.Delete(outgoing, true);
+        await transaction.CommitAsync(_stopping.Token);
     }
 
     private void RecordSuccess(bool stored)
@@ -526,13 +602,13 @@ internal sealed class VendorRegistry : IAsyncDisposable
         lock (_lock)
         {
             DateTime now = _time.GetUtcNow().UtcDateTime;
-            _failures = 0;
-            _lastFailureAt = null;
             _state = _state with
             {
                 RefreshedAt = now,
                 StoredAt = stored ? now : _state.StoredAt,
                 LastError = null,
+                Failures = 0,
+                LastFailureAt = null,
             };
             Arm();
         }
@@ -542,19 +618,19 @@ internal sealed class VendorRegistry : IAsyncDisposable
     {
         lock (_lock)
         {
-            _failures++;
-            _lastFailureAt = _time.GetUtcNow().UtcDateTime;
-            _state = _state with { LastError = error };
+            _state = _state with
+            {
+                LastError = error,
+                Failures = _state.Failures + 1,
+                LastFailureAt = _time.GetUtcNow().UtcDateTime,
+            };
             Arm();
         }
     }
 
-    /// <summary>Writes the current state through a temporary file, one save at a time.</summary>
+    /// <summary>Writes the current state, one save at a time.</summary>
     private async Task SaveStateAsync(CancellationToken cancellationToken)
     {
-        string path = Path.Combine(_configFolder, StateFileName);
-        string temporary = path + ".tmp";
-
         await _saveGate.WaitAsync(cancellationToken);
         try
         {
@@ -562,17 +638,17 @@ internal sealed class VendorRegistry : IAsyncDisposable
             lock (_lock)
                 state = _state;
 
-            await using (FileStream stream = File.Create(temporary))
-            {
-                await JsonSerializer.SerializeAsync(
-                    stream,
-                    state,
-                    DevicesJson.Default.VendorRegistryState,
-                    cancellationToken
-                );
-            }
-
-            File.Move(temporary, path, true);
+            await using SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken);
+            await VendorRegistryCommands.UpsertVendorRegistryStateAsync(
+                connection,
+                state.RefreshIntervalDays,
+                StoredTime.From(state.RefreshedAt),
+                StoredTime.From(state.StoredAt),
+                state.LastError,
+                state.Failures,
+                StoredTime.From(state.LastFailureAt),
+                cancellationToken
+            ).ExecuteAsync(cancellationToken);
         }
         finally
         {
@@ -580,30 +656,39 @@ internal sealed class VendorRegistry : IAsyncDisposable
         }
     }
 
-    private static VendorRegistryState ReadState(string path, LogManager log)
+    private static async Task<VendorRegistryState> ReadStateAsync(
+        SqliteDataSource database,
+        LogManager log,
+        CancellationToken cancellationToken
+    )
     {
-        VendorRegistryState defaults = new(DefaultRefreshIntervalDays, null, null, null);
-
+        VendorRegistryStateRow? row;
         try
         {
-            if (!File.Exists(path))
-                return defaults;
-
-            using FileStream stream = File.OpenRead(path);
-            VendorRegistryState? state = JsonSerializer.Deserialize(stream, DevicesJson.Default.VendorRegistryState);
-            if ((state is null) || (state.RefreshIntervalDays < MinRefreshIntervalDays)
-                || (state.RefreshIntervalDays > MaxRefreshIntervalDays))
-            {
-                return defaults;
-            }
-
-            return state;
+            await using SqliteConnection connection = await database.OpenConnectionAsync(cancellationToken);
+            row = await VendorRegistryCommands.SelectVendorRegistryStateAsync(connection, cancellationToken)
+                .FirstOrDefaultAsync(cancellationToken);
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        catch (SqliteException ex)
         {
             log.Write("The vendor registry's state couldn't be read, so its defaults are used.", ex);
-            return defaults;
+            return DefaultState;
         }
+
+        if ((row is null) || (row.RefreshIntervalDays < MinRefreshIntervalDays)
+            || (row.RefreshIntervalDays > MaxRefreshIntervalDays))
+        {
+            return DefaultState;
+        }
+
+        return new VendorRegistryState(
+            (int)row.RefreshIntervalDays,
+            row.RefreshedAt?.UtcDateTime,
+            row.StoredAt?.UtcDateTime,
+            row.LastError,
+            (int)Math.Clamp(row.Failures, 0, int.MaxValue),
+            row.LastFailureAt?.UtcDateTime
+        );
     }
 
     private static DateTime? ReadSnapshotDate(string folder)

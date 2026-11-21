@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Api;
 using DnsServerCore.Auth;
+using DnsServerCore.Data;
 using DnsServerCore.Devices;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
@@ -38,20 +39,21 @@ public sealed partial class DnsWebService
     VendorRegistry IApiHost.VendorRegistry =>
         _vendorRegistry ?? throw new InvalidOperationException("The vendor registry starts with the service.");
 
-    private async Task StartDeviceRegistriesAsync()
+    private async Task StartDeviceRegistriesAsync(DataStore data)
     {
-        _vendorRegistry = new VendorRegistry(
-            _configFolder,
+        _vendorRegistry = await VendorRegistry.OpenAsync(
+            data.Porter,
             Path.Combine(_appFolder, "vendors"),
             _log,
             VendorRegistryHttpHandler ?? CreateVendorHttpHandler,
-            TimeProvider.System
+            TimeProvider.System,
+            CancellationToken.None
         );
         _vendorRegistry.Refreshed += PublishVendorNotice;
         _vendorRegistry.Start();
 
         _deviceRegistry = await DeviceRegistry.OpenAsync(
-            _configFolder,
+            data.Porter,
             _log,
             ArpSource,
             ReadLeases,

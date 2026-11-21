@@ -10,7 +10,9 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using DnsServerCore.Data;
 using DnsServerCore.Devices;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace DnsServerCore.Tests.Devices;
@@ -49,11 +51,10 @@ public sealed class VendorRegistryTests
         Assert.Equal(rig.Time.UtcNow.AddDays(30), status.NextRefreshAt);
         Assert.Equal((true, "The vendor registry was updated, with 13,101 rows."), Assert.Single(rig.Refreshes));
 
-        foreach (VendorBlock block in Enum.GetValues<VendorBlock>())
-        {
-            string stored = Path.Combine(rig.Folder.PathOf("vendor-registry"), VendorBlocks.FileName(block) + ".gz");
-            Assert.True(File.Exists(stored));
-        }
+        Assert.Equal(
+            Enum.GetValues<VendorBlock>().Select(VendorBlocks.RegistryName).Order(StringComparer.Ordinal),
+            await rig.StoredRegistriesAsync()
+        );
 
         VendorRegistry reopened = await rig.ReopenAsync();
         Assert.Equal("New Maker", (await reopened.GetTableAsync())?.Find(NewMakerMac)?.Name);
@@ -69,7 +70,7 @@ public sealed class VendorRegistryTests
         await rig.Registry.RefreshAsync();
 
         Assert.Equal(version, (await rig.Registry.GetTableAsync())?.Version);
-        Assert.False(Directory.Exists(rig.Folder.PathOf("vendor-registry")));
+        Assert.Empty(await rig.StoredRegistriesAsync());
         Assert.Equal(rig.Time.UtcNow, (await rig.Registry.GetStatusAsync()).RefreshedAt);
         Assert.Equal((true, "The vendor registry is already up to date."), Assert.Single(rig.Refreshes));
     }
@@ -124,7 +125,7 @@ public sealed class VendorRegistryTests
         VendorRegistryStatus status = await rig.Registry.GetStatusAsync();
         Assert.True(error == status.LastError, because + ": " + status.LastError);
         Assert.NotEqual(rig.Time.UtcNow, status.RefreshedAt);
-        Assert.False(Directory.Exists(rig.Folder.PathOf("vendor-registry")));
+        Assert.Empty(await rig.StoredRegistriesAsync());
         (bool succeeded, string message) = Assert.Single(rig.Refreshes);
         Assert.False(succeeded);
         Assert.EndsWith(error, message, StringComparison.Ordinal);
@@ -196,6 +197,28 @@ public sealed class VendorRegistryTests
     }
 
     [Fact]
+    public async Task ARestart_KeepsTheLastErrorAndTheBackoff()
+    {
+        await using Rig rig = await Rig.OpenAsync(Registries.Valid());
+        rig.Ieee = Answer(Failure.Unreachable);
+        rig.Time.Advance(TimeSpan.FromHours(1));
+        await rig.Registry.RefreshAsync();
+        await rig.Registry.RefreshAsync();
+        VendorRegistryStatus before = await rig.Registry.GetStatusAsync();
+        Assert.Equal(rig.Time.UtcNow.AddHours(2), before.NextRefreshAt);
+
+        VendorRegistry reopened = await rig.ReopenAsync();
+
+        VendorRegistryStatus after = await reopened.GetStatusAsync();
+        Assert.Equal(before.NextRefreshAt, after.NextRefreshAt);
+        Assert.Equal(before.RefreshedAt, after.RefreshedAt);
+        Assert.Equal("Porter couldn't reach IEEE.", after.LastError);
+
+        await reopened.RefreshAsync();
+        Assert.Equal(rig.Time.UtcNow.AddHours(4), (await reopened.GetStatusAsync()).NextRefreshAt);
+    }
+
+    [Fact]
     public async Task ASnapshotNewerThanTheStoredDownload_IsUsedInstead()
     {
         await using Rig rig = await Rig.OpenAsync(Registries.Valid());
@@ -220,11 +243,7 @@ public sealed class VendorRegistryTests
         await using Rig rig = await Rig.OpenAsync(Registries.Valid());
         rig.Ieee = FakeIeee.Serving(Registries.Valid((VendorBlock.MaL, "MA-L,3C24F0,New Maker,Somewhere")));
         await rig.Registry.RefreshAsync();
-        await File.WriteAllBytesAsync(
-            Path.Combine(rig.Folder.PathOf("vendor-registry"), "oui.csv.gz"),
-            [1, 2, 3],
-            TestContext.Current.CancellationToken
-        );
+        await rig.ExecuteAsync("UPDATE vendor_registry_files SET csv_gzip = X'010203' WHERE registry = 'MA-L'");
 
         VendorRegistry reopened = await rig.ReopenAsync();
 
@@ -407,6 +426,7 @@ public sealed class VendorRegistryTests
     {
         private readonly List<VendorRegistry> _registries = [];
         private readonly ConfigFolder _snapshotFolder = new();
+        private DataStore? _data;
 
         private Rig(ConfigFolder folder, LogManager log)
         {
@@ -421,7 +441,8 @@ public sealed class VendorRegistryTests
 
         public string Snapshot => _snapshotFolder.Path;
 
-        public ManualTime Time { get; } = new(DateTime.UtcNow);
+        /// <summary>Starts on a whole millisecond, since porter.db keeps times to the millisecond.</summary>
+        public ManualTime Time { get; } = new(ManualTime.WholeMillisecondNow());
 
         public DateTime StartedAt { get; }
 
@@ -431,6 +452,8 @@ public sealed class VendorRegistryTests
 
         public VendorRegistry Registry => _registries[^1];
 
+        private DataStore Data => _data ?? throw new InvalidOperationException("Not opened.");
+
         public static async Task<Rig> OpenAsync(
             IReadOnlyDictionary<VendorBlock, byte[]> snapshot,
             TimeSpan? snapshotAge = null
@@ -438,8 +461,17 @@ public sealed class VendorRegistryTests
         {
             ConfigFolder folder = new();
             Rig rig = new(folder, new LogManager(false, folder.Path));
-            WriteSnapshot(rig.Snapshot, snapshot, rig.Time.UtcNow - (snapshotAge ?? TimeSpan.FromDays(40)));
-            await rig.ReopenAsync();
+            try
+            {
+                WriteSnapshot(rig.Snapshot, snapshot, rig.Time.UtcNow - (snapshotAge ?? TimeSpan.FromDays(40)));
+                await rig.ReopenAsync();
+            }
+            catch
+            {
+                await rig.DisposeAsync();
+                throw;
+            }
+
             return rig;
         }
 
@@ -458,21 +490,50 @@ public sealed class VendorRegistryTests
             );
         }
 
+        /// <summary>Opens porter.db and the registry again, as a restart does.</summary>
         public async Task<VendorRegistry> ReopenAsync()
         {
             if (_registries.Count > 0)
                 await Registry.DisposeAsync();
 
-            VendorRegistry registry = new(Folder.Path, Snapshot, Log, () => new Shared(Ieee), Time);
+            _data = await DataStore.OpenAsync(Folder.Path, TestContext.Current.CancellationToken);
+            VendorRegistry registry = await VendorRegistry.OpenAsync(
+                _data.Porter,
+                Snapshot,
+                Log,
+                () => new Shared(Ieee),
+                Time,
+                TestContext.Current.CancellationToken
+            );
             registry.Refreshed += (succeeded, message) => Refreshes.Add((succeeded, message));
             registry.Start();
             _registries.Add(registry);
             return registry;
         }
 
+        /// <summary>The registries porter.db holds a stored download for, in order.</summary>
+        public async Task<List<string>> StoredRegistriesAsync()
+        {
+            await using SqliteConnection connection = await Data.Porter.OpenConnectionAsync(CancellationToken.None);
+            return await VendorRegistryCommands.SelectVendorRegistryFilesAsync(connection, CancellationToken.None)
+                .Select(static row => row.Registry)
+                .Order(StringComparer.Ordinal)
+                .ToListAsync(CancellationToken.None);
+        }
+
+        public async Task ExecuteAsync(string sql)
+        {
+            await using SqliteConnection connection = await Data.Porter.OpenConnectionAsync(CancellationToken.None);
+            await using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = sql;
+            await command.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+
         public async ValueTask DisposeAsync()
         {
-            await Registry.DisposeAsync();
+            if (_registries.Count > 0)
+                await Registry.DisposeAsync();
+
             await Log.DisposeAsync();
             Folder.Dispose();
             _snapshotFolder.Dispose();

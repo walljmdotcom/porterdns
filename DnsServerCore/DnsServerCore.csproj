@@ -63,6 +63,25 @@
 		<PackageReference Include="QRCoder" Version="1.8.1" />
 	</ItemGroup>
 
+	<!-- porter.db and history.db: typed commands from .sql files, and migrations embedded in this assembly. -->
+	<PropertyGroup>
+		<GenerateEmbeddedFilesManifest>true</GenerateEmbeddedFilesManifest>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="JMW.Database.Sqlite.Abstractions" Version="0.2.0" />
+		<PackageReference Include="JMW.Database.Sqlite.Generators" Version="0.2.0" PrivateAssets="all" />
+		<PackageReference Include="JMW.Migrations.Sqlite" Version="0.2.0" />
+		<PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="10.0.11" />
+	</ItemGroup>
+
+	<!-- Each database's migrations are its own folder under Data/Migrations, read by path from the embedded file
+	     manifest. -->
+	<ItemGroup>
+		<EmbeddedResource Include="Data/Migrations/**/*.sql" />
+		<AdditionalFiles Include="**\Sql\*.sql" />
+	</ItemGroup>
+
 	<ItemGroup>
 		<None Remove="dohwww\css\bootstrap.min.css" />
 		<None Remove="dohwww\css\bootstrap.min.css.map" />

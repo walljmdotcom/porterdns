@@ -1,0 +1,142 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using JMW.Database.Sqlite.Abstractions;
+using JMW.Migrations.Sqlite;
+using Microsoft.Data.Sqlite;
+
+namespace DnsServerCore.Data;
+
+/// <summary>The SQLite databases in the config folder.</summary>
+internal enum DatabaseName
+{
+    /// <summary>porter.db: everything the server keeps.</summary>
+    Porter,
+
+    /// <summary>history.db: the query log and statistics, which can grow or be wiped apart from porter.db.</summary>
+    History,
+}
+
+/// <summary>Names the database the <see cref="DatabaseCommandAttribute"/> methods of a class run against.</summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+internal sealed class CommandDatabaseAttribute : Attribute
+{
+    public CommandDatabaseAttribute(DatabaseName database)
+    {
+        Database = database;
+    }
+
+    public DatabaseName Database { get; }
+}
+
+/// <summary>What a command that returns no rows yields.</summary>
+internal sealed record NoRows;
+
+internal static class CommandExtensions
+{
+    /// <summary>Runs a command that returns no rows.</summary>
+    public static async Task ExecuteAsync(this IAsyncEnumerable<NoRows> command, CancellationToken cancellationToken)
+    {
+        await foreach (NoRows _ in command.WithCancellation(cancellationToken))
+        {
+        }
+    }
+}
+
+/// <summary>Turns the server's UTC times into the <see cref="DateTimeOffset"/> the databases store.</summary>
+internal static class StoredTime
+{
+    /// <param name="utc">A UTC time. One of unspecified kind is taken as UTC.</param>
+    public static DateTimeOffset From(DateTime utc) =>
+        new(utc.Kind == DateTimeKind.Local ? utc.ToUniversalTime() : DateTime.SpecifyKind(utc, DateTimeKind.Utc));
+
+    public static DateTimeOffset? From(DateTime? utc) => utc is DateTime at ? From(at) : null;
+}
+
+/// <summary>porter.db in the config folder, opened and migrated.</summary>
+internal sealed class DataStore
+{
+    private DataStore(SqliteDataSource porter)
+    {
+        Porter = porter;
+    }
+
+    public SqliteDataSource Porter { get; }
+
+    public static string FileName(DatabaseName database) =>
+        database switch
+        {
+            DatabaseName.Porter => "porter.db",
+            DatabaseName.History => "history.db",
+            _ => throw new ArgumentOutOfRangeException(nameof(database), database, null),
+        };
+
+    /// <summary>
+    /// Opens the databases in <paramref name="configFolder"/>, making them when they're missing, and applies their
+    /// pending migrations.
+    /// </summary>
+    /// <exception cref="DatabaseMigrationException">
+    /// A migration failed. Each run is one transaction, so the database is as it was before.
+    /// </exception>
+    public static async Task<DataStore> OpenAsync(string configFolder, CancellationToken cancellationToken)
+    {
+        SqliteDataSource porter = await OpenAsync(configFolder, DatabaseName.Porter, cancellationToken);
+        return new DataStore(porter);
+    }
+
+    /// <summary>Applies the database's pending migrations to an open connection with no transaction.</summary>
+    public static Task MigrateAsync(
+        SqliteConnection connection,
+        DatabaseName database,
+        CancellationToken cancellationToken
+    ) =>
+        database switch
+        {
+            DatabaseName.Porter => DatabaseMigrator.MigrateAsync(
+                connection,
+                typeof(DataStore).Assembly,
+                "Data/Migrations/Porter",
+                cancellationToken
+            ),
+            _ => throw new NotSupportedException(FileName(database) + " has no migrations yet."),
+        };
+
+    private static async Task<SqliteDataSource> OpenAsync(
+        string configFolder,
+        DatabaseName database,
+        CancellationToken cancellationToken
+    )
+    {
+        // No pooling: nothing holds the files open between uses, so a stopped server leaves them closed and the
+        // last connection to close checkpoints the WAL. Porter opens few connections, so pooling saves little.
+        SqliteConnectionStringBuilder connectionString = new()
+        {
+            DataSource = Path.Combine(configFolder, FileName(database)),
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = false,
+        };
+
+        SqliteDataSource dataSource = new(connectionString.ToString());
+
+        await using SqliteConnection connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        try
+        {
+            await MigrateAsync(connection, database, cancellationToken);
+        }
+        catch (DatabaseMigrationException ex)
+        {
+            // The engine's message names the script and its inner exception says what failed; a log written without
+            // stack traces shows only the outer message, so both go in it.
+            throw new DatabaseMigrationException(
+                FileName(database) + ": " + ex.Message + " " + ex.InnerException?.Message,
+                ex
+            );
+        }
+
+        return dataSource;
+    }
+}
