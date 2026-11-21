@@ -57,6 +57,7 @@ From `Apps/AutoPtrApp/AutoPtrApp.csproj`. `Private=false` keeps apps from bundli
 - Don't add a `Reference` with a `HintPath` to a library DLL. Do use a `ProjectReference`. The prebuilt-DLL layout upstream uses (a sibling `TechnitiumLibrary` checkout) does not exist here.
 - Don't add `named.root` or `root-anchors.xml` to DnsServerCore. Do leave them in `TechnitiumLibrary.Net`, whose `DnsClient` reads them from beside its own assembly.
 - Don't create certificates with private keys in tests (`CreateSelfSigned`, `CopyWithPrivateKey`, `LoadPkcs12`). On macOS each one makes a temporary keychain, and a suite making hundreds deadlocked securityd and hung every keychain client until a reboot. Sign test certificates with an `X509SignatureGenerator` and no attached key. Keep `webServiceUseSelfSignedTlsCertificate` false in fixtures, since loading it creates one.
+- Don't put a feed token in `nuget.config` or on a command line. Do export `NuGetPackageSourceCredentials_walljmdotcom` in the same shell call as the build, as [build.md](build.md) shows; a restore of the `JMW.*` packages fails without it.
 - Don't touch the production deployment. Do test a PorterDNS build on other ports with a scratch config folder. Production is managed outside this repo, and changes to it need Boss's approval.
 
 ## References
