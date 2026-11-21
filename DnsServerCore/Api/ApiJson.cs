@@ -294,6 +294,15 @@ internal sealed class MergePatch
 [JsonSerializable(typeof(DeviceResponse))]
 [JsonSerializable(typeof(ItemsResponse<DeviceResponse>))]
 [JsonSerializable(typeof(VendorRegistryResponse))]
+[JsonSerializable(typeof(DhcpScopeRequest))]
+[JsonSerializable(typeof(DhcpScopeResponse))]
+[JsonSerializable(typeof(ItemsResponse<DhcpScopeSummaryResponse>))]
+[JsonSerializable(typeof(ItemsResponse<DhcpLeaseResponse>))]
+[JsonSerializable(typeof(DhcpReservationRequest))]
+[JsonSerializable(typeof(DhcpReservationChangeRequest))]
+[JsonSerializable(typeof(DhcpReservationResponse))]
+[JsonSerializable(typeof(ItemsResponse<DhcpReservationResponse>))]
+[JsonSerializable(typeof(ItemsResponse<DhcpDeclinedAddressResponse>))]
 internal sealed partial class ApiJsonContext : JsonSerializerContext;
 
 /// <summary>A small collection, returned whole.</summary>

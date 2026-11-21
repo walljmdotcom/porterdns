@@ -83,6 +83,8 @@ namespace DnsServerCore.Dhcp
 
         DateTime _lastModifiedScopesSavedOn;
 
+        IDhcpNetwork _network;
+
         #endregion
 
         #region constructor
@@ -91,6 +93,7 @@ namespace DnsServerCore.Dhcp
         {
             _scopesFolder = scopesFolder;
             _log = log;
+            _network = new SocketNetwork(this);
 
             if (!Directory.Exists(_scopesFolder))
             {
@@ -1131,7 +1134,7 @@ namespace DnsServerCore.Dhcp
                     int tries = 0;
                     while (true)
                     {
-                        if (scope.FindInterface())
+                        if (scope.FindInterface(_network.ReadInterfaces()))
                         {
                             if (!scope.InterfaceAddress.Equals(IPAddress.Any))
                                 break; //break only when specific interface address is found
@@ -1150,7 +1153,7 @@ namespace DnsServerCore.Dhcp
                 }
                 else
                 {
-                    if (!scope.FindInterface())
+                    if (!scope.FindInterface(_network.ReadInterfaces()))
                         throw new DhcpServerException("DHCP Server requires static IP address to work correctly but no network interface was found to have any static IP address configured.");
                 }
 
@@ -1168,7 +1171,7 @@ namespace DnsServerCore.Dhcp
                     {
                         try
                         {
-                            BindUdpListener(dhcpEP);
+                            _network.Bind(dhcpEP);
                             break;
                         }
                         catch
@@ -1184,12 +1187,12 @@ namespace DnsServerCore.Dhcp
 
                 try
                 {
-                    BindUdpListener(_dhcpDefaultEP);
+                    _network.Bind(_dhcpDefaultEP);
                 }
                 catch
                 {
                     if (!dhcpEP.Address.Equals(IPAddress.Any))
-                        UnbindUdpListener(dhcpEP);
+                        _network.Unbind(dhcpEP);
 
                     throw;
                 }
@@ -1236,9 +1239,9 @@ namespace DnsServerCore.Dhcp
                 dhcpEP = new IPEndPoint(interfaceAddress, 67);
 
                 if (!interfaceAddress.Equals(IPAddress.Any))
-                    UnbindUdpListener(dhcpEP);
+                    _network.Unbind(dhcpEP);
 
-                UnbindUdpListener(_dhcpDefaultEP);
+                _network.Unbind(_dhcpDefaultEP);
 
                 if (removeDnsEntries && (_dnsServer is not null))
                 {
@@ -1463,19 +1466,6 @@ namespace DnsServerCore.Dhcp
             SaveScopeFile(scope);
         }
 
-        /// <summary>
-        /// Adds a scope and enables it on the given interface without opening a socket, so it
-        /// serves only what <see cref="ProcessDhcpMessageAsync"/> is handed.
-        /// </summary>
-        internal void AddScopeWithoutListener(Scope scope, IPAddress interfaceAddress, int interfaceIndex)
-        {
-            if (!_scopes.TryAdd(scope.Name, scope))
-                throw new DhcpServerException("Scope with same name already exists.");
-
-            scope.SetInterface(interfaceAddress, interfaceIndex);
-            scope.SetEnabled(true);
-        }
-
         public Scope GetScope(string name)
         {
             Scope.ValidateScopeName(name);
@@ -1585,7 +1575,33 @@ namespace DnsServerCore.Dhcp
             set { _authManager = value; }
         }
 
+        /// <summary>
+        /// Where turning a scope on or off reads interfaces and binds the DHCP port. Tests replace it before any scope
+        /// loads, so scopes turn on and off without a socket.
+        /// </summary>
+        internal IDhcpNetwork Network
+        {
+            get { return _network; }
+            set { _network = value; }
+        }
+
         #endregion
+
+        sealed class SocketNetwork : IDhcpNetwork
+        {
+            readonly DhcpServer _server;
+
+            public SocketNetwork(DhcpServer server)
+            {
+                _server = server;
+            }
+
+            public IReadOnlyList<InterfaceAddress> ReadInterfaces() => SystemInterfaces.Read();
+
+            public void Bind(IPEndPoint endPoint) => _server.BindUdpListener(endPoint);
+
+            public void Unbind(IPEndPoint endPoint) => _server.UnbindUdpListener(endPoint);
+        }
 
         class UdpListener
         {

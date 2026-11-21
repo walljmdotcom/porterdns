@@ -37,7 +37,7 @@ public sealed class DhcpServerTests
     public async Task Discover_GetsAnOfferEchoingTheRequest_AndLeasesNothingYet()
     {
         await using DhcpHarness harness = new();
-        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
+        Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         DhcpMessage discover = DhcpHarness.Discover(ClientA);
 
         DhcpMessage? offer = await harness.ExchangeAsync(discover);
@@ -77,7 +77,7 @@ public sealed class DhcpServerTests
     )
     {
         await using DhcpHarness harness = new();
-        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
+        Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         scope.ServerHostName = scopeServerHostName;
         scope.BootFileName = scopeBootFileName;
         DhcpMessage discover = DhcpHarness.Client(DhcpMessageType.Discover, ClientA, [], serverHostName: serverHostName, bootFileName: bootFileName);
@@ -96,7 +96,7 @@ public sealed class DhcpServerTests
     public async Task RelayedDiscover_GetsAnOfferFromTheScopeForTheRelayNetwork()
     {
         await using DhcpHarness harness = new();
-        harness.NewScope("192.0.2.10", "192.0.2.20", behindRelay: true);
+        await harness.NewScopeAsync("192.0.2.10", "192.0.2.20", behindRelay: true);
         IPAddress relay = IPAddress.Parse("192.0.2.254");
 
         DhcpMessage? offer = await harness.ExchangeAsync(DhcpHarness.Client(DhcpMessageType.Discover, ClientA, [], relayAgent: relay));
@@ -111,7 +111,7 @@ public sealed class DhcpServerTests
     public async Task RequestForTheOffer_GetsAnAckAndCommitsTheLease()
     {
         await using DhcpHarness harness = new();
-        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
+        Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         scope.LeaseTimeDays = 0;
         scope.LeaseTimeHours = 1;
         Assert.NotNull(await harness.OfferAsync(DhcpHarness.Discover(ClientA)));
@@ -158,7 +158,7 @@ public sealed class DhcpServerTests
     )
     {
         await using DhcpHarness harness = new();
-        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
+        Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         if (leased)
             Assert.Equal(First, await harness.LeaseAsync(ClientA));
 
@@ -199,7 +199,7 @@ public sealed class DhcpServerTests
     public async Task Renewal_AfterTheScopeChanged_GetsANakAndLosesTheLease(ScopeChange change)
     {
         await using DhcpHarness harness = new();
-        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
+        Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         if (change != ScopeChange.AddressExcluded)
             Assert.True(scope.TryAddReservedLease(ScopeTests.Reserved(ClientA, "192.0.2.15")));
 
@@ -241,7 +241,7 @@ public sealed class DhcpServerTests
     )
     {
         await using DhcpHarness harness = new();
-        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
+        Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         Assert.Equal(First, await harness.LeaseAsync(ClientA));
         DhcpOption[] options = serverIdentifier is null ? [] : [new ServerIdentifierOption(IPAddress.Parse(serverIdentifier))];
 
@@ -269,7 +269,7 @@ public sealed class DhcpServerTests
     )
     {
         await using DhcpHarness harness = new();
-        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
+        Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         Assert.Equal(First, await harness.LeaseAsync(ClientA));
         List<DhcpOption> options = [new ServerIdentifierOption(IPAddress.Parse(serverIdentifier))];
         if (requested is not null)
@@ -294,7 +294,7 @@ public sealed class DhcpServerTests
     public async Task Decline_KeepsTheAddressOutOfThePool(bool leased, string nextClient)
     {
         await using DhcpHarness harness = new();
-        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
+        Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         if (leased)
             Assert.Equal(First, await harness.LeaseAsync(ClientA));
         else
@@ -321,7 +321,7 @@ public sealed class DhcpServerTests
     public async Task DeclinedAddress_ReturnsWhenItsProbationEndsOrAnAdminClearsIt(bool byAdmin)
     {
         await using DhcpHarness harness = new();
-        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.11");
+        Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.11");
         scope.Exclusions = [new Exclusion(IPAddress.Parse("192.0.2.11"), IPAddress.Parse("192.0.2.11"))];
         if (!byAdmin)
             scope.DeclineProbation = TimeSpan.FromSeconds(2);
@@ -354,7 +354,7 @@ public sealed class DhcpServerTests
     public async Task Inform_GetsAnAckWithConfigurationButNoLease_AndAddsItsHostNameToDns()
     {
         await using DhcpHarness harness = new();
-        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
+        Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         scope.DomainName = "dhcp.test";
         scope.RouterAddress = DhcpHarness.ServerAddress;
         IPAddress address = IPAddress.Parse("192.0.2.15");
@@ -378,7 +378,7 @@ public sealed class DhcpServerTests
     public async Task Inform_FromAnAddressOutsideEveryScope_IsIgnored()
     {
         await using DhcpHarness harness = new();
-        harness.NewScope("192.0.2.10", "192.0.2.20");
+        await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
 
         DhcpMessage? reply = await harness.ExchangeAsync(
             DhcpHarness.Client(DhcpMessageType.Inform, ClientB, [], clientAddress: IPAddress.Parse("192.0.2.50"))

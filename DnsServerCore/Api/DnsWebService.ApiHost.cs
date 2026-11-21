@@ -4,6 +4,7 @@ using System;
 using System.Net;
 using DnsServerCore.Api;
 using DnsServerCore.Auth;
+using DnsServerCore.Dhcp;
 using DnsServerCore.Dns;
 using DnsServerCore.Dns.Applications;
 using Microsoft.AspNetCore.Http;
@@ -20,6 +21,14 @@ public sealed partial class DnsWebService : IApiHost
     /// endpoints that exercise the group's filters.
     /// </summary>
     internal Action<RouteGroupBuilder>? ConfigureApiV1 { get; set; }
+
+    /// <summary>
+    /// Where the DHCP server reads interfaces and binds port 67. Null, the default, uses the host's. Tests replace it
+    /// before the service starts, so no test binds port 67.
+    /// </summary>
+    internal IDhcpNetwork? DhcpNetwork { get; set; }
+
+    DhcpServer IApiHost.Dhcp => _dhcpServer;
 
     AuthManager IApiHost.AuthManager => _authManager;
 

@@ -59,7 +59,7 @@ Boss settled these. The rest of the doc follows them.
 
 ### Undo
 
-The console undoes an action by sending its inverse: a delete for a create, a create with the old body for a delete, the old values for a change. Rules, lists, groups, device moves, and pauses can be rebuilt that way, so their `GET` bodies carry everything the create needs. Zone delete, lease release, and app uninstall can't, so the console asks to confirm them and shows no Undo. Boss also settled that destructive actions confirm even where an inverse exists: on the Zones page that covers deleting a record or a DNSSEC key, retiring a key, unsigning, converting a zone, replacing its zone file, and importing with `overwrite`. The last two still offer Undo, which puts the old file back, in an unsigned zone. The server keeps no deleted copies.
+The console undoes an action by sending its inverse: a delete for a create, a create with the old body for a delete, the old values for a change. Rules, lists, groups, device moves, and pauses can be rebuilt that way, so their `GET` bodies carry everything the create needs. Zone delete, lease release, and app uninstall can't, so the console asks to confirm them and shows no Undo. Boss also settled that destructive actions confirm even where an inverse exists: on the Zones page that covers deleting a record or a DNSSEC key, retiring a key, unsigning, converting a zone, replacing its zone file, and importing with `overwrite`; on the DHCP page it covers deleting a scope, with no Undo. The last two Zones actions still offer Undo, which puts the old file back, in an unsigned zone. The server keeps no deleted copies.
 
 ### JSON
 
@@ -323,18 +323,47 @@ Where devices come from:
 
 ### DHCP
 
+Section: `dhcp`. Scopes are keyed by name, and leases and reservations by MAC within a scope; a MAC in a path takes the forms a body does (`3C:24:F0:12:34:56`, `3C-24-F0-12-34-56`, or 12 hex digits), and one that isn't a MAC is 404. Every `DELETE` here needs `dhcp: delete`, releasing a lease and returning a declined address included. Every write saves the scope's file at once.
+
+Two writes need more than `dhcp: modify`, each checked before anything changes:
+
+- With `addToZone` on, the engine writes each lease's and reservation's A record into the zone that covers `domainName`, and its PTR record into the zone that covers that address's own reverse name, which may be a zone above the scope's subnet or one inside it. Where that zone is missing, or copies its records, the engine makes a primary zone: the domain's, or the reverse zone of the address's first ceil(prefix / 8) octets, so a /20 scope gets one per /24 and a /26 one per address. A copying zone that already has that name gets nothing written. So a `POST` with `addToZone` on, or a `PUT` that turns it on or changes `domainName`, `firstAddress`, `lastAddress`, or `subnetMask` while it's on, needs what a record's `ptr` option needs: `zones: modify` in the caller's own permissions (a token's set included), plus `modify` on every existing zone the engine would write for any address in the range, which for a token is its maker's grant. The domain's zone is checked only when the domain changes. A missing grant is 403 `forbidden` naming `zones`, `modify`, and the zone, or `zone` null when the engine would make one. A scope keeping its domain and range needs nothing more, and scopes saved before this rule are left as they are.
+- A `PUT` whose `reservations` leaves out a reservation the scope has needs `dhcp: delete`, a token's set included, as removing that reservation on its own would. Without it the `PUT` is 403 `forbidden` naming `dhcp` and `delete`.
+
 | Method | Path | Purpose and notable fields | Phase | Engine |
 |---|---|---|---|---|
-| GET | `/dhcp/scopes` | `name, enabled, firstAddress, lastAddress, router, leaseSeconds, addToZone, counts { dynamic, reserved, excluded, free }`. | 5 | today, counts computed in the API |
-| POST | `/dhcp/scopes` | Create, with the full scope body. 409 `conflict` when the name exists. The console duplicates a scope by reading one and posting it under a new name. | 5 | today |
-| GET | `/dhcp/scopes/{name}` | Full scope: addresses, subnet mask, router, excluded ranges, lease length, offer delay, ping check (retries, timeout), DNS servers or `useThisServer`, domain name, search domains, NTP servers and names, add-to-zone with TTL, reserved-only, reservations, static routes, boot server and file, TFTP, WINS, CAPWAP, vendor info, and custom options in hex. | 5 | today |
-| PUT | `/dhcp/scopes/{name}` | Replace. A different `name` in the body renames. | 5 | today |
-| PATCH | `/dhcp/scopes/{name}` | `{ enabled }`. 409 `port-in-use` when port 67 can't be bound. | 5 | today |
-| DELETE | `/dhcp/scopes/{name}` | Delete, releasing its leases. | 5 | today |
-| GET | `/dhcp/leases` | Every scope's leases: `scope, address, mac, hostname, type (dynamic, reserved), expiresAt, deviceId`. | 5 | today |
-| DELETE | `/dhcp/scopes/{name}/leases/{mac}` | Release a lease. | 5 | today |
-| POST | `/dhcp/scopes/{name}/reservations` | `{ mac, address, hostname, comment }`. When the MAC holds a dynamic lease, that lease becomes reserved in place. This is also how "Reserve" on a lease and "Always give it" on a device work. | 5 | today |
-| DELETE | `/dhcp/scopes/{name}/reservations/{mac}` | Remove a reservation. A live lease for that MAC becomes dynamic ("Make dynamic"). | 5 | today |
+| GET | `/dhcp/scopes` | By name: `name, enabled, firstAddress, lastAddress, router, leaseSeconds, addToZone, domainName, counts { dynamic, reserved, excluded, free }`. `excluded` counts the range's addresses that exclusions cover, `reserved` the other addresses a reservation or a reserved lease holds, `dynamic` the rest that an unexpired dynamic lease holds, and `free` what's left. | 5 | today, counts computed in the API |
+| POST | `/dhcp/scopes` | Create, with the full scope body. 201 with the scope, which starts turned off. 409 `conflict` when another scope has the name, ignoring case, since scope files are named after their scope. The console duplicates a scope by reading one and posting it under a new name and range; `enabled` and `interfaceAddress` in a body are ignored. | 5 | today |
+| GET | `/dhcp/scopes/{name}` | The full scope (below). | 5 | today |
+| PUT | `/dhcp/scopes/{name}` | Replace, with the full scope body. A different `name` renames. 409 `conflict` when an enabled scope's subnet (its network or mask) would change; turn it off first. | 5 | today |
+| PATCH | `/dhcp/scopes/{name}` | `{ enabled }`, returning the scope. Turning a scope on takes the first interface address in its subnet, or, when none is, listens on every address for relayed requests (`interfaceAddress` `0.0.0.0`), and binds port 67. 409 `port-in-use` when port 67 can't be bound, and 409 `conflict` when the address in the subnet came from another DHCP server or the host has no static address. | 5 | today |
+| DELETE | `/dhcp/scopes/{name}` | Delete the scope and its file, releasing its leases. 204. | 5 | today |
+| GET | `/dhcp/leases` | Every scope's unexpired leases, by scope name and then address: `scope, address, mac, hostname, type (dynamic, reserved), expiresAt, deviceId`. `deviceId` is null until the device registry has seen the MAC. | 5 | today |
+| GET | `/dhcp/scopes/{name}/leases` | One scope's leases, same fields. | 5 | today |
+| DELETE | `/dhcp/scopes/{name}/leases/{mac}` | Release a lease. 204. A reservation for the MAC stays, so the device gets the same address back. | 5 | today |
+| GET | `/dhcp/scopes/{name}/reservations` | By address: `mac, address, hostname, comment`. | 5 | today |
+| POST | `/dhcp/scopes/{name}/reservations` | `{ mac, address, hostname, comment }`, or `deviceId` in place of `mac` to reserve for a device (422 under `deviceId` for an unknown device, one known only by address, or both fields given). `address` null takes the address the MAC's lease in the scope holds (422 when it holds none). When the MAC holds a dynamic lease on that address, the lease becomes reserved in place; a lease on another address moves at its next renewal. This is how "Reserve" on a lease and "Always give it" on a device work. 201 with the reservation. 409 `conflict` when the MAC already has a reservation in the scope, or another MAC's reservation or unexpired lease holds the address. | 5 | today |
+| PUT | `/dhcp/scopes/{name}/reservations/{mac}` | `{ address, hostname, comment }`, replacing the reservation's. 409 as for `POST`. The device's lease moves to a new address at its next renewal. | 5 | today |
+| DELETE | `/dhcp/scopes/{name}/reservations/{mac}` | Remove a reservation. 204. A live lease for that MAC becomes dynamic ("Make dynamic"). | 5 | today |
+| GET | `/dhcp/scopes/{name}/declined-addresses` | Addresses a client declined because another host answered on them, held out of the pool: `address, returnsAt`. A hold lasts a day and lives in memory, so a restart returns every address. | 5 | today |
+| DELETE | `/dhcp/scopes/{name}/declined-addresses/{address}` | Return a declined address to the pool now. 204; 404 when the address isn't held. | 5 | today |
+
+The full scope, in the order the API writes it:
+
+- `name`; `enabled` and `interfaceAddress` (null while off), both read only.
+- `firstAddress`, `lastAddress`, `subnetMask`, `router`. IPv4 only. The mask is contiguous with a prefix of /1 to /30; the range lies in one subnet, the first address after the network's own and the last before its broadcast address; the router, if any, is in the subnet; and no other scope's range shares an address with this one (422 under `firstAddress`, naming that scope).
+- `exclusions [{ firstAddress, lastAddress }]`, inside the range.
+- `leaseSeconds`, whole minutes from 60 seconds to 999 days, 23 hours, and 59 minutes, the engine's limit. `offerDelayMs` (0 to 65535). `pingCheck { enabled, timeoutMs (1 to 65535), retries (1 to 255) }`.
+- `useThisServer` and `dnsServers`. With `useThisServer`, a body's `dnsServers` is ignored and the response lists the address of this server clients are given.
+- `domainName` (null for none), `searchDomains`, `ntpServers`, `ntpServerNames`.
+- `addToZone`, `addToZoneTtl`, and `addToZoneOverwrite`, whether a dynamic lease's records replace records already at its name.
+- `reservedOnly`, and `reservations [{ mac, address, hostname, comment }]`: inside the range and outside every exclusion, one per MAC and per address, with a unicast MAC; `hostname` and `comment` at most 255 bytes, with no control characters, trimmed, and null when empty.
+- `staticRoutes [{ destination, router }]`, `destination` a network such as `172.16.0.0/12` with no bits past its prefix.
+- `bootServerAddress` (the next server, siaddr), `bootServerName` (sname, at most 63 printable ASCII characters), `bootFile` (at most 127), `tftpServers`, `winsServers`, `capwapControllers`.
+- `vendorInfo [{ identifier, information }]`, one per vendor class identifier, and `customOptions [{ code (1 to 254), value }]`, values in hex, at most 255 bytes each.
+- `blockLocallyAdministeredMacs`, which refuses addresses to clients whose MAC has the locally administered bit set, and `ignoreClientIdentifier`, which keys leases by MAC rather than the client identifier option.
+
+Every field is required on `POST` and `PUT`, and nullable text may be null. A name must be 1 to 64 characters, with no control character, none of `/ \ : * ? " < > |`, and no space or dot at either end; a `PUT` that keeps a scope's name doesn't check it again, so a scope upstream named otherwise can still be changed. Lists hold at most 255 entries and `dnsServers` at most 254, as the scope file stores their lengths in a byte, and every text fits the file's 255-byte strings. Addresses are dotted IPv4, and `0.0.0.0` isn't one, since the file stores it as no address.
 
 ### Blocking
 
@@ -588,3 +617,7 @@ The console shows a page or control only when `/me` grants the flag it needs.
 - **Backup parts.** The mockup's backup lists block lists, charts, and query history; the page lists them as later until phases 6 and 7 add them, and locks any part whose own section the user lacks the flag for.
 - **Nightly backup status.** The Backup section reports a nightly backup to web-backup. That job runs outside Porter, and no endpoint knows about it.
 - **Spelling in console URLs.** The mockup's query strings use PascalCase (`rcode=NoError`, `proto=Udp`); the API uses lowerCamel, and the console maps between them.
+- **DHCP scope switch.** The mockup's scope sheet has "Hand out addresses from this scope" beside the other fields, under one Save. Turning a scope on binds port 67 and can fail on its own, so the API does it only through `PATCH { enabled }`, and a `PUT` ignores `enabled`. A new scope starts off.
+- **DHCP lease length.** The mockup enters days, hours, and minutes. The API carries `leaseSeconds`, which must be whole minutes, as the engine keeps no seconds.
+- **DHCP scope delete.** The mockup undoes a deleted scope from a toast. Boss settled that destructive actions confirm, and posting the scope's `GET` body back wouldn't restore the leases the delete released, so the page asks first and shows no Undo.
+- **Declined addresses.** The mockup doesn't show the addresses clients declined. The API lists them per scope and can return one to the pool early.

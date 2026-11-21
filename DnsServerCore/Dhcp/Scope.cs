@@ -674,72 +674,36 @@ namespace DnsServerCore.Dhcp
 
         #region internal
 
-        internal bool FindInterface()
+        /// <summary>
+        /// Takes the first address whose network is this scope's. When none is, any static address will do, and the
+        /// scope listens on every address for relay agents.
+        /// </summary>
+        /// <exception cref="DhcpServerException">Another DHCP server gave out the address in the network.</exception>
+        internal bool FindInterface(IReadOnlyList<InterfaceAddress> addresses)
         {
-            //find network with static ip address in scope range
             uint networkAddressNumber = _networkAddress.ConvertIpToNumber();
             uint subnetMaskNumber = _subnetMask.ConvertIpToNumber();
 
-            foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+            foreach (InterfaceAddress candidate in addresses)
             {
-                if (nic.OperationalStatus != OperationalStatus.Up)
+                if ((candidate.Address.ConvertIpToNumber() & subnetMaskNumber) != networkAddressNumber)
                     continue;
 
-                IPInterfaceProperties ipInterface = nic.GetIPProperties();
+                if (candidate.Assignment == AddressAssignment.Dhcp)
+                    throw new DhcpServerException("DHCP Server requires static IP address to work correctly but the network interface was found to have a dynamic IP address [" + candidate.Address.ToString() + "] assigned by another DHCP server: " + candidate.DhcpServer?.ToString());
 
-                foreach (UnicastIPAddressInformation ip in ipInterface.UnicastAddresses)
-                {
-                    if (ip.Address.AddressFamily == AddressFamily.InterNetwork)
-                    {
-                        uint addressNumber = ip.Address.ConvertIpToNumber();
-
-                        if ((addressNumber & subnetMaskNumber) == networkAddressNumber)
-                        {
-                            //found interface for this scope range
-
-                            //check if interface has dynamic ipv4 address assigned via dhcp
-                            if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
-                            {
-                                foreach (IPAddress dhcpServerAddress in ipInterface.DhcpServerAddresses)
-                                {
-                                    if (dhcpServerAddress.AddressFamily == AddressFamily.InterNetwork)
-                                        throw new DhcpServerException("DHCP Server requires static IP address to work correctly but the network interface was found to have a dynamic IP address [" + ip.Address.ToString() + "] assigned by another DHCP server: " + dhcpServerAddress.ToString());
-                                }
-                            }
-
-                            _interfaceAddress = ip.Address;
-                            _interfaceIndex = ipInterface.GetIPv4Properties().Index;
-                            return true;
-                        }
-                    }
-                }
+                _interfaceAddress = candidate.Address;
+                _interfaceIndex = candidate.Index;
+                return true;
             }
 
-            if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+            foreach (InterfaceAddress candidate in addresses)
             {
-                //check if at least one interface has static ip address
-                foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+                if (candidate.Assignment == AddressAssignment.Static)
                 {
-                    if (nic.OperationalStatus != OperationalStatus.Up)
-                        continue;
-
-                    IPInterfaceProperties ipInterface = nic.GetIPProperties();
-
-                    foreach (UnicastIPAddressInformation ip in ipInterface.UnicastAddresses)
-                    {
-                        if (ip.Address.AddressFamily == AddressFamily.InterNetwork)
-                        {
-                            //check if address is static
-                            if (ipInterface.DhcpServerAddresses.Count < 1)
-                            {
-                                //found static ip address so this scope can be activated
-                                //using ANY ip address for this scope interface since we dont know the relay agent network 
-                                _interfaceAddress = IPAddress.Any;
-                                _interfaceIndex = -1;
-                                return true;
-                            }
-                        }
-                    }
+                    _interfaceAddress = IPAddress.Any;
+                    _interfaceIndex = -1;
+                    return true;
                 }
             }
 
@@ -1423,12 +1387,6 @@ namespace DnsServerCore.Dhcp
             }
         }
 
-        internal void SetInterface(IPAddress interfaceAddress, int interfaceIndex)
-        {
-            _interfaceAddress = interfaceAddress;
-            _interfaceIndex = interfaceIndex;
-        }
-
         internal void RemoveExpiredDeclines()
         {
             DateTime utcNow = DateTime.UtcNow;
@@ -1444,6 +1402,57 @@ namespace DnsServerCore.Dhcp
         internal bool TryRemoveDeclinedAddress(IPAddress address)
         {
             return _declinedAddresses.TryRemove(address, out _);
+        }
+
+        /// <summary>The lease a client with this hardware address holds, expired or not, or null.</summary>
+        internal Lease FindLease(byte[] hardwareAddress)
+        {
+            foreach (KeyValuePair<ClientIdentifierOption, Lease> entry in _leases)
+            {
+                if (entry.Value.HardwareAddress.AsSpan().SequenceEqual(hardwareAddress))
+                    return entry.Value;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Adds a reservation. The client's dynamic lease on the reserved address becomes reserved in place; a lease
+        /// on another address moves to the reserved one at its next renewal.
+        /// </summary>
+        /// <returns>False when the hardware address already has a reservation.</returns>
+        internal bool TryReserve(Lease reservation)
+        {
+            if (!TryAddReservedLease(reservation))
+                return false;
+
+            Lease lease = FindLease(reservation.HardwareAddress);
+            if ((lease is not null) && (lease.Type == LeaseType.Dynamic) && lease.Address.Equals(reservation.Address))
+            {
+                lease.ConvertToReserved();
+                _dhcpServer.AddDnsEntries(this, lease);
+            }
+
+            _lastModified = DateTime.UtcNow;
+            return true;
+        }
+
+        /// <summary>Removes a reservation. The client's reserved lease keeps its address as a dynamic lease.</summary>
+        /// <returns>False when the hardware address has no reservation.</returns>
+        internal bool Unreserve(byte[] hardwareAddress)
+        {
+            if (!TryRemoveReservedLease(hardwareAddress))
+                return false;
+
+            Lease lease = FindLease(hardwareAddress);
+            if ((lease is not null) && (lease.Type == LeaseType.Reserved))
+            {
+                lease.ConvertToDynamic();
+                _dhcpServer.AddDnsEntries(this, lease);
+            }
+
+            _lastModified = DateTime.UtcNow;
+            return true;
         }
 
         internal void RemoveExpiredOffers()
@@ -1548,7 +1557,11 @@ namespace DnsServerCore.Dhcp
 
         public bool TryRemoveReservedLease(string hardwareAddress)
         {
-            byte[] hardwareAddressBytes = Lease.ParseHardwareAddress(hardwareAddress);
+            return TryRemoveReservedLease(Lease.ParseHardwareAddress(hardwareAddress));
+        }
+
+        internal bool TryRemoveReservedLease(byte[] hardwareAddressBytes)
+        {
             ClientIdentifierOption reservedLeaseClientIdentifier = new ClientIdentifierOption((byte)DhcpMessageHardwareAddressType.Ethernet, hardwareAddressBytes);
 
             if (_reservedLeases.TryRemove(reservedLeaseClientIdentifier, out Lease removedLease))

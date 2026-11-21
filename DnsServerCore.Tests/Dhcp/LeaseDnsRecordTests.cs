@@ -25,7 +25,7 @@ public sealed class LeaseDnsRecordTests
     public async Task Lease_CreatesTheZonesAndAnARecordAndPtrForItsHostName()
     {
         await using DhcpHarness harness = new();
-        Scope scope = NewScope(harness);
+        Scope scope = await NewScopeAsync(harness);
 
         IPAddress? address = await harness.LeaseAsync(ScopeTests.ClientA, "Laptop One");
 
@@ -46,7 +46,7 @@ public sealed class LeaseDnsRecordTests
     public async Task ReleasedLease_RemovesItsRecords()
     {
         await using DhcpHarness harness = new();
-        Scope scope = NewScope(harness);
+        Scope scope = await NewScopeAsync(harness);
         await harness.LeaseAsync(ScopeTests.ClientA, "laptop");
 
         scope.ReleaseLease(scope.Leases.Single().Value);
@@ -59,7 +59,7 @@ public sealed class LeaseDnsRecordTests
     public async Task ExpiredLease_RemovesItsRecordsWhenRemoved()
     {
         await using DhcpHarness harness = new();
-        Scope scope = NewScope(harness);
+        Scope scope = await NewScopeAsync(harness);
         scope.LeaseTimeDays = 0;
         scope.LeaseTimeHours = 0;
         scope.LeaseTimeMinutes = 0;
@@ -76,7 +76,7 @@ public sealed class LeaseDnsRecordTests
     public async Task DnsUpdatesOff_AddsNoRecordsOrZones()
     {
         await using DhcpHarness harness = new();
-        Scope scope = NewScope(harness);
+        Scope scope = await NewScopeAsync(harness);
         scope.DnsUpdates = false;
 
         await harness.LeaseAsync(ScopeTests.ClientA, "laptop");
@@ -89,7 +89,7 @@ public sealed class LeaseDnsRecordTests
     public async Task ClientWithoutAHostName_GetsALeaseButNoRecords()
     {
         await using DhcpHarness harness = new();
-        Scope scope = NewScope(harness);
+        Scope scope = await NewScopeAsync(harness);
 
         Assert.NotNull(await harness.LeaseAsync(ScopeTests.ClientA));
 
@@ -100,7 +100,7 @@ public sealed class LeaseDnsRecordTests
     public async Task ReservedLeaseWithAHostName_GetsRecordsWhenReserved_AndKeepsThemAfterRelease()
     {
         await using DhcpHarness harness = new();
-        Scope scope = NewScope(harness);
+        Scope scope = await NewScopeAsync(harness);
 
         scope.TryAddReservedLease(ScopeTests.Reserved(ScopeTests.ClientB, "192.0.2.15", "printer"));
         Assert.Single(AddressRecords(harness, "printer." + Domain));
@@ -120,7 +120,7 @@ public sealed class LeaseDnsRecordTests
     public async Task DynamicLease_DoesNotOverwriteAnARecordWithAnotherAddress()
     {
         await using DhcpHarness harness = new();
-        Scope scope = NewScope(harness);
+        Scope scope = await NewScopeAsync(harness);
         harness.Dns.AuthZoneManager.CreatePrimaryZone(Domain);
         harness.Dns.AuthZoneManager.SetRecord(
             Domain,
@@ -133,9 +133,9 @@ public sealed class LeaseDnsRecordTests
         Assert.Equal(IPAddress.Parse("192.0.2.200"), ((DnsARecordData)a.RDATA).Address);
     }
 
-    private static Scope NewScope(DhcpHarness harness)
+    private static async Task<Scope> NewScopeAsync(DhcpHarness harness)
     {
-        Scope scope = harness.NewScope("192.0.2.10", "192.0.2.20");
+        Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         scope.DomainName = Domain;
         scope.DnsTtl = 600;
         return scope;

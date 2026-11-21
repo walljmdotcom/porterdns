@@ -39,6 +39,15 @@ internal readonly record struct MacAddress
         return new MacAddress(value);
     }
 
+    public byte[] ToBytes()
+    {
+        byte[] bytes = new byte[6];
+        for (int i = 0; i < 6; i++)
+            bytes[i] = (byte)(Value >> (40 - (i * 8)));
+
+        return bytes;
+    }
+
     /// <summary>
     /// Reads six hex pairs separated by colons or dashes, or twelve hex digits with no separator, in either case.
     /// </summary>

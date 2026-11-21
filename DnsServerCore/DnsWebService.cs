@@ -2537,6 +2537,9 @@ namespace DnsServerCore
                 _dhcpServer.DnsServer = _dnsServer;
                 _dhcpServer.AuthManager = _authManager;
 
+                if (DhcpNetwork is not null)
+                    _dhcpServer.Network = DhcpNetwork;
+
                 //load web service config file
                 LoadConfigFile();
 

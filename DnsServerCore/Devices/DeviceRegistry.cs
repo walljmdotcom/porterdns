@@ -190,6 +190,13 @@ internal sealed class DeviceRegistry : IAsyncDisposable
             return _byId.TryGetValue(id, out Device? device) ? device.ToView(leases) : null;
     }
 
+    /// <summary>The ID of the device with this MAC, or null when no device has it.</summary>
+    public string? IdOf(MacAddress mac)
+    {
+        lock (_lock)
+            return _byMac.TryGetValue(mac, out Device? device) ? device.Id : null;
+    }
+
     /// <summary>Sets the name the console gave a device, or with null goes back to the automatic name.</summary>
     /// <returns>The device, or null when no device has that ID.</returns>
     public async Task<DeviceView?> RenameAsync(string id, string? name, CancellationToken cancellationToken)

@@ -9,18 +9,23 @@ using DnsServerCore.Dhcp;
 using DnsServerCore.Dhcp.Options;
 using DnsServerCore.Dns;
 using DnsServerCore.Tests.Config;
+using Xunit;
 
 namespace DnsServerCore.Tests.Dhcp;
 
 /// <summary>
-/// A DHCP server wired to a DNS server and an auth manager, none of them listening. Scopes are
-/// enabled on a made-up interface without a socket, since binding UDP port 67 needs root, and each
-/// request goes straight to the server's message processing as if it had arrived on that interface.
+/// A DHCP server wired to a DNS server and an auth manager, none of them listening. Scopes turn on
+/// through the server's own path against a fake network with one made-up interface, since binding UDP
+/// port 67 needs root, and each request goes straight to the server's message processing as if it
+/// had arrived on that interface.
 /// </summary>
 internal sealed class DhcpHarness : IAsyncDisposable
 {
     public static readonly IPAddress ServerAddress = IPAddress.Parse("192.0.2.1");
     public static readonly IPAddress SubnetMask = IPAddress.Parse("255.255.255.0");
+
+    /// <summary>A static address outside every test scope's network.</summary>
+    public static readonly IPAddress RelayOnlyAddress = IPAddress.Parse("198.51.100.1");
     public const int InterfaceIndex = 7;
 
     private readonly ConfigFolder _folder;
@@ -34,10 +39,17 @@ internal sealed class DhcpHarness : IAsyncDisposable
         _log = new LogManager(false, _folder.Path);
         Dns = ServerConfigCompatibilityTests.NewServer(_folder, _log);
         _auth = new AuthManager(_folder.Path, _log);
-        _dhcp = new DhcpServer(_folder.PathOf("scopes"), _log) { DnsServer = Dns, AuthManager = _auth };
+        _dhcp = new DhcpServer(_folder.PathOf("scopes"), _log)
+        {
+            DnsServer = Dns,
+            AuthManager = _auth,
+            Network = Network,
+        };
     }
 
     public DnsServer Dns { get; }
+
+    public FakeDhcpNetwork Network { get; } = new();
 
     public DhcpServer Server => _dhcp;
 
@@ -46,13 +58,17 @@ internal sealed class DhcpHarness : IAsyncDisposable
     /// relay, a scope on no particular interface, as the server sets one up when no local address
     /// is in its network.
     /// </summary>
-    public Scope NewScope(string start, string end, bool behindRelay = false)
+    public async Task<Scope> NewScopeAsync(string start, string end, bool behindRelay = false)
     {
+        Network.SetInterfaces(
+            behindRelay
+                ? FakeDhcpNetwork.Static(RelayOnlyAddress, InterfaceIndex)
+                : FakeDhcpNetwork.Static(ServerAddress, InterfaceIndex)
+        );
+
         Scope scope = new("Test", true, IPAddress.Parse(start), IPAddress.Parse(end), SubnetMask, _log, _dhcp);
-        if (behindRelay)
-            _dhcp.AddScopeWithoutListener(scope, IPAddress.Any, -1);
-        else
-            _dhcp.AddScopeWithoutListener(scope, ServerAddress, InterfaceIndex);
+        await _dhcp.AddScopeAsync(scope);
+        Assert.True(scope.Enabled, "The scope didn't turn on.");
 
         return scope;
     }
@@ -62,7 +78,15 @@ internal sealed class DhcpHarness : IAsyncDisposable
     /// The request arrives the way a client sends it: relayed to the server when it has a relay
     /// agent address, unicast from its own address when it has one, and broadcast otherwise.
     /// </summary>
-    public async Task<DhcpMessage?> ReplyAsync(DhcpMessage request, int interfaceIndex = InterfaceIndex)
+    public Task<DhcpMessage?> ReplyAsync(DhcpMessage request, int interfaceIndex = InterfaceIndex) =>
+        ReplyAsync(_dhcp, request, interfaceIndex);
+
+    /// <summary><see cref="ReplyAsync(DhcpMessage, int)"/> from any server, such as a web service's.</summary>
+    public static async Task<DhcpMessage?> ReplyAsync(
+        DhcpServer server,
+        DhcpMessage request,
+        int interfaceIndex = InterfaceIndex
+    )
     {
         (IPEndPoint remote, IPAddress destination) = request switch
         {
@@ -71,7 +95,7 @@ internal sealed class DhcpHarness : IAsyncDisposable
             _ => (new IPEndPoint(IPAddress.Any, 68), IPAddress.Broadcast),
         };
 
-        DhcpMessage? reply = await _dhcp.ProcessDhcpMessageAsync(request, remote, destination, interfaceIndex);
+        DhcpMessage? reply = await server.ProcessDhcpMessageAsync(request, remote, destination, interfaceIndex);
         if (reply is not null)
         {
             using MemoryStream stream = new();
@@ -82,21 +106,34 @@ internal sealed class DhcpHarness : IAsyncDisposable
     }
 
     /// <summary>The reply as the client reads it off the wire, or null where the server sends nothing.</summary>
-    public async Task<DhcpMessage?> ExchangeAsync(DhcpMessage request, int interfaceIndex = InterfaceIndex) =>
-        await ReplyAsync(request, interfaceIndex) is { } reply ? RoundTrip(reply) : null;
+    public Task<DhcpMessage?> ExchangeAsync(DhcpMessage request, int interfaceIndex = InterfaceIndex) =>
+        ExchangeAsync(_dhcp, request, interfaceIndex);
+
+    public static async Task<DhcpMessage?> ExchangeAsync(
+        DhcpServer server,
+        DhcpMessage request,
+        int interfaceIndex = InterfaceIndex
+    ) =>
+        await ReplyAsync(server, request, interfaceIndex) is { } reply ? RoundTrip(reply) : null;
 
     /// <summary>The OFFER for a DISCOVER, or null where the server offers nothing.</summary>
-    public async Task<DhcpMessage?> OfferAsync(DhcpMessage discover) =>
-        await ExchangeAsync(discover) is { } reply && reply.DhcpMessageType.Type == DhcpMessageType.Offer ? reply : null;
+    public Task<DhcpMessage?> OfferAsync(DhcpMessage discover) => OfferAsync(_dhcp, discover);
+
+    public static async Task<DhcpMessage?> OfferAsync(DhcpServer server, DhcpMessage discover) =>
+        await ExchangeAsync(server, discover) is { } reply && reply.DhcpMessageType.Type == DhcpMessageType.Offer
+            ? reply
+            : null;
 
     /// <summary>DISCOVER then REQUEST for the offered address, returning the address the ACK leases.</summary>
-    public async Task<IPAddress?> LeaseAsync(string mac, string? hostName = null)
+    public Task<IPAddress?> LeaseAsync(string mac, string? hostName = null) => LeaseAsync(_dhcp, mac, hostName);
+
+    public static async Task<IPAddress?> LeaseAsync(DhcpServer server, string mac, string? hostName = null)
     {
-        DhcpMessage? offer = await OfferAsync(Discover(mac, hostName));
+        DhcpMessage? offer = await OfferAsync(server, Discover(mac, hostName));
         if (offer is null)
             return null;
 
-        DhcpMessage? ack = await ExchangeAsync(Request(mac, offer.YourClientIpAddress, hostName));
+        DhcpMessage? ack = await ExchangeAsync(server, Request(mac, offer.YourClientIpAddress, hostName));
         return ack?.DhcpMessageType.Type == DhcpMessageType.Ack ? ack.YourClientIpAddress : null;
     }
 

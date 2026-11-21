@@ -14,6 +14,7 @@ using DnsServerCore.Auth;
 using DnsServerCore.Devices;
 using DnsServerCore.Dns;
 using DnsServerCore.Tests.Devices;
+using DnsServerCore.Tests.Dhcp;
 using DnsServerCore.Dns.Zones;
 using DnsServerCore.Tests.EndToEnd;
 using Microsoft.AspNetCore.Http;
@@ -86,11 +87,13 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     /// <param name="configureApi">Adds endpoints to the /api/v1 group, behind the group's filters.</param>
     /// <param name="arp">The ARP table the device registry reads; empty when null.</param>
     /// <param name="vendorHttp">What vendor registry downloads reach; every request fails when null.</param>
+    /// <param name="dhcpNetwork">The interfaces DHCP scopes turn on against; none when null.</param>
     public static async Task<WebServiceHarness> StartAsync(
         Action<AuthManager>? configureAuth = null,
         Action<RouteGroupBuilder>? configureApi = null,
         FakeArpSource? arp = null,
-        VendorHttpHandlerFactory? vendorHttp = null
+        VendorHttpHandlerFactory? vendorHttp = null,
+        FakeDhcpNetwork? dhcpNetwork = null
     )
     {
         for (int attempt = 1; ; attempt++)
@@ -104,6 +107,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
                 ConfigureApiV1 = configureApi,
                 ArpSource = arp ?? new FakeArpSource(),
                 VendorRegistryHttpHandler = vendorHttp ?? FakeIeee.Unreachable,
+                DhcpNetwork = dhcpNetwork ?? new FakeDhcpNetwork(),
             };
             try
             {

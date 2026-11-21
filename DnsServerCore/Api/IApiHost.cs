@@ -7,6 +7,7 @@ using System.Net;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
 using DnsServerCore.Devices;
+using DnsServerCore.Dhcp;
 using DnsServerCore.Dns;
 using DnsServerCore.Dns.Applications;
 using Microsoft.AspNetCore.Http;
@@ -31,6 +32,9 @@ internal interface IApiHost
 
     /// <summary>The DNS server the web service runs, for lookups and its cache.</summary>
     DnsServer DnsServer { get; }
+
+    /// <summary>The DHCP server and its scopes.</summary>
+    DhcpServer Dhcp { get; }
 
     /// <summary>The devices seen on the network.</summary>
     DeviceRegistry Devices { get; }
