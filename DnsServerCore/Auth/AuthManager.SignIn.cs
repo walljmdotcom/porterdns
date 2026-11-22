@@ -195,15 +195,6 @@ sealed partial class AuthManager
         return session;
     }
 
-    public void LoadSignInConfig(Stream s)
-    {
-        lock (_saveLock)
-        {
-            ReadSignInConfigFrom(s);
-            SaveSignInConfigFileInternal();
-        }
-    }
-
     private async Task<SignInResult> FailSignInAsync(
         IPAddress network,
         SignInOutcome outcome,
@@ -303,42 +294,16 @@ sealed partial class AuthManager
             MemoryMarshal.AsBytes(actual.AsSpan())
         );
 
-    private void LoadSignInConfigFile()
+    /// <summary>Writes the sign-in settings in signin.config's format, which a backup holds.</summary>
+    private void WriteSignInConfigTo(Stream s)
     {
-        string configFile = Path.Combine(_configFolder, SignInConfigFileName);
-
-        try
-        {
-            using FileStream stream = new(configFile, FileMode.Open, FileAccess.Read);
-            ReadSignInConfigFrom(stream);
-        }
-        catch (FileNotFoundException)
-        {
-            // A config folder from upstream has no sign-in settings file, so the defaults apply.
-        }
-        catch (Exception ex)
-        {
-            _log.Write("DNS Server encountered an error while loading the sign-in config file: " + configFile, ex);
-            throw;
-        }
+        using BinaryWriter writer = new(s, Encoding.ASCII, leaveOpen: true);
+        writer.Write("SI"u8);
+        writer.Write((byte)1); // version
+        writer.Write(_idleTimeoutSeconds);
     }
 
-    private void SaveSignInConfigFileInternal()
-    {
-        string tmpConfigFile = Path.Combine(_configFolder, "signin.tmp");
-        string configFile = Path.Combine(_configFolder, SignInConfigFileName);
-
-        using (FileStream stream = new(tmpConfigFile, FileMode.Create, FileAccess.Write))
-        {
-            using BinaryWriter writer = new(stream);
-            writer.Write("SI"u8);
-            writer.Write((byte)1); // version
-            writer.Write(_idleTimeoutSeconds);
-        }
-
-        File.Move(tmpConfigFile, configFile, true);
-    }
-
+    /// <summary>Reads signin.config's format: a file PorterDNS wrote before porter.db held auth, or a backup.</summary>
     private void ReadSignInConfigFrom(Stream s)
     {
         using BinaryReader reader = new(s, Encoding.ASCII, leaveOpen: true);

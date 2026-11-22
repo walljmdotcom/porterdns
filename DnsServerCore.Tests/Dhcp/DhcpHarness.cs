@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
+using DnsServerCore.Data;
 using DnsServerCore.Dhcp;
 using DnsServerCore.Dhcp.Options;
 using DnsServerCore.Dns;
@@ -33,7 +34,24 @@ internal sealed class DhcpHarness : IAsyncDisposable
     private readonly AuthManager _auth;
     private readonly DhcpServer _dhcp;
 
-    public DhcpHarness()
+    /// <summary>A harness whose auth manager holds the default groups and admin, in its own porter.db.</summary>
+    public static async Task<DhcpHarness> CreateAsync()
+    {
+        DhcpHarness harness = new();
+        try
+        {
+            DataStore data = await DataStore.OpenAsync(harness._folder.Path, TestContext.Current.CancellationToken);
+            await harness._auth.OpenAsync(data.Porter, TestContext.Current.CancellationToken);
+            return harness;
+        }
+        catch
+        {
+            await harness.DisposeAsync();
+            throw;
+        }
+    }
+
+    private DhcpHarness()
     {
         _folder = new ConfigFolder();
         _log = new LogManager(false, _folder.Path);
@@ -192,7 +210,7 @@ internal sealed class DhcpHarness : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _dhcp.Dispose();
-        _auth.Dispose();
+        await _auth.DisposeAsync();
         await Dns.DisposeAsync();
         await _log.DisposeAsync();
         _folder.Dispose();

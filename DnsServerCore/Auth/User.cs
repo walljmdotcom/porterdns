@@ -166,6 +166,35 @@ namespace DnsServerCore.Auth
             }
         }
 
+        /// <summary>A user as porter.db stores it, a member of <paramref name="memberOfGroups"/>.</summary>
+        internal User(UserRow row, IEnumerable<Group> memberOfGroups)
+        {
+            _displayName = row.DisplayName;
+            _username = row.Username;
+            _type = (UserType)row.Type;
+            _ssoIdentifier = row.SsoIdentifier;
+            _passwordHashType = (UserPasswordHashType)row.PasswordHashType;
+            _iterations = (int)row.PasswordIterations;
+            _salt = row.PasswordSalt;
+            _passwordHash = row.PasswordHash;
+
+            if (row.TotpKeyUri is not null)
+                _totpKeyUri = AuthenticatorKeyUri.Parse(row.TotpKeyUri);
+
+            _totpEnabled = row.TotpEnabled;
+            _disabled = row.Disabled;
+            _sessionTimeoutSeconds = (int)row.SessionTimeoutSeconds;
+            _previousSessionLoggedOn = row.PreviousSignInAt.UtcDateTime;
+            _previousSessionRemoteAddress = row.PreviousSignInAddress;
+            _recentSessionLoggedOn = row.RecentSignInAt.UtcDateTime;
+            _recentSessionRemoteAddress = row.RecentSignInAddress;
+
+            _memberOfGroups = new ConcurrentDictionary<string, Group>(1, 2);
+
+            foreach (Group group in memberOfGroups)
+                _memberOfGroups.TryAdd(group.Name.ToLowerInvariant(), group);
+        }
+
         #endregion
 
         #region static
@@ -549,6 +578,12 @@ namespace DnsServerCore.Auth
 
         public string PasswordHash
         { get { return _passwordHash; } }
+
+        internal int PasswordIterations
+        { get { return _iterations; } }
+
+        internal byte[] PasswordSalt
+        { get { return _salt; } }
 
         public AuthenticatorKeyUri TOTPKeyUri
         { get { return _totpKeyUri; } }

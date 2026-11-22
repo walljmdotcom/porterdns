@@ -44,7 +44,7 @@ internal static class ReversePtr
 
     /// <summary>
     /// Makes the primary zone for an address no zone covers, granting it as any new zone, to its creator,
-    /// Administrators, and DNS Administrators. Null when the engine refuses it.
+    /// Administrators, and DNS Administrators. Null when the engine refuses it. The caller saves the grants.
     /// </summary>
     public static AuthZoneInfo? CreateZone(
         DnsServer dnsServer,
@@ -58,7 +58,6 @@ internal static class ReversePtr
             return null;
 
         authManager.GrantNewZone(zone.Name, creator);
-        authManager.SaveConfigFile();
         dnsServer.CacheZoneManager.DeleteZone(zone.Name);
         return zone;
     }

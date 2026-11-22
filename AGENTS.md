@@ -11,7 +11,10 @@ PorterDNS is Boss's personal hard fork of Technitium DNS Server, for use on his 
 3. `dotnet test --solution DnsServer.sln`, run from the repo root. `global.json` there switches `dotnet test` to Microsoft.Testing.Platform, and the .NET 10 SDK refuses the xUnit v3 project without it.
 4. `dotnet publish DnsServerApp/DnsServerApp.csproj -c Release` when the change touches project files, content files, or references. Duplicate output files only fail at publish (NETSDK1152), never at build.
 
-**Change a config file format.** The tests in `DnsServerCore.Tests/Config/` load config files that upstream Technitium 15.6.2 wrote and check that saving them writes the same content back. A failure there means the change breaks reading production's config. To rebuild the fixtures, run `tools/fixtures/generate-upstream.sh`, which needs Docker and network access.
+**Change a config file format.** The tests in `DnsServerCore.Tests/Config/` load config files that upstream Technitium 15.6.2 wrote. A failure there means the change breaks reading production's config. To rebuild the fixtures, run `tools/fixtures/generate-upstream.sh`, which needs Docker and network access.
+
+1. Files Porter still writes (`webservice.config`, `dns.config`, `log.config`, the zone, scope, and block list files): the test checks that saving one writes the same content back.
+2. `auth.config` and `signin.config` are import-only. The first start with no auth data in `porter.db` imports them in one transaction, and they are never read or written after. Users, groups, grants, sessions, and sign-in settings live in `porter.db` (`Data/Migrations/Porter/0003_CreateAuth.sql`), so changing what auth keeps is "Change what Porter stores", not a file format change. `AuthAndWebServiceConfigCompatibilityTests` checks the fixture imports with nothing lost: `AuthStore.Describe` of the imported data must equal that of the fixture read straight from the file. The upstream readers (`AuthManager.ReadConfigFrom` and the `BinaryReader` constructors of `User`, `Group`, `Permission`, and `UserSession`) stay for that import and for backup restore, and the writers only fill backup zips.
 
 **Change the new console.**
 

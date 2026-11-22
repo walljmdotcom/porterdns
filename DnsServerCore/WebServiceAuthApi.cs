@@ -635,7 +635,7 @@ namespace DnsServerCore
 
                         _dnsWebService._log.Write(remoteEP, "[" + user.Username + "] SSO user signed in to the console.");
 
-                        _dnsWebService._authManager.SaveConfigFile();
+                        await _dnsWebService._authManager.SaveAsync();
 
                         context.Response.Redirect(consoleReturnPath);
                         return;
@@ -646,7 +646,7 @@ namespace DnsServerCore
 
                     _dnsWebService._log.Write(remoteEP, "[" + session.User.Username + "] SSO user logged in.");
 
-                    _dnsWebService._authManager.SaveConfigFile();
+                    await _dnsWebService._authManager.SaveAsync();
 
                     context.Response.Cookies.Append("token", session.Token, new CookieOptions() { MaxAge = TimeSpan.FromMinutes(2) });
                     context.Response.Redirect("/");
@@ -689,7 +689,7 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(remoteEP, "[" + session.User.Username + "] User logged in.");
 
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
 
                 if (sessionType == UserSessionType.ApiToken)
                 {
@@ -699,7 +699,7 @@ namespace DnsServerCore
                 WriteCurrentSessionDetails(jsonWriter, session, includeInfo);
             }
 
-            public Task CreateToken(HttpContext context)
+            public async Task CreateTokenAsync(HttpContext context)
             {
                 if (_dnsWebService.TryValidateSession(context, out UserSession _))
                 {
@@ -713,16 +713,14 @@ namespace DnsServerCore
 
                     _dnsWebService._log.Write(remoteEP, "[" + sessionUser.Username + "] API token [" + tokenName + "] was created successfully for user: " + sessionUser.Username);
 
-                    _dnsWebService._authManager.SaveConfigFile();
+                    await _dnsWebService._authManager.SaveAsync();
 
                     Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                     WriteCurrentSessionDetails(jsonWriter, createdSession, false);
-
-                    return Task.CompletedTask;
                 }
                 else
                 {
-                    return LoginAsync(context, UserSessionType.ApiToken);
+                    await LoginAsync(context, UserSessionType.ApiToken);
                 }
             }
 
@@ -737,14 +735,14 @@ namespace DnsServerCore
                 WriteCurrentSessionDetails(jsonWriter, createdSession, false);
             }
 
-            public void Logout(HttpContext context)
+            public async Task LogoutAsync(HttpContext context)
             {
                 UserSession session = _dnsWebService._authManager.DeleteSession(GetAuthorizationToken(context.Request));
                 if (session is not null)
                 {
                     _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + session.User.Username + "] User logged out.");
 
-                    _dnsWebService._authManager.SaveConfigFile();
+                    await _dnsWebService._authManager.SaveAsync();
                 }
             }
 
@@ -771,10 +769,10 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(remoteEP, "[" + sessionUser.Username + "] Password was changed successfully.");
 
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
             }
 
-            public void Initialize2FA(HttpContext context)
+            public async Task Initialize2FAAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context, true);
 
@@ -794,11 +792,11 @@ namespace DnsServerCore
 
                     _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Two-factor Authentication (2FA) using Time-based one-time password (TOTP) was initialized successfully.");
 
-                    _dnsWebService._authManager.SaveConfigFile();
+                    await _dnsWebService._authManager.SaveAsync();
                 }
             }
 
-            public void Enable2FA(HttpContext context)
+            public async Task Enable2FAAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context, true);
                 HttpRequest request = context.Request;
@@ -809,10 +807,10 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Two-factor Authentication (2FA) using Time-based one-time password (TOTP) was enabled successfully.");
 
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
             }
 
-            public void Disable2FA(HttpContext context)
+            public async Task Disable2FAAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context, true);
 
@@ -820,7 +818,7 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Two-factor Authentication (2FA) using Time-based one-time password (TOTP) was disabled successfully.");
 
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
             }
 
             public void GetProfile(HttpContext context)
@@ -831,7 +829,7 @@ namespace DnsServerCore
                 WriteUserDetails(jsonWriter, session.User, session, true, false);
             }
 
-            public void SetProfile(HttpContext context)
+            public async Task SetProfileAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context, true);
                 HttpRequest request = context.Request;
@@ -855,7 +853,7 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] User profile was updated successfully.");
 
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
 
                 UserSession session = context.GetCurrentSession();
 
@@ -889,7 +887,7 @@ namespace DnsServerCore
                 jsonWriter.WriteEndArray();
             }
 
-            public void CreateApiToken(HttpContext context)
+            public async Task CreateApiTokenAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -907,7 +905,7 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(remoteEP, "[" + sessionUser.Username + "] API token [" + tokenName + "] was created successfully for user: " + username);
 
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
 
@@ -916,7 +914,7 @@ namespace DnsServerCore
                 jsonWriter.WriteString("token", createdSession.Token);
             }
 
-            public void DeleteSession(HttpContext context, bool isAdminContext)
+            public async Task DeleteSessionAsync(HttpContext context, bool isAdminContext)
             {
                 UserSession session = context.GetCurrentSession();
 
@@ -951,7 +949,7 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + session.User.Username + "] User session [" + strPartialToken + "] was deleted successfully for user: " + deletedSession.User.Username);
 
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
             }
 
             public void ListUsers(HttpContext context)
@@ -981,7 +979,7 @@ namespace DnsServerCore
                 jsonWriter.WriteEndArray();
             }
 
-            public void CreateUser(HttpContext context)
+            public async Task CreateUserAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -998,7 +996,7 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] User account was created successfully with username: " + user.Username);
 
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                 WriteUserDetails(jsonWriter, user, null, false, false);
@@ -1026,7 +1024,7 @@ namespace DnsServerCore
                 WriteUserDetails(jsonWriter, user, session, true, includeGroups);
             }
 
-            public void SetUserDetails(HttpContext context)
+            public async Task SetUserDetailsAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -1163,7 +1161,7 @@ namespace DnsServerCore
                 {
                     _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] User account details were updated successfully for user: " + username);
 
-                    _dnsWebService._authManager.SaveConfigFile();
+                    await _dnsWebService._authManager.SaveAsync();
                 }
 
                 UserSession session = context.GetCurrentSession();
@@ -1172,7 +1170,7 @@ namespace DnsServerCore
                 WriteUserDetails(jsonWriter, user, session, true, false);
             }
 
-            public void DeleteUser(HttpContext context)
+            public async Task DeleteUserAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -1189,7 +1187,7 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] User account was deleted successfully with username: " + username);
 
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
             }
 
             public void ListGroups(HttpContext context)
@@ -1222,7 +1220,7 @@ namespace DnsServerCore
                 jsonWriter.WriteEndArray();
             }
 
-            public void CreateGroup(HttpContext context)
+            public async Task CreateGroupAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -1238,7 +1236,7 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Group was created successfully with name: " + group.Name);
 
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                 WriteGroupDetails(jsonWriter, group, false, false);
@@ -1264,7 +1262,7 @@ namespace DnsServerCore
                 WriteGroupDetails(jsonWriter, group, true, includeUsers);
             }
 
-            public void SetGroupDetails(HttpContext context)
+            public async Task SetGroupDetailsAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -1328,14 +1326,14 @@ namespace DnsServerCore
                 {
                     _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Group details were updated successfully for group: " + groupName);
 
-                    _dnsWebService._authManager.SaveConfigFile();
+                    await _dnsWebService._authManager.SaveAsync();
                 }
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                 WriteGroupDetails(jsonWriter, group, true, false);
             }
 
-            public void DeleteGroup(HttpContext context)
+            public async Task DeleteGroupAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -1349,7 +1347,7 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Group was deleted successfully with name: " + groupName);
 
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
             }
 
             public void ListPermissions(HttpContext context)
@@ -1427,7 +1425,7 @@ namespace DnsServerCore
                 WritePermissionDetails(jsonWriter, permission, strSubItem, includeUsersAndGroups);
             }
 
-            public void SetPermissionsDetails(HttpContext context, PermissionSection section)
+            public async Task SetPermissionsDetailsAsync(HttpContext context, PermissionSection section)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
                 HttpRequest request = context.Request;
@@ -1562,7 +1560,7 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Permissions were updated successfully for section: " + section.ToString() + (string.IsNullOrEmpty(strSubItem) ? "" : "/" + strSubItem));
 
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                 WritePermissionDetails(jsonWriter, permission, strSubItem, false);
@@ -1581,7 +1579,7 @@ namespace DnsServerCore
                 WriteSsoConfig(jsonWriter, includeGroups);
             }
 
-            public void SetSsoConfig(HttpContext context)
+            public async Task SetSsoConfigAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -1676,7 +1674,7 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] SSO config was updated successfully.");
 
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
                 WriteSsoConfig(jsonWriter, false);

@@ -52,7 +52,7 @@ public sealed class DhcpOptionTests
         string leaseName
     )
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         scope.DomainName = Domain;
         if (reservedHostName is not null)
@@ -112,7 +112,7 @@ public sealed class DhcpOptionTests
         string? leaseName
     )
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         scope.DomainName = Domain;
         if (reservedHostName is not null)
@@ -150,7 +150,7 @@ public sealed class DhcpOptionTests
     [Fact]
     public async Task ClientFqdn_IsNotAnsweredWhenTheScopeHasNoDomain()
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         ClientFullyQualifiedDomainNameOption[] option = [new(ClientFullyQualifiedDomainNameFlags.ShouldUpdateDns, 0, 0, "laptop")];
 
@@ -181,7 +181,7 @@ public sealed class DhcpOptionTests
     [InlineData(new byte[] { 2, 12, 225 }, new byte[] { })]
     public async Task ParameterRequestList_ChoosesTheOptionsInTheReply(byte[]? requested, byte[] expected)
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         scope.DomainName = Domain;
         scope.DomainSearchList = [Domain, "lab." + Domain];
@@ -218,7 +218,7 @@ public sealed class DhcpOptionTests
     [Fact]
     public async Task DomainSearch_IsWrittenAsCompressedDnsNames()
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         scope.DomainSearchList = [Domain, "lab." + Domain];
 
@@ -243,7 +243,7 @@ public sealed class DhcpOptionTests
     [Fact]
     public async Task DomainSearch_ReadsBackFromTheWire()
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         string[] names = [Domain, "lab." + Domain, "other.example"];
         scope.DomainSearchList = names;

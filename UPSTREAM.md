@@ -40,6 +40,8 @@ Ignore everything else, including fixes for bugs PorterDNS doesn't hit.
 
 **DnsServer.** Upstream commits each touch one file and often mix a fix with unrelated changes, and PorterDNS files diverge freely, so cherry-picks rarely apply. Read the fix with `git show <commit>` and port the fix itself by hand into wherever that code lives now. Leave anything in the commit that isn't the fix.
 
+Auth is kept in `porter.db`, not `auth.config`. A fix to how upstream reads `auth.config` goes into the import and backup-restore readers (`AuthManager.ReadConfigFrom` and the `BinaryReader` constructors in `DnsServerCore/Auth/`), since nothing else reads the file. A fix to how upstream saves auth, or to what a saved session or grant holds, goes into `DnsServerCore/Auth/AuthManager.Storage.cs` and the auth tables, with a new migration when the schema changes. Fixes to sign-in, sessions, and permission checks port as any other server fix.
+
 **TechnitiumLibrary.** The vendored copy is kept close to upstream, so a library fix usually applies as its own commit's diff:
 
 ```

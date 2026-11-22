@@ -187,7 +187,7 @@ internal sealed class SignInSettingsEndpoints
         authManager.SsoGroupMap = groupMap;
         authManager.IdleTimeoutSeconds = idleTimeoutSeconds;
 
-        authManager.SaveConfigFile();
+        await authManager.SaveAsync();
         _host.Log.Write(
             _host.GetClientEndPoint(context),
             "[" + caller.User.Username + "] Sign-in settings were updated."

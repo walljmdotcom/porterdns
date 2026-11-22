@@ -82,7 +82,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         ?? throw new InvalidOperationException("DnsWebService no longer has an _authManager field.");
 
     /// <param name="configureAuth">
-    /// Changes the auth config before the web service reads it, such as its SSO settings.
+    /// Changes the auth data in porter.db before the web service reads it, such as its SSO settings.
     /// </param>
     /// <param name="configureApi">Adds endpoints to the /api/v1 group, behind the group's filters.</param>
     /// <param name="arp">The ARP table the device registry reads; empty when null.</param>
@@ -374,13 +374,13 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     {
         await using (LogManager log = new(false, folder.Path))
         {
-            // A default auth config takes the admin password from the environment when one is set there.
-            using (AuthManager auth = new(folder.Path, log))
+            // The default admin takes its password from the environment when one is set there.
+            await using (AuthManager auth = await AuthStore.OpenAsync(folder, log))
             {
                 User admin = auth.GetUser("admin") ?? throw new InvalidOperationException("No default admin.");
                 admin.ChangePassword(AdminPassword);
                 configureAuth?.Invoke(auth);
-                auth.SaveConfigFile(immediately: true);
+                await auth.SaveAsync();
             }
 
             string dohwww = folder.PathOf("dohwww");

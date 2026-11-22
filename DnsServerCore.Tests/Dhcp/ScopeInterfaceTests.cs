@@ -74,7 +74,7 @@ public sealed class ScopeInterfaceTests
     [Fact]
     public async Task TurningAScopeOnAndOff_BindsAndReleasesThePortOnItsInterface()
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
 
         Assert.Equal(DhcpHarness.ServerAddress, scope.InterfaceAddress);
@@ -91,7 +91,7 @@ public sealed class ScopeInterfaceTests
     [Fact]
     public async Task APortThatWontBind_LeavesTheScopeOff_AndNothingBound()
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         harness.Server.DisableScope("Test", throwException: true);
         harness.Network.RefuseBinds = true;

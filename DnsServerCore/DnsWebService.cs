@@ -241,7 +241,8 @@ namespace DnsServerCore
 
             await StopAsync();
 
-            _authManager?.Dispose();
+            if (_authManager is not null)
+                await _authManager.DisposeAsync();
 
             if (_log is not null)
                 await _log.DisposeAsync();
@@ -399,7 +400,7 @@ namespace DnsServerCore
                     //set permissions
                     _authManager.SetPermission(PermissionSection.Zones, ntpDomain, _authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
                     _authManager.SetPermission(PermissionSection.Zones, ntpDomain, _authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                    _authManager.SaveConfigFile();
+                    _authManager.SaveSoon();
                 }
             }
         }
@@ -431,11 +432,11 @@ namespace DnsServerCore
             }
         }
 
-        private void InspectAndFixZonePermissions()
+        private async Task InspectAndFixZonePermissionsAsync()
         {
             Permission permission = _authManager.GetPermission(PermissionSection.Zones);
             if (permission is null)
-                throw new DnsWebServiceException("Failed to read 'Zones' permissions: auth.config file is probably corrupt.");
+                throw new DnsWebServiceException("Failed to read 'Zones' permissions: porter.db's auth data is probably damaged.");
 
             bool saveConfig = false;
 
@@ -457,11 +458,11 @@ namespace DnsServerCore
             IReadOnlyList<AuthZoneInfo> zones = _dnsServer.AuthZoneManager.GetAllZones();
             Group admins = _authManager.GetGroup(Group.ADMINISTRATORS);
             if (admins is null)
-                throw new DnsWebServiceException("Failed to find 'Administrators' group: auth.config file is probably corrupt.");
+                throw new DnsWebServiceException("Failed to find 'Administrators' group: porter.db's auth data is probably damaged.");
 
             Group dnsAdmins = _authManager.GetGroup(Group.DNS_ADMINISTRATORS);
             if (dnsAdmins is null)
-                throw new DnsWebServiceException("Failed to find 'DNS Administrators' group: auth.config file is probably corrupt.");
+                throw new DnsWebServiceException("Failed to find 'DNS Administrators' group: porter.db's auth data is probably damaged.");
 
             foreach (AuthZoneInfo zone in zones)
             {
@@ -481,7 +482,7 @@ namespace DnsServerCore
             }
 
             if (saveConfig)
-                _authManager.SaveConfigFile();
+                await _authManager.SaveAsync();
         }
 
         private void ReadConfigFrom(Stream s)
@@ -661,15 +662,16 @@ namespace DnsServerCore
             {
                 if (authConfig)
                 {
-                    string authConfigFile = Path.Combine(_configFolder, "auth.config");
+                    //porter.db holds auth, so the backup gets it in upstream's file formats from memory
+                    await using (Stream stream = backupZip.CreateEntry("auth.config").Open())
+                    {
+                        _authManager.WriteAuthBackupTo(stream);
+                    }
 
-                    if (File.Exists(authConfigFile))
-                        backupZip.CreateEntryFromFile(authConfigFile, "auth.config");
-
-                    string signInConfigFile = Path.Combine(_configFolder, "signin.config");
-
-                    if (File.Exists(signInConfigFile))
-                        backupZip.CreateEntryFromFile(signInConfigFile, "signin.config");
+                    await using (Stream stream = backupZip.CreateEntry("signin.config").Open())
+                    {
+                        _authManager.WriteSignInBackupTo(stream);
+                    }
                 }
 
                 if (webServiceSettings)
@@ -900,7 +902,7 @@ namespace DnsServerCore
                             //dynamically load and apply auth config
                             await using (Stream stream = entry.Open())
                             {
-                                _authManager.LoadConfig(stream, out signInChanged, implantSession);
+                                signInChanged = await _authManager.RestoreAsync(stream, implantSession);
                             }
                         }
 
@@ -909,7 +911,7 @@ namespace DnsServerCore
                         {
                             await using (Stream stream = signInEntry.Open())
                             {
-                                _authManager.LoadSignInConfig(stream);
+                                await _authManager.RestoreSignInAsync(stream);
                             }
                         }
                     }
@@ -1008,7 +1010,7 @@ namespace DnsServerCore
 
                             //reload zones
                             _dnsServer.AuthZoneManager.LoadAllZoneFiles();
-                            InspectAndFixZonePermissions();
+                            await InspectAndFixZonePermissionsAsync();
                         }
                     }
 
@@ -1889,19 +1891,19 @@ namespace DnsServerCore
 
             //user auth
             app.MapGetAndPost("/api/user/login", delegate (HttpContext context) { return _authApi.LoginAsync(context, UserSessionType.Standard); });
-            app.MapGetAndPost("/api/user/createToken", _authApi.CreateToken);
-            app.MapGetAndPost("/api/user/logout", _authApi.Logout);
+            app.MapGetAndPost("/api/user/createToken", _authApi.CreateTokenAsync);
+            app.MapGetAndPost("/api/user/logout", _authApi.LogoutAsync);
 
             //user
             app.MapGetAndPost("/api/user/createSingleUseToken", _authApi.CreateSingleUseToken);
             app.MapGetAndPost("/api/user/session/get", _authApi.GetCurrentSessionDetails);
-            app.MapGetAndPost("/api/user/session/delete", delegate (HttpContext context) { _authApi.DeleteSession(context, false); });
+            app.MapGetAndPost("/api/user/session/delete", delegate (HttpContext context) { return _authApi.DeleteSessionAsync(context, false); });
             app.MapGetAndPost("/api/user/changePassword", _authApi.ChangePasswordAsync);
-            app.MapGetAndPost("/api/user/2fa/init", _authApi.Initialize2FA);
-            app.MapGetAndPost("/api/user/2fa/enable", _authApi.Enable2FA);
-            app.MapGetAndPost("/api/user/2fa/disable", _authApi.Disable2FA);
+            app.MapGetAndPost("/api/user/2fa/init", _authApi.Initialize2FAAsync);
+            app.MapGetAndPost("/api/user/2fa/enable", _authApi.Enable2FAAsync);
+            app.MapGetAndPost("/api/user/2fa/disable", _authApi.Disable2FAAsync);
             app.MapGetAndPost("/api/user/profile/get", _authApi.GetProfile);
-            app.MapGetAndPost("/api/user/profile/set", _authApi.SetProfile);
+            app.MapGetAndPost("/api/user/profile/set", _authApi.SetProfileAsync);
 
             //dashboard
             app.MapGetAndPost("/api/dashboard/metrics/json", _dashboardApi.GetMetricsJson);
@@ -1915,16 +1917,16 @@ namespace DnsServerCore
             app.MapGetAndPost("/api/zones/create", _zonesApi.CreateZoneAsync);
             app.MapGetAndPost("/api/zones/import", _zonesApi.ImportZoneAsync);
             app.MapGetAndPost("/api/zones/export", _zonesApi.ExportZoneAsync);
-            app.MapGetAndPost("/api/zones/clone", _zonesApi.CloneZone);
+            app.MapGetAndPost("/api/zones/clone", _zonesApi.CloneZoneAsync);
             app.MapGetAndPost("/api/zones/convert", _zonesApi.ConvertZone);
             app.MapGetAndPost("/api/zones/enable", _zonesApi.EnableZone);
             app.MapGetAndPost("/api/zones/disable", _zonesApi.DisableZone);
-            app.MapGetAndPost("/api/zones/delete", _zonesApi.DeleteZone);
+            app.MapGetAndPost("/api/zones/delete", _zonesApi.DeleteZoneAsync);
             app.MapGetAndPost("/api/zones/resync", _zonesApi.ResyncZone);
             app.MapGetAndPost("/api/zones/options/get", _zonesApi.GetZoneOptions);
             app.MapGetAndPost("/api/zones/options/set", _zonesApi.SetZoneOptions);
             app.MapGetAndPost("/api/zones/permissions/get", delegate (HttpContext context) { _authApi.GetPermissionDetails(context, PermissionSection.Zones); });
-            app.MapGetAndPost("/api/zones/permissions/set", delegate (HttpContext context) { _authApi.SetPermissionsDetails(context, PermissionSection.Zones); });
+            app.MapGetAndPost("/api/zones/permissions/set", delegate (HttpContext context) { return _authApi.SetPermissionsDetailsAsync(context, PermissionSection.Zones); });
             app.MapGetAndPost("/api/zones/dnssec/sign", _zonesApi.SignPrimaryZone);
             app.MapGetAndPost("/api/zones/dnssec/unsign", _zonesApi.UnsignPrimaryZone);
             app.MapGetAndPost("/api/zones/dnssec/viewDS", _zonesApi.GetPrimaryZoneDsInfo);
@@ -1941,9 +1943,9 @@ namespace DnsServerCore
             app.MapGetAndPost("/api/zones/dnssec/properties/activateKskDnsKey", _zonesApi.ActivatePrimaryZoneKskDnsKey);
             app.MapGetAndPost("/api/zones/dnssec/properties/rolloverDnsKey", _zonesApi.RolloverPrimaryZoneDnsKey);
             app.MapGetAndPost("/api/zones/dnssec/properties/retireDnsKey", _zonesApi.RetirePrimaryZoneDnsKeyAsync);
-            app.MapGetAndPost("/api/zones/records/add", _zonesApi.AddRecord);
+            app.MapGetAndPost("/api/zones/records/add", _zonesApi.AddRecordAsync);
             app.MapGetAndPost("/api/zones/records/get", _zonesApi.GetRecords);
-            app.MapGetAndPost("/api/zones/records/update", _zonesApi.UpdateRecord);
+            app.MapGetAndPost("/api/zones/records/update", _zonesApi.UpdateRecordAsync);
             app.MapGetAndPost("/api/zones/records/delete", _zonesApi.DeleteRecord);
 
             //cache
@@ -2004,23 +2006,23 @@ namespace DnsServerCore
 
             //administration
             app.MapGetAndPost("/api/admin/sessions/list", _authApi.ListSessions);
-            app.MapGetAndPost("/api/admin/sessions/createToken", _authApi.CreateApiToken);
-            app.MapGetAndPost("/api/admin/sessions/delete", delegate (HttpContext context) { _authApi.DeleteSession(context, true); });
+            app.MapGetAndPost("/api/admin/sessions/createToken", _authApi.CreateApiTokenAsync);
+            app.MapGetAndPost("/api/admin/sessions/delete", delegate (HttpContext context) { return _authApi.DeleteSessionAsync(context, true); });
             app.MapGetAndPost("/api/admin/users/list", _authApi.ListUsers);
-            app.MapGetAndPost("/api/admin/users/create", _authApi.CreateUser);
+            app.MapGetAndPost("/api/admin/users/create", _authApi.CreateUserAsync);
             app.MapGetAndPost("/api/admin/users/get", _authApi.GetUserDetails);
-            app.MapGetAndPost("/api/admin/users/set", _authApi.SetUserDetails);
-            app.MapGetAndPost("/api/admin/users/delete", _authApi.DeleteUser);
+            app.MapGetAndPost("/api/admin/users/set", _authApi.SetUserDetailsAsync);
+            app.MapGetAndPost("/api/admin/users/delete", _authApi.DeleteUserAsync);
             app.MapGetAndPost("/api/admin/groups/list", _authApi.ListGroups);
-            app.MapGetAndPost("/api/admin/groups/create", _authApi.CreateGroup);
+            app.MapGetAndPost("/api/admin/groups/create", _authApi.CreateGroupAsync);
             app.MapGetAndPost("/api/admin/groups/get", _authApi.GetGroupDetails);
-            app.MapGetAndPost("/api/admin/groups/set", _authApi.SetGroupDetails);
-            app.MapGetAndPost("/api/admin/groups/delete", _authApi.DeleteGroup);
+            app.MapGetAndPost("/api/admin/groups/set", _authApi.SetGroupDetailsAsync);
+            app.MapGetAndPost("/api/admin/groups/delete", _authApi.DeleteGroupAsync);
             app.MapGetAndPost("/api/admin/permissions/list", _authApi.ListPermissions);
             app.MapGetAndPost("/api/admin/permissions/get", delegate (HttpContext context) { _authApi.GetPermissionDetails(context, PermissionSection.Unknown); });
-            app.MapGetAndPost("/api/admin/permissions/set", delegate (HttpContext context) { _authApi.SetPermissionsDetails(context, PermissionSection.Unknown); });
+            app.MapGetAndPost("/api/admin/permissions/set", delegate (HttpContext context) { return _authApi.SetPermissionsDetailsAsync(context, PermissionSection.Unknown); });
             app.MapGetAndPost("/api/admin/sso/get", _authApi.GetSsoConfig);
-            app.MapGetAndPost("/api/admin/sso/set", _authApi.SetSsoConfig);
+            app.MapGetAndPost("/api/admin/sso/set", _authApi.SetSsoConfigAsync);
 
             //logs
             app.MapGetAndPost("/api/logs/list", _logsApi.ListLogs);
@@ -2296,14 +2298,14 @@ namespace DnsServerCore
                 if (session.HasExpired(_authManager.IdleTimeoutSeconds))
                 {
                     _authManager.DeleteSession(session.Token);
-                    _authManager.SaveConfigFile();
+                    _authManager.SaveSoon();
                     return false;
                 }
 
                 IPEndPoint remoteEP = GetRemoteEndPoint(context);
 
                 session.UpdateLastSeen(remoteEP.Address, request.Headers.UserAgent);
-                _authManager.LazySaveConfigFile(); //lazy save last seen info
+                _authManager.SaveLastSeenLater();
             }
 
             context.Items["session"] = session;
@@ -2533,6 +2535,9 @@ namespace DnsServerCore
                 // Migrates the databases before anything reads them, and fails the start when a migration fails.
                 DataStore data = await DataStore.OpenAsync(_configFolder, CancellationToken.None);
 
+                // Imports upstream's auth.config the first time, and fails the start on damaged auth data.
+                await _authManager.OpenAsync(data.Porter, CancellationToken.None);
+
                 //init dns server
                 _dnsServer = new DnsServer(_configFolder, Path.Combine(_appFolder, "dohwww"), _log);
 
@@ -2555,7 +2560,7 @@ namespace DnsServerCore
 
                 //load all zones files
                 _dnsServer.AuthZoneManager.LoadAllZoneFiles();
-                InspectAndFixZonePermissions();
+                await InspectAndFixZonePermissionsAsync();
 
                 //load allowed zone and blocked zone files
                 _dnsServer.AllowedZoneManager.LoadAllowedZoneFile();
@@ -2602,6 +2607,9 @@ namespace DnsServerCore
                 //stop dns & save cache to disk
                 if (_dnsServer is not null)
                     await _dnsServer.DisposeAsync();
+
+                // Writes last-seen times and any grants DHCP or startup made.
+                await _authManager.FlushAsync();
 
                 _log.Write("DNS Server (v" + _currentVersion.ToString() + ") was stopped successfully.");
                 _isRunning = false;

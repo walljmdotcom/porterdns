@@ -59,12 +59,16 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
         Assert.DoesNotContain(secret, listed.Json.GetRawText(), StringComparison.Ordinal);
         Assert.Equal(created.Json.GetProperty("id").GetString(), item.GetProperty("id").GetString());
 
-        _web.AuthManager.SaveConfigFile(immediately: true);
-        string configPath = Path.Combine(_web.WebService.ConfigFolder, "auth.config");
-        byte[] config = await File.ReadAllBytesAsync(configPath, TestContext.Current.CancellationToken);
-        string configText = Encoding.Latin1.GetString(config);
-        Assert.DoesNotContain(secret[3..], configText, StringComparison.Ordinal);
-        Assert.Contains(hash, configText, StringComparison.Ordinal);
+        // The create returned, so porter.db already holds the token: by its hash, and nowhere its secret.
+        string folder = _web.WebService.ConfigFolder;
+        List<object?[]> stored = await AuthStore.RowsAsync(folder, "SELECT token FROM auth_sessions WHERE type = 16");
+        Assert.Contains(stored, row => hash.Equals(row[0]));
+
+        foreach (string file in Directory.GetFiles(folder, "porter.db*"))
+        {
+            byte[] bytes = await File.ReadAllBytesAsync(file, TestContext.Current.CancellationToken);
+            Assert.DoesNotContain(secret[3..], Encoding.Latin1.GetString(bytes), StringComparison.Ordinal);
+        }
     }
 
     [Theory]

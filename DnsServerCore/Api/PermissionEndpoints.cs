@@ -164,7 +164,7 @@ internal sealed class PermissionEndpoints
         if (authManager.ReplaceGrants(section, zone, users, groups) is not Permission grants)
             return ApiProblem.NotFound();
 
-        authManager.SaveConfigFile();
+        await authManager.SaveAsync();
         _host.Log.Write(
             _host.GetClientEndPoint(context),
             "[" + caller.User.Username + "] Permissions were updated for section: " + ApiSections.NameOf(section)

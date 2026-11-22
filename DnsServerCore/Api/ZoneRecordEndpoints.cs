@@ -205,7 +205,7 @@ internal sealed class ZoneRecordEndpoints
 
         Changed(context, zone, record.Name, record.Type, "added to", record);
         if (ptr is not null)
-            ApplyPtr(context, ptr, record);
+            await ApplyPtrAsync(context, ptr, record);
 
         return ApiJson.Created(Describe(zone.Name, record, RecordKey.Of(record)));
     }
@@ -252,7 +252,7 @@ internal sealed class ZoneRecordEndpoints
         DnsResourceRecord stored = record.Type == DnsResourceRecordType.SOA ? SoaOf(zone) : record;
         Changed(context, zone, stored.Name, stored.Type, "changed in", stored);
         if (ptr is not null)
-            ApplyPtr(context, ptr, record);
+            await ApplyPtrAsync(context, ptr, record);
 
         return ApiJson.Ok(Describe(zone.Name, stored, RecordKey.Of(stored)));
     }
@@ -399,7 +399,7 @@ internal sealed class ZoneRecordEndpoints
     /// Deletes the PTR records at the old address, makes the reverse zone when none covers the address, and points
     /// the address's reverse name at the record's name.
     /// </summary>
-    private void ApplyPtr(HttpContext context, PtrPlan plan, DnsResourceRecord record)
+    private async Task ApplyPtrAsync(HttpContext context, PtrPlan plan, DnsResourceRecord record)
     {
         if ((plan.OldZone is AuthZoneInfo oldZone) && (plan.OldAddress is IPAddress oldAddress))
         {
@@ -417,6 +417,7 @@ internal sealed class ZoneRecordEndpoints
 
         if (plan.Zone is null)
         {
+            await _host.AuthManager.SaveAsync();
             _host.Log.Write(
                 _host.GetClientEndPoint(context),
                 "[" + caller.User.Username + "] Primary zone was created for a PTR record: " + reverse.DisplayName

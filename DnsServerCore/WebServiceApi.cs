@@ -279,7 +279,7 @@ namespace DnsServerCore
 
                         //set permissions
                         _dnsWebService._authManager.GrantNewZone(zoneInfo.Name, sessionUser);
-                        _dnsWebService._authManager.SaveConfigFile();
+                        await _dnsWebService._authManager.SaveAsync();
                     }
                     else
                     {

@@ -97,7 +97,7 @@ internal static class ApiTokens
         if (token.HasExpired(authManager.IdleTimeoutSeconds))
         {
             authManager.DeleteSession(key);
-            authManager.SaveConfigFile();
+            authManager.SaveSoon();
             return null;
         }
 
@@ -107,7 +107,7 @@ internal static class ApiTokens
         if (DateTime.UtcNow - token.LastSeen >= UseRecordInterval)
         {
             token.UpdateLastSeen(host.GetClientEndPoint(context).Address, context.Request.Headers.UserAgent);
-            authManager.LazySaveConfigFile();
+            authManager.SaveLastSeenLater();
         }
 
         return token;

@@ -306,7 +306,7 @@ public sealed class DeviceRegistryTests
     [Fact]
     public async Task LeasesFromTheDhcpServer_AddTheirMacAndHostName()
     {
-        await using DhcpHarness dhcp = new();
+        await using DhcpHarness dhcp = await DhcpHarness.CreateAsync();
         await dhcp.NewScopeAsync("192.0.2.100", "192.0.2.110");
         IPAddress? address = await dhcp.LeaseAsync("3C-24-F0-1A-2B-3C", "kitchen-tablet");
         Assert.NotNull(address);

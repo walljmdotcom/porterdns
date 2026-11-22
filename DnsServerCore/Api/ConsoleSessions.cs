@@ -94,7 +94,7 @@ internal static class ConsoleSessions
         if (session.HasExpired(authManager.IdleTimeoutSeconds))
         {
             authManager.DeleteSession(key);
-            authManager.SaveConfigFile();
+            authManager.SaveSoon();
             ClearCookie(context);
             return null;
         }
@@ -105,7 +105,7 @@ internal static class ConsoleSessions
         if (markSeen)
         {
             session.UpdateLastSeen(host.GetClientEndPoint(context).Address, context.Request.Headers.UserAgent);
-            authManager.LazySaveConfigFile();
+            authManager.SaveLastSeenLater();
         }
 
         return session;

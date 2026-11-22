@@ -33,7 +33,7 @@ using TechnitiumLibrary.Security.OTP;
 
 namespace DnsServerCore.Auth
 {
-    sealed partial class AuthManager : IDisposable
+    sealed partial class AuthManager : IAsyncDisposable
     {
         #region variables
 
@@ -63,344 +63,183 @@ namespace DnsServerCore.Auth
         bool _ssoAllowSignupOnlyForMappedUsers = true;
         IReadOnlyDictionary<string, string> _ssoGroupMap;
 
-        readonly Lock _saveLock = new Lock();
-        bool _pendingSave;
-        bool _pendingLazySave;
-        readonly Timer _saveTimer;
-        const int SAVE_TIMER_INITIAL_INTERVAL = 5000;
-
         #endregion
 
         #region constructor
 
+        /// <summary>An auth manager with nothing loaded. <see cref="OpenAsync"/> loads it from porter.db.</summary>
+        /// <param name="configFolder">Where upstream's auth.config is imported from, once.</param>
         public AuthManager(string configFolder, LogManager log)
         {
             _configFolder = configFolder;
             _log = log;
-
-            _saveTimer = new Timer(delegate (object state)
-            {
-                lock (_saveLock)
-                {
-                    if (_pendingSave)
-                    {
-                        try
-                        {
-                            SaveConfigFileInternal();
-                            _pendingSave = false;
-                            _pendingLazySave = false;
-                        }
-                        catch (Exception ex)
-                        {
-                            _log.Write(ex);
-                        }
-                    }
-                }
-            });
-
-            // Reading sessions needs the idle timeout, so the sign-in settings load first.
-            LoadSignInConfigFile();
-            LoadConfigFile();
-        }
-
-        #endregion
-
-        #region IDisposable
-
-        bool _disposed;
-
-        public void Dispose()
-        {
-            if (_disposed)
-                return;
-
-            lock (_saveLock)
-            {
-                _saveTimer?.Dispose();
-
-                if (_pendingSave || _pendingLazySave)
-                {
-                    try
-                    {
-                        SaveConfigFileInternal();
-                    }
-                    catch (Exception ex)
-                    {
-                        _log.Write(ex);
-                    }
-                    finally
-                    {
-                        _pendingSave = false;
-                        _pendingLazySave = false;
-                    }
-                }
-            }
-
-            _disposed = true;
+            _saveTimer = new Timer(
+                static state => ((AuthManager)state).SaveFromTimer(),
+                this,
+                Timeout.Infinite,
+                Timeout.Infinite
+            );
         }
 
         #endregion
 
         #region config
 
-        private void LoadConfigFile()
+        private void LoadStaticSessions()
         {
-            string configFile = Path.Combine(_configFolder, "auth.config");
+            if (_staticSessions is not null)
+                return;
 
-            try
+            string strStaticSessions = Environment.GetEnvironmentVariable("DNS_SERVER_AUTH_STATIC_SESSIONS");
+            if (string.IsNullOrEmpty(strStaticSessions))
+                return;
+
+            string[] strStaticSessionEntries = strStaticSessions.Split(",", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+            Dictionary<string, UserSession> staticSessions = new Dictionary<string, UserSession>(strStaticSessionEntries.Length);
+
+            foreach (string strStaticSessionEntry in strStaticSessionEntries)
             {
-                bool passwordResetOption = false;
+                string[] parts = strStaticSessionEntry.Split(":", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (parts.Length != 2)
+                    continue;
 
-                if (!File.Exists(configFile))
+                string username = parts[0];
+                string token = parts[1];
+
+                if (!_users.TryGetValue(username, out User user))
                 {
-                    string passwordResetConfigFile = Path.Combine(_configFolder, "resetadmin.config");
-
-                    if (File.Exists(passwordResetConfigFile))
-                    {
-                        passwordResetOption = true;
-                        configFile = passwordResetConfigFile;
-                    }
+                    _log.Write($"Cannot load static session for user '{username}': no such user exist.");
+                    continue;
                 }
 
-                using (FileStream fS = new FileStream(configFile, FileMode.Open, FileAccess.Read))
+                if (token.Length != 64)
                 {
-                    ReadConfigFrom(fS, out bool _);
+                    _log.Write($"Cannot load static session for user '{username}': token length must be 64 bytes.");
+                    continue;
                 }
 
-                _log.Write("DNS Server auth config file was loaded: " + configFile);
+                UserSession staticSession = new UserSession(token, user);
 
-                //load static sessions
-                if (_staticSessions is null)
+                if (!staticSessions.TryAdd(staticSession.Token, staticSession))
+                    _log.Write($"Cannot load static session for user '{username}': token is not unique.");
+            }
+
+            _staticSessions = staticSessions;
+        }
+
+        /// <summary>Gives the admin user the password "admin", enabled, without two-factor sign-in, in Administrators.</summary>
+        private void ResetAdmin()
+        {
+            User adminUser = GetUser("admin");
+            if (adminUser is null)
+            {
+                adminUser = CreateUser("Administrator", "admin", "admin");
+            }
+            else
+            {
+                adminUser.ChangePassword("admin");
+                adminUser.Disabled = false;
+
+                if (adminUser.TOTPEnabled)
+                    adminUser.DisableTOTP();
+            }
+
+            adminUser.AddToGroup(GetGroup(Group.ADMINISTRATORS));
+
+            _log.Write("DNS Server has reset the password for user: admin");
+        }
+
+        /// <summary>The SSO settings a first start takes from the environment.</summary>
+        private void ApplySsoEnvironment()
+        {
+            string strSsoEnabled = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_ENABLED");
+            if (!string.IsNullOrEmpty(strSsoEnabled))
+                SsoEnabled = bool.Parse(strSsoEnabled);
+
+            string strSsoAuthority = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_AUTHORITY");
+            if (!string.IsNullOrEmpty(strSsoAuthority))
+                SsoAuthority = new Uri(strSsoAuthority);
+
+            string strSsoClientId = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_CLIENT_ID");
+            if (!string.IsNullOrEmpty(strSsoClientId))
+                SsoClientId = strSsoClientId;
+
+            string strSsoClientSecret = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_CLIENT_SECRET");
+            string strSsoClientSecretFile = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_CLIENT_SECRET_FILE");
+
+            if (!string.IsNullOrEmpty(strSsoClientSecret))
+            {
+                SsoClientSecret = strSsoClientSecret;
+            }
+            else if (!string.IsNullOrEmpty(strSsoClientSecretFile))
+            {
+                using (StreamReader sR = new StreamReader(strSsoClientSecretFile, true))
                 {
-                    string strStaticSessions = Environment.GetEnvironmentVariable("DNS_SERVER_AUTH_STATIC_SESSIONS");
-                    if (!string.IsNullOrEmpty(strStaticSessions))
-                    {
-                        string[] strStaticSessionEntries = strStaticSessions.Split(",", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-                        Dictionary<string, UserSession> staticSessions = new Dictionary<string, UserSession>(strStaticSessionEntries.Length);
-
-                        foreach (string strStaticSessionEntry in strStaticSessionEntries)
-                        {
-                            string[] parts = strStaticSessionEntry.Split(":", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                            if (parts.Length != 2)
-                                continue;
-
-                            string username = parts[0];
-                            string token = parts[1];
-
-                            if (!_users.TryGetValue(username, out User user))
-                            {
-                                _log.Write($"Cannot load static session for user '{username}': no such user exist.");
-                                continue;
-                            }
-
-                            if (token.Length != 64)
-                            {
-                                _log.Write($"Cannot load static session for user '{username}': token length must be 64 bytes.");
-                                continue;
-                            }
-
-                            UserSession staticSession = new UserSession(token, user);
-
-                            if (!staticSessions.TryAdd(staticSession.Token, staticSession))
-                                _log.Write($"Cannot load static session for user '{username}': token is not unique.");
-                        }
-
-                        _staticSessions = staticSessions;
-                    }
-                }
-
-                if (passwordResetOption)
-                {
-                    User adminUser = GetUser("admin");
-                    if (adminUser is null)
-                    {
-                        adminUser = CreateUser("Administrator", "admin", "admin");
-                    }
-                    else
-                    {
-                        adminUser.ChangePassword("admin");
-                        adminUser.Disabled = false;
-
-                        if (adminUser.TOTPEnabled)
-                            adminUser.DisableTOTP();
-                    }
-
-                    adminUser.AddToGroup(GetGroup(Group.ADMINISTRATORS));
-
-                    _log.Write("DNS Server has reset the password for user: admin");
-
-                    lock (_saveLock)
-                    {
-                        SaveConfigFileInternal();
-                    }
-
-                    try
-                    {
-                        File.Delete(configFile);
-                    }
-                    catch
-                    { }
+                    SsoClientSecret = sR.ReadLine();
                 }
             }
-            catch (FileNotFoundException)
+
+            string strSsoMetadataAddress = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_METADATA_ADDRESS");
+            if (!string.IsNullOrEmpty(strSsoMetadataAddress))
+                SsoMetadataAddress = new Uri(strSsoMetadataAddress);
+
+            string strSsoScopes = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_SCOPES");
+            if (!string.IsNullOrEmpty(strSsoScopes))
             {
-                CreateDefaultConfig();
-
-                string strSsoEnabled = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_ENABLED");
-                if (!string.IsNullOrEmpty(strSsoEnabled))
-                    SsoEnabled = bool.Parse(strSsoEnabled);
-
-                string strSsoAuthority = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_AUTHORITY");
-                if (!string.IsNullOrEmpty(strSsoAuthority))
-                    SsoAuthority = new Uri(strSsoAuthority);
-
-                string strSsoClientId = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_CLIENT_ID");
-                if (!string.IsNullOrEmpty(strSsoClientId))
-                    SsoClientId = strSsoClientId;
-
-                string strSsoClientSecret = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_CLIENT_SECRET");
-                string strSsoClientSecretFile = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_CLIENT_SECRET_FILE");
-
-                if (!string.IsNullOrEmpty(strSsoClientSecret))
-                {
-                    SsoClientSecret = strSsoClientSecret;
-                }
-                else if (!string.IsNullOrEmpty(strSsoClientSecretFile))
-                {
-                    using (StreamReader sR = new StreamReader(strSsoClientSecretFile, true))
-                    {
-                        SsoClientSecret = sR.ReadLine();
-                    }
-                }
-
-                string strSsoMetadataAddress = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_METADATA_ADDRESS");
-                if (!string.IsNullOrEmpty(strSsoMetadataAddress))
-                    SsoMetadataAddress = new Uri(strSsoMetadataAddress);
-
-                string strSsoScopes = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_SCOPES");
-                if (!string.IsNullOrEmpty(strSsoScopes))
-                {
-                    string[] ssoScopesList = strSsoScopes.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    if (ssoScopesList.Length > 0)
-                        SsoScopes = new HashSet<string>(ssoScopesList);
-                }
-
-                string strSsoAllowSignup = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_ALLOW_SIGNUP");
-                if (!string.IsNullOrEmpty(strSsoAllowSignup))
-                    SsoAllowSignup = bool.Parse(strSsoAllowSignup);
-
-                string strSsoAllowSignupOnlyForMappedUsers = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_ALLOW_SIGNUP_ONLY_FOR_MAPPED_USERS");
-                if (!string.IsNullOrEmpty(strSsoAllowSignupOnlyForMappedUsers))
-                    SsoAllowSignupOnlyForMappedUsers = bool.Parse(strSsoAllowSignupOnlyForMappedUsers);
-
-                string strGroupMap = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_GROUP_MAP");
-                if (!string.IsNullOrEmpty(strGroupMap))
-                {
-                    string[] entries = strGroupMap.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    Dictionary<string, string> groupMap = new Dictionary<string, string>(entries.Length);
-
-                    foreach (string entry in entries)
-                    {
-                        string[] parts = entry.Split(':', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                        if (parts.Length == 2)
-                            groupMap.TryAdd(parts[0], parts[1]);
-                    }
-
-                    SsoGroupMap = groupMap;
-                }
-
-                lock (_saveLock)
-                {
-                    SaveConfigFileInternal();
-                }
+                string[] ssoScopesList = strSsoScopes.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (ssoScopesList.Length > 0)
+                    SsoScopes = new HashSet<string>(ssoScopesList);
             }
-            catch (Exception ex)
+
+            string strSsoAllowSignup = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_ALLOW_SIGNUP");
+            if (!string.IsNullOrEmpty(strSsoAllowSignup))
+                SsoAllowSignup = bool.Parse(strSsoAllowSignup);
+
+            string strSsoAllowSignupOnlyForMappedUsers = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_ALLOW_SIGNUP_ONLY_FOR_MAPPED_USERS");
+            if (!string.IsNullOrEmpty(strSsoAllowSignupOnlyForMappedUsers))
+                SsoAllowSignupOnlyForMappedUsers = bool.Parse(strSsoAllowSignupOnlyForMappedUsers);
+
+            string strGroupMap = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_GROUP_MAP");
+            if (!string.IsNullOrEmpty(strGroupMap))
             {
-                _log.Write("DNS Server encountered an error while loading auth config file: " + configFile, ex);
-                _log.Write("Note: You may try deleting the auth config file to fix this issue. However, you will lose auth settings but, rest of the DNS settings and zone data wont be affected.");
-                throw;
+                string[] entries = strGroupMap.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                Dictionary<string, string> groupMap = new Dictionary<string, string>(entries.Length);
+
+                foreach (string entry in entries)
+                {
+                    string[] parts = entry.Split(':', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    if (parts.Length == 2)
+                        groupMap.TryAdd(parts[0], parts[1]);
+                }
+
+                SsoGroupMap = groupMap;
             }
         }
 
-        public void LoadConfig(Stream s, out bool restartWebService, UserSession implantSession = null)
+        /// <summary>
+        /// Puts a copy of <paramref name="implantSession"/>'s user, in Administrators, and of the session itself into
+        /// auth data just restored, so whoever restored it stays signed in.
+        /// </summary>
+        private void ImplantSession(UserSession implantSession)
         {
-            lock (_saveLock)
+            using (MemoryStream mS = new MemoryStream())
             {
-                ReadConfigFrom(s, out restartWebService);
+                //implant current user
+                implantSession.User.WriteTo(new BinaryWriter(mS));
 
-                if (implantSession is not null)
-                {
-                    //implant current user and session into config while restoring backup config
-                    using (MemoryStream mS = new MemoryStream())
-                    {
-                        //implant current user
-                        implantSession.User.WriteTo(new BinaryWriter(mS));
+                mS.Position = 0;
+                User newUser = new User(new BinaryReader(mS), _groups);
+                newUser.AddToGroup(GetGroup(Group.ADMINISTRATORS));
+                _users[newUser.Username] = newUser;
 
-                        mS.Position = 0;
-                        User newUser = new User(new BinaryReader(mS), _groups);
-                        newUser.AddToGroup(GetGroup(Group.ADMINISTRATORS));
-                        _users[newUser.Username] = newUser;
+                //implant current session
+                mS.SetLength(0);
+                implantSession.WriteTo(new BinaryWriter(mS));
 
-                        //implant current session
-                        mS.SetLength(0);
-                        implantSession.WriteTo(new BinaryWriter(mS));
-
-                        mS.Position = 0;
-                        UserSession newSession = new UserSession(new BinaryReader(mS), _users);
-                        _sessions[newSession.Token] = newSession;
-                    }
-                }
-
-                //save config file
-                SaveConfigFileInternal();
-                _pendingSave = false;
-                _pendingLazySave = false;
-            }
-        }
-
-        private void SaveConfigFileInternal()
-        {
-            string tmpConfigFile = Path.Combine(_configFolder, "auth.tmp");
-            string configFile = Path.Combine(_configFolder, "auth.config");
-
-            using (FileStream fS = new FileStream(tmpConfigFile, FileMode.Create, FileAccess.Write))
-            {
-                WriteConfigTo(fS);
-            }
-
-            File.Move(tmpConfigFile, configFile, true);
-
-            _log.Write("DNS Server auth config file was saved: " + configFile);
-
-            SaveSignInConfigFileInternal();
-        }
-
-        public void SaveConfigFile(bool immediately = false)
-        {
-            lock (_saveLock)
-            {
-                if (immediately)
-                {
-                    SaveConfigFileInternal();
-                    _pendingSave = false;
-                    _pendingLazySave = false;
-                    return;
-                }
-
-                if (_pendingSave)
-                    return;
-
-                _pendingSave = true;
-                _saveTimer.Change(SAVE_TIMER_INITIAL_INTERVAL, Timeout.Infinite);
-            }
-        }
-
-        public void LazySaveConfigFile()
-        {
-            lock (_saveLock)
-            {
-                _pendingLazySave = true;
+                mS.Position = 0;
+                UserSession newSession = new UserSession(new BinaryReader(mS), _users);
+                _sessions[newSession.Token] = newSession;
             }
         }
 

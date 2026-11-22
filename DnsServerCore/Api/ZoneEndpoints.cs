@@ -106,7 +106,7 @@ internal sealed class ZoneEndpoints
         zones.MapPost("", endpoints.CreateAsync);
         zones.MapGet("/{name}", endpoints.Get);
         zones.MapPatch("/{name}", endpoints.PatchAsync);
-        zones.MapDelete("/{name}", endpoints.Delete);
+        zones.MapDelete("/{name}", endpoints.DeleteAsync);
         zones.MapPost("/{name}/clone", endpoints.CloneAsync);
         zones.MapPost("/{name}/convert", endpoints.ConvertAsync)
             .RequirePermission(PermissionSection.Zones, PermissionFlag.Delete);
@@ -241,7 +241,7 @@ internal sealed class ZoneEndpoints
             return ApiProblem.Conflict("A zone with this name exists.");
 
         _host.AuthManager.GrantNewZone(zone.Name, caller.User);
-        _host.AuthManager.SaveConfigFile();
+        await _host.AuthManager.SaveAsync();
         _host.DnsServer.CacheZoneManager.DeleteZone(zone.Name);
 
         if (records is not null)
@@ -253,7 +253,7 @@ internal sealed class ZoneEndpoints
             catch (Exception ex) when (ex is DnsServerException or InvalidOperationException or ArgumentException)
             {
                 _host.Log.Write(_host.GetClientEndPoint(context), "Zone '" + name + "' refused its zone file.", ex);
-                RemoveZone(zone);
+                await RemoveZoneAsync(zone);
                 errors.Add("zoneFile", ZoneFileEndpoints.RefusedMessage);
                 return errors.ToProblem();
             }
@@ -285,11 +285,11 @@ internal sealed class ZoneEndpoints
         return ApiJson.Ok(Describe(zone));
     }
 
-    private IResult Delete(HttpContext context, string name)
+    private async Task<IResult> DeleteAsync(HttpContext context, string name)
     {
         AuthZoneInfo zone = ZoneAccess.Require(_host, context, name, PermissionFlag.Delete);
 
-        if (!RemoveZone(zone))
+        if (!await RemoveZoneAsync(zone))
             return ApiProblem.NotFound();
 
         Logged(context, zone.TypeName + " zone was deleted: " + zone.DisplayName);
@@ -321,7 +321,7 @@ internal sealed class ZoneEndpoints
 
         _host.AuthManager.CopyZoneGrants(source.Name, clone.Name);
         _host.AuthManager.GrantNewZone(clone.Name, caller.User);
-        _host.AuthManager.SaveConfigFile();
+        await _host.AuthManager.SaveAsync();
         _host.DnsServer.CacheZoneManager.DeleteZone(clone.Name);
 
         Logged(
@@ -396,13 +396,13 @@ internal sealed class ZoneEndpoints
     }
 
     /// <summary>Deletes a zone, its file, its grants, and what the cache learned under it.</summary>
-    private bool RemoveZone(AuthZoneInfo zone)
+    private async Task<bool> RemoveZoneAsync(AuthZoneInfo zone)
     {
         if (!Zones.DeleteZone(zone, true))
             return false;
 
         _host.AuthManager.RemoveAllPermissions(PermissionSection.Zones, zone.Name);
-        _host.AuthManager.SaveConfigFile();
+        await _host.AuthManager.SaveAsync();
         _host.DnsServer.CacheZoneManager.DeleteZone(zone.Name);
         return true;
     }

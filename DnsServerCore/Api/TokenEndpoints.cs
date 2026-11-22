@@ -63,7 +63,7 @@ internal sealed class TokenEndpoints
 
         tokens.MapGet("", endpoints.List);
         tokens.MapPost("", endpoints.CreateAsync).RequireConsoleSession();
-        tokens.MapDelete("/{id}", endpoints.Revoke);
+        tokens.MapDelete("/{id}", endpoints.RevokeAsync);
     }
 
     /// <summary>The caller's own tokens, or everyone's when the caller holds administration: view.</summary>
@@ -140,7 +140,7 @@ internal sealed class TokenEndpoints
 
         (string secret, string key) = ApiTokens.Generate();
         UserSession token = authManager.CreateScopedToken(key, name, maker, permissions, body.ExpiresAt);
-        authManager.SaveConfigFile();
+        await authManager.SaveAsync();
 
         IPEndPoint client = _host.GetClientEndPoint(context);
         _host.Log.Write(client, "[" + maker.Username + "] API token [" + name + "] was created.");
@@ -162,7 +162,7 @@ internal sealed class TokenEndpoints
     }
 
     /// <summary>Revokes a token. Takes effect on its next request.</summary>
-    private IResult Revoke(HttpContext context, string id)
+    private async Task<IResult> RevokeAsync(HttpContext context, string id)
     {
         UserSession caller = ApiCaller.Require(context);
         AuthManager authManager = _host.AuthManager;
@@ -177,7 +177,7 @@ internal sealed class TokenEndpoints
             return ApiProblem.NotFound();
 
         authManager.DeleteSession(token.Token);
-        authManager.SaveConfigFile();
+        await authManager.SaveAsync();
         _host.Log.Write(
             _host.GetClientEndPoint(context),
             "[" + caller.User.Username + "] API token [" + token.TokenName + "] of " + token.User.Username

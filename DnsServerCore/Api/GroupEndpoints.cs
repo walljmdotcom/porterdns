@@ -53,7 +53,7 @@ internal sealed class GroupEndpoints
         groups.MapPatch("/{name}", endpoints.UpdateAsync)
             .RequirePermission(PermissionSection.Administration, PermissionFlag.Delete)
             .RequireConsoleSession();
-        groups.MapDelete("/{name}", endpoints.Delete).RequireConsoleSession();
+        groups.MapDelete("/{name}", endpoints.DeleteAsync).RequireConsoleSession();
     }
 
     private IResult List()
@@ -116,7 +116,7 @@ internal sealed class GroupEndpoints
             return ApiProblem.Conflict("The group couldn't be created: the name is taken or there are 255 groups.");
         }
 
-        authManager.SaveConfigFile();
+        await authManager.SaveAsync();
         _host.Log.Write(
             _host.GetClientEndPoint(context),
             "[" + caller.User.Username + "] Group was created with name: " + group.Name
@@ -212,7 +212,7 @@ internal sealed class GroupEndpoints
         if (members is not null)
             authManager.SyncGroupMembers(group, members);
 
-        authManager.SaveConfigFile();
+        await authManager.SaveAsync();
         _host.Log.Write(
             _host.GetClientEndPoint(context),
             "[" + caller.User.Username + "] Group details were updated for group: " + name
@@ -222,7 +222,7 @@ internal sealed class GroupEndpoints
     }
 
     /// <summary>Removes a group from its members and drops its grants.</summary>
-    private IResult Delete(HttpContext context, string name)
+    private async Task<IResult> DeleteAsync(HttpContext context, string name)
     {
         UserSession caller = ApiCaller.Require(context);
         AuthManager authManager = _host.AuthManager;
@@ -236,7 +236,7 @@ internal sealed class GroupEndpoints
         if (!authManager.DeleteGroup(group.Name))
             return ApiProblem.NotFound();
 
-        authManager.SaveConfigFile();
+        await authManager.SaveAsync();
         _host.Log.Write(
             _host.GetClientEndPoint(context),
             "[" + caller.User.Username + "] Group was deleted: " + group.Name

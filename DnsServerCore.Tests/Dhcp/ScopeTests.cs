@@ -22,7 +22,7 @@ public sealed class ScopeTests
     [Fact]
     public async Task Offer_CarriesTheAddressAndTheScopeOptions()
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         scope.LeaseTimeDays = 0;
         scope.LeaseTimeHours = 2;
@@ -45,7 +45,7 @@ public sealed class ScopeTests
     [Fact]
     public async Task Ack_CommitsTheOfferedAddressAsALease()
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
 
         DhcpMessage? offer = await harness.OfferAsync(DhcpHarness.Discover(ClientA));
@@ -64,7 +64,7 @@ public sealed class ScopeTests
     [Fact]
     public async Task ClientThatAlreadyHasALease_IsOfferedTheSameAddressAgain()
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
 
         IPAddress? first = await harness.LeaseAsync(ClientA);
@@ -81,7 +81,7 @@ public sealed class ScopeTests
     [InlineData("192.0.2.18", "192.0.2.20", new[] { "192.0.2.10", "192.0.2.11" })]
     public async Task Offers_SkipExcludedAddresses(string excludedFrom, string excludedTo, string[] expected)
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         scope.Exclusions = [new Exclusion(IPAddress.Parse(excludedFrom), IPAddress.Parse(excludedTo))];
 
@@ -97,7 +97,7 @@ public sealed class ScopeTests
     [InlineData("198.51.100.5", "192.0.2.10")]
     public async Task RequestedAddressInDiscover_IsOfferedWhenFreeInRangeAndNotExcluded(string requested, string offered)
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         scope.Exclusions = [new Exclusion(IPAddress.Parse("192.0.2.12"), IPAddress.Parse("192.0.2.12"))];
 
@@ -109,7 +109,7 @@ public sealed class ScopeTests
     [Fact]
     public async Task ExhaustedRange_GetsNoOffer()
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.11");
 
         Assert.NotNull(await harness.LeaseAsync(ClientA));
@@ -121,7 +121,7 @@ public sealed class ScopeTests
     [Fact]
     public async Task ReservedClient_GetsItsReservedAddress_AndOthersSkipIt()
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         Assert.True(scope.TryAddReservedLease(Reserved(ClientB, "192.0.2.10")));
 
@@ -136,7 +136,7 @@ public sealed class ScopeTests
     [Fact]
     public async Task AllowOnlyReservedLeases_OffersNothingToAnUnreservedClient()
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         scope.AllowOnlyReservedLeases = true;
         scope.TryAddReservedLease(Reserved(ClientB, "192.0.2.15"));
@@ -153,7 +153,7 @@ public sealed class ScopeTests
     [Fact]
     public async Task ExpiredLease_FreesItsAddressForTheNextClient_OnceRemoved()
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.11");
         scope.Exclusions = [new Exclusion(IPAddress.Parse("192.0.2.11"), IPAddress.Parse("192.0.2.11"))];
         scope.LeaseTimeDays = 0;
@@ -188,7 +188,7 @@ public sealed class ScopeTests
     [InlineData(true, ClientB, true)]
     public async Task AddressFreedInAFullPool_IsOfferedAtOnce(bool freedByExpiry, string asker, bool askerHasReservation)
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.11");
         scope.Exclusions = [new Exclusion(IPAddress.Parse("192.0.2.11"), IPAddress.Parse("192.0.2.11"))];
         if (freedByExpiry)
@@ -228,7 +228,7 @@ public sealed class ScopeTests
     [InlineData(false)]
     public async Task ClientTurnedAwayFromAFullPool_ReleaseOrDeclineIsIgnored(bool release)
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.11");
         scope.Exclusions = [new Exclusion(IPAddress.Parse("192.0.2.11"), IPAddress.Parse("192.0.2.11"))];
         IPAddress address = IPAddress.Parse("192.0.2.10");
@@ -257,7 +257,7 @@ public sealed class ScopeTests
     [InlineData((byte)DhcpMessageType.Request, true, (byte)DhcpMessageType.Nak)]
     public async Task MessageRacingTheClientsDiscover_SeesPastItsPlaceholderOffer(byte type, bool holdsLease, byte? expected)
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         IPAddress address = IPAddress.Parse(holdsLease ? "192.0.2.15" : "192.0.2.12");
         if (holdsLease)
@@ -298,7 +298,7 @@ public sealed class ScopeTests
     [Fact]
     public async Task LeaseThatHasNotExpired_IsNotRemoved()
     {
-        await using DhcpHarness harness = new();
+        await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         Scope scope = await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
         scope.LeaseTimeHours = 1;
 

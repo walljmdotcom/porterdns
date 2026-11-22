@@ -1,5 +1,6 @@
 #nullable enable
 
+using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Threading;
@@ -56,7 +57,8 @@ internal sealed class MeEndpoints
         me.MapPut("/password", endpoints.ChangePasswordAsync).RequireConsoleSession();
         me.MapPost("/totp", endpoints.StartTotpSetup).RequireConsoleSession();
         me.MapPost("/totp/confirm", endpoints.ConfirmTotpSetupAsync).RequireConsoleSession();
-        me.MapDelete("/totp", endpoints.DisableTotp).RequireConsoleSession();
+        // Typed as a Func so it isn't bound as a RequestDelegate, which would drop the result it returns.
+        me.MapDelete("/totp", (Func<HttpContext, Task<IResult>>)endpoints.DisableTotpAsync).RequireConsoleSession();
     }
 
     /// <summary>The caller's account. Called with a token, the permissions are the ones the token holds now.</summary>
@@ -121,7 +123,7 @@ internal sealed class MeEndpoints
         switch (result.Outcome)
         {
             case SignInOutcome.SignedIn:
-                authManager.SaveConfigFile();
+                await authManager.SaveAsync();
                 _host.Log.Write(client, "[" + session.User.Username + "] Password was changed successfully.");
                 return TypedResults.NoContent();
 
@@ -160,7 +162,7 @@ internal sealed class MeEndpoints
         switch (authManager.ConfirmTotpSetup(user, body.Code))
         {
             case TotpSetupResult.Enabled:
-                authManager.SaveConfigFile();
+                await authManager.SaveAsync();
                 _host.Log.Write(
                     _host.GetClientEndPoint(context),
                     "[" + user.Username + "] Two-factor sign-in was set up with a new secret."
@@ -177,7 +179,7 @@ internal sealed class MeEndpoints
         }
     }
 
-    private IResult DisableTotp(HttpContext context)
+    private async Task<IResult> DisableTotpAsync(HttpContext context)
     {
         User user = ApiCaller.Require(context).User;
         if (user.Type != UserType.Local)
@@ -185,7 +187,7 @@ internal sealed class MeEndpoints
 
         AuthManager authManager = _host.AuthManager;
         authManager.DisableTotp(user);
-        authManager.SaveConfigFile();
+        await authManager.SaveAsync();
         _host.Log.Write(_host.GetClientEndPoint(context), "[" + user.Username + "] Two-factor sign-in was turned off.");
 
         return TypedResults.NoContent();

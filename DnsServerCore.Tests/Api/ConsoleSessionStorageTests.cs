@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
+using DnsServerCore.Tests.Auth;
 using TechnitiumLibrary.IO;
 using TechnitiumLibrary.Net;
 using Xunit;
@@ -11,8 +12,8 @@ using Xunit;
 namespace DnsServerCore.Tests.Api;
 
 /// <summary>
-/// How console sessions and the idle timeout are kept: console sessions in auth.config as version 2 session
-/// records, and the timeout in signin.config, so a config folder from upstream reads and saves unchanged.
+/// How console sessions and the idle timeout are kept: in porter.db, with the session keyed by its hash, and in a
+/// backup as auth.config's version 2 session records and signin.config.
 /// </summary>
 public sealed class ConsoleSessionStorageTests
 {
@@ -41,7 +42,7 @@ public sealed class ConsoleSessionStorageTests
     {
         using ConfigFolder folder = new();
         await using LogManager log = new(false, folder.Path);
-        using AuthManager auth = new(folder.Path, log);
+        await using AuthManager auth = await AuthStore.OpenAsync(folder, log);
 
         if (allowed)
         {
@@ -61,14 +62,14 @@ public sealed class ConsoleSessionStorageTests
         using ConfigFolder folder = new();
         await using LogManager log = new(false, folder.Path);
 
-        using (AuthManager fresh = new(folder.Path, log))
+        await using (AuthManager fresh = await AuthStore.OpenAsync(folder, log))
         {
             Assert.Equal(1800, fresh.IdleTimeoutSeconds);
             fresh.IdleTimeoutSeconds = 900;
-            fresh.SaveConfigFile(immediately: true);
+            await fresh.SaveAsync();
         }
 
-        using AuthManager restarted = new(folder.Path, log);
+        await using AuthManager restarted = await AuthStore.OpenAsync(folder, log);
         Assert.Equal(900, restarted.IdleTimeoutSeconds);
     }
 
@@ -77,7 +78,7 @@ public sealed class ConsoleSessionStorageTests
     {
         using ConfigFolder folder = new();
         await using LogManager log = new(false, folder.Path);
-        using AuthManager auth = new(folder.Path, log);
+        await using AuthManager auth = await AuthStore.OpenAsync(folder, log);
         using MemoryStream backup = new();
         using (BinaryWriter writer = new(backup, System.Text.Encoding.ASCII, leaveOpen: true))
         {
@@ -87,10 +88,10 @@ public sealed class ConsoleSessionStorageTests
         }
 
         backup.Position = 0;
-        auth.LoadSignInConfig(backup);
+        await auth.RestoreSignInAsync(backup);
 
         Assert.Equal(600, auth.IdleTimeoutSeconds);
-        using AuthManager restarted = new(folder.Path, log);
+        await using AuthManager restarted = await AuthStore.OpenAsync(folder, log);
         Assert.Equal(600, restarted.IdleTimeoutSeconds);
     }
 
@@ -101,14 +102,14 @@ public sealed class ConsoleSessionStorageTests
         await using LogManager log = new(false, folder.Path);
         UserSession created;
 
-        using (AuthManager auth = new(folder.Path, log))
+        await using (AuthManager auth = await AuthStore.OpenAsync(folder, log))
         {
             User user = auth.CreateUser("Stored", "stored", "stored-password");
             created = auth.CreateConsoleSession(Key, user, ConsoleSignInMethod.Keycloak, IPAddress.Loopback, "tests");
-            auth.SaveConfigFile(immediately: true);
+            await auth.SaveAsync();
         }
 
-        using AuthManager restarted = new(folder.Path, log);
+        await using AuthManager restarted = await AuthStore.OpenAsync(folder, log);
         UserSession? read = restarted.GetSession(Key);
 
         Assert.NotNull(read);

@@ -5,14 +5,12 @@ using System.Net;
 using System.Reflection;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
+using DnsServerCore.Tests.Auth;
 using Xunit;
 
 namespace DnsServerCore.Tests.Api;
 
-/// <summary>
-/// How /api/v1 tokens are kept: in auth.config as version 3 session records, which only these tokens use, so a
-/// config folder without them still reads in upstream's server.
-/// </summary>
+/// <summary>How /api/v1 tokens are kept: in porter.db, keyed by their secret's hash, with their permissions.</summary>
 public sealed class TokenStorageTests
 {
     private static readonly string Key = new('d', 64);
@@ -26,7 +24,7 @@ public sealed class TokenStorageTests
         await using LogManager log = new(false, folder.Path);
         DateTime expiresAt = new(2031, 2, 3, 4, 5, 6, 789, DateTimeKind.Utc);
 
-        using (AuthManager auth = new(folder.Path, log))
+        await using (AuthManager auth = await AuthStore.OpenAsync(folder, log))
         {
             User admin = auth.GetUser("admin") ?? throw new InvalidOperationException("No admin.");
             Dictionary<PermissionSection, PermissionFlag> permissions = new()
@@ -37,10 +35,10 @@ public sealed class TokenStorageTests
 
             UserSession token = auth.CreateScopedToken(Key, "grafana", admin, permissions, expiresAt);
             token.UpdateLastSeen(IPAddress.Parse("192.0.2.9"), "prometheus");
-            auth.SaveConfigFile(immediately: true);
+            await auth.SaveAsync();
         }
 
-        using AuthManager restarted = new(folder.Path, log);
+        await using AuthManager restarted = await AuthStore.OpenAsync(folder, log);
         UserSession read = restarted.GetSession(Key) ?? throw new InvalidOperationException("The token wasn't read.");
 
         Assert.Equal(UserSessionType.ScopedToken, read.Type);
@@ -61,7 +59,7 @@ public sealed class TokenStorageTests
         using ConfigFolder folder = new();
         await using LogManager log = new(false, folder.Path);
 
-        using (AuthManager auth = new(folder.Path, log))
+        await using (AuthManager auth = await AuthStore.OpenAsync(folder, log))
         {
             User admin = auth.GetUser("admin") ?? throw new InvalidOperationException("No admin.");
             DateTime inAMinute = DateTime.UtcNow.AddMinutes(1);
@@ -74,10 +72,10 @@ public sealed class TokenStorageTests
                 ?? throw new InvalidOperationException("UserSession no longer has an _expiresAt field.");
             expiry.SetValue(token, (DateTime?)DateTime.UtcNow.AddMinutes(-1));
             Assert.True(token.HasExpired(AuthManager.DefaultIdleTimeoutSeconds));
-            auth.SaveConfigFile(immediately: true);
+            await auth.SaveAsync();
         }
 
-        using AuthManager restarted = new(folder.Path, log);
+        await using AuthManager restarted = await AuthStore.OpenAsync(folder, log);
         Assert.Null(restarted.GetSession(Key));
     }
 
@@ -86,7 +84,7 @@ public sealed class TokenStorageTests
     {
         using ConfigFolder folder = new();
         await using LogManager log = new(false, folder.Path);
-        using AuthManager auth = new(folder.Path, log);
+        await using AuthManager auth = await AuthStore.OpenAsync(folder, log);
         User user = auth.CreateUser("Plain", "plain", "plain-password");
 
         Assert.Throws<InvalidOperationException>(

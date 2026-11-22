@@ -31,9 +31,6 @@ public sealed partial class DnsWebService
         if (parts.HasFlag(BackupParts.Zones))
             _dnsServer.AuthZoneManager.SavePendingZoneFiles();
 
-        if (parts.HasFlag(BackupParts.SignIn))
-            _authManager.SaveConfigFile(immediately: true);
-
         return BackupConfigAsync(
             zip,
             authConfig: parts.HasFlag(BackupParts.SignIn),

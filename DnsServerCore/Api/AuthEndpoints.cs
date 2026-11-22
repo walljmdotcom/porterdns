@@ -42,8 +42,8 @@ internal sealed class AuthEndpoints
 
         auth.MapGet("/methods", endpoints.Methods).AllowAnonymous();
         auth.MapPost("/local", endpoints.SignInLocalAsync).AllowAnonymous();
-        auth.MapPost("/sign-out", endpoints.SignOut).RequireConsoleSession();
-        // Typed as a Func so it isn't bound as a RequestDelegate, which would drop the result it returns.
+        // Typed as a Func so neither is bound as a RequestDelegate, which would drop the result it returns.
+        auth.MapPost("/sign-out", (Func<HttpContext, Task<IResult>>)endpoints.SignOutAsync).RequireConsoleSession();
         auth.MapGet("/oidc/start", (Func<HttpContext, Task<IResult>>)endpoints.StartOidcAsync).AllowAnonymous();
     }
 
@@ -98,7 +98,7 @@ internal sealed class AuthEndpoints
                     authManager.DeleteSession(previous.Token);
 
                 ConsoleSessions.Start(context, authManager, user, ConsoleSignInMethod.Local, client.Address);
-                authManager.SaveConfigFile();
+                await authManager.SaveAsync();
                 _host.Log.Write(client, "[" + user.Username + "] User signed in to the console.");
                 return TypedResults.NoContent();
 
@@ -123,14 +123,14 @@ internal sealed class AuthEndpoints
         }
     }
 
-    private IResult SignOut(HttpContext context)
+    private async Task<IResult> SignOutAsync(HttpContext context)
     {
         AuthManager authManager = _host.AuthManager;
 
         if (ApiCaller.Current(context) is UserSession session)
         {
             authManager.DeleteSession(session.Token);
-            authManager.SaveConfigFile();
+            await authManager.SaveAsync();
             _host.Log.Write(_host.GetClientEndPoint(context), "[" + session.User.Username + "] User signed out.");
         }
 

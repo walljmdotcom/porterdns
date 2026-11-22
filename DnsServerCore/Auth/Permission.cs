@@ -278,6 +278,15 @@ namespace DnsServerCore.Auth
                 subItemPermission.Value.RekeyGrants();
         }
 
+        /// <summary>The grants on one item in the section, made empty when the item has none yet.</summary>
+        internal Permission AddSubItem(string subItemName)
+        {
+            return _subItemPermissions.GetOrAdd(subItemName.ToLowerInvariant(), delegate (string key)
+            {
+                return new Permission(_section, key);
+            });
+        }
+
         public Permission GetSubItemPermission(string subItemName)
         {
             if (_subItemPermissions.TryGetValue(subItemName.ToLowerInvariant(), out Permission subItemPermission))

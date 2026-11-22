@@ -128,9 +128,15 @@ public sealed class DataStoreTests
         Assert.Contains("table devices already exists", text, StringComparison.Ordinal);
     }
 
-    /// <summary>A devices table the first migration can't create over, as a damaged or foreign porter.db has.</summary>
+    /// <summary>
+    /// A porter.db holding only a devices table the first migration can't create over, as a damaged or foreign one
+    /// has. The config folder's own porter.db, which holds its admin, is replaced.
+    /// </summary>
     private static async Task MakeConflictingTableAsync(ConfigFolder folder)
     {
+        foreach (string file in Directory.GetFiles(folder.Path, "porter.db*"))
+            File.Delete(file);
+
         await using SqliteConnection connection = await OpenAsync(folder);
         await ScalarAsync(connection, "CREATE TABLE devices (id TEXT PRIMARY KEY) STRICT");
     }

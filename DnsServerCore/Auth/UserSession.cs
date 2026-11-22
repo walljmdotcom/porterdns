@@ -149,6 +149,30 @@ namespace DnsServerCore.Auth
             _expiresAt = expiresAt?.ToUniversalTime();
             _tokenPermissions = new Dictionary<PermissionSection, PermissionFlag>(permissions);
         }
+
+        /// <summary>A session or token as porter.db stores it.</summary>
+        /// <param name="tokenPermissions">An /api/v1 token's own permission set; null for every other kind.</param>
+        internal UserSession(
+            SessionRow row,
+            User user,
+            IReadOnlyDictionary<PermissionSection, PermissionFlag>? tokenPermissions
+        )
+        {
+            _token = row.Token;
+            _type = (UserSessionType)row.Type;
+            _tokenName = row.Name;
+            _user = user;
+            _lastSeen = row.LastSeenAt.UtcDateTime;
+            _lastSeenRemoteAddress = row.LastSeenAddress;
+            _lastSeenUserAgent = row.LastSeenUserAgent;
+            _createdAt = row.CreatedAt?.UtcDateTime ?? default;
+            _signInMethod = (ConsoleSignInMethod)row.SignInMethod;
+            _expiresAt = row.ExpiresAt?.UtcDateTime;
+            _tokenPermissions = tokenPermissions;
+        }
+
+        /// <summary>Whether porter.db keeps when this session started: console sessions and /api/v1 tokens.</summary>
+        internal bool RecordsCreatedAt => _type is UserSessionType.Console or UserSessionType.ScopedToken;
 #nullable restore
 
         public UserSession(BinaryReader bR, IReadOnlyDictionary<string, User> users)

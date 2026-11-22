@@ -119,7 +119,7 @@ internal sealed class UserEndpoints
         users.MapPatch("/{username}", endpoints.UpdateAsync)
             .RequirePermission(PermissionSection.Administration, PermissionFlag.Delete)
             .RequireConsoleSession();
-        users.MapDelete("/{username}", endpoints.Delete).RequireConsoleSession();
+        users.MapDelete("/{username}", endpoints.DeleteAsync).RequireConsoleSession();
     }
 
     private IResult List()
@@ -180,7 +180,7 @@ internal sealed class UserEndpoints
         foreach (Group group in groups)
             user.AddToGroup(group);
 
-        authManager.SaveConfigFile();
+        await authManager.SaveAsync();
         _host.Log.Write(
             _host.GetClientEndPoint(context),
             "[" + caller.User.Username + "] User account was created with username: " + user.Username
@@ -311,7 +311,7 @@ internal sealed class UserEndpoints
                 authManager.EndSignedInSessions(user, null);
         }
 
-        authManager.SaveConfigFile();
+        await authManager.SaveAsync();
         _host.Log.Write(
             _host.GetClientEndPoint(context),
             "[" + caller.User.Username + "] User account details were updated for user: " + username
@@ -321,7 +321,7 @@ internal sealed class UserEndpoints
     }
 
     /// <summary>Deletes a user with their sessions, tokens, and grants. Your own account can't be deleted.</summary>
-    private IResult Delete(HttpContext context, string username)
+    private async Task<IResult> DeleteAsync(HttpContext context, string username)
     {
         UserSession caller = ApiCaller.Require(context);
         AuthManager authManager = _host.AuthManager;
@@ -335,7 +335,7 @@ internal sealed class UserEndpoints
         if (!authManager.DeleteUser(user.Username))
             return ApiProblem.NotFound();
 
-        authManager.SaveConfigFile();
+        await authManager.SaveAsync();
         IPEndPoint client = _host.GetClientEndPoint(context);
         _host.Log.Write(client, "[" + caller.User.Username + "] User account was deleted: " + user.Username);
 

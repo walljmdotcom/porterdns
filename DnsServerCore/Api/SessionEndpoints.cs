@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using DnsServerCore.Auth;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -46,7 +47,7 @@ internal sealed class SessionEndpoints
         RouteGroupBuilder sessions = api.MapGroup("/sessions");
 
         sessions.MapGet("", endpoints.List);
-        sessions.MapDelete("/{id}", endpoints.SignOut);
+        sessions.MapDelete("/{id}", endpoints.SignOutAsync);
     }
 
     private IResult List(HttpContext context)
@@ -64,7 +65,7 @@ internal sealed class SessionEndpoints
     }
 
     /// <summary>Signs a session out and closes its live streams. Signing out your own clears the cookie.</summary>
-    private IResult SignOut(HttpContext context, string id)
+    private async Task<IResult> SignOutAsync(HttpContext context, string id)
     {
         UserSession caller = ApiCaller.Require(context);
         AuthManager authManager = _host.AuthManager;
@@ -79,7 +80,7 @@ internal sealed class SessionEndpoints
             return ApiProblem.NotFound();
 
         authManager.DeleteSession(session.Token);
-        authManager.SaveConfigFile();
+        await authManager.SaveAsync();
 
         if (ReferenceEquals(session, caller))
             ConsoleSessions.ClearCookie(context);

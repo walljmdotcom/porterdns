@@ -1266,7 +1266,7 @@ namespace DnsServerCore
 
                             //set permissions
                             _dnsWebService._authManager.GrantNewZone(zoneInfo.Name, sessionUser);
-                            _dnsWebService._authManager.SaveConfigFile();
+                            await _dnsWebService._authManager.SaveAsync();
 
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Authoritative Primary zone was created: " + zoneInfo.DisplayName);
                         }
@@ -1288,7 +1288,7 @@ namespace DnsServerCore
 
                             //set permissions
                             _dnsWebService._authManager.GrantNewZone(zoneInfo.Name, sessionUser);
-                            _dnsWebService._authManager.SaveConfigFile();
+                            await _dnsWebService._authManager.SaveAsync();
 
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Authoritative Secondary zone was created: " + zoneInfo.DisplayName);
                         }
@@ -1304,7 +1304,7 @@ namespace DnsServerCore
 
                             //set permissions
                             _dnsWebService._authManager.GrantNewZone(zoneInfo.Name, sessionUser);
-                            _dnsWebService._authManager.SaveConfigFile();
+                            await _dnsWebService._authManager.SaveAsync();
 
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Stub zone was created: " + zoneInfo.DisplayName);
                         }
@@ -1353,7 +1353,7 @@ namespace DnsServerCore
 
                             //set permissions
                             _dnsWebService._authManager.GrantNewZone(zoneInfo.Name, sessionUser);
-                            _dnsWebService._authManager.SaveConfigFile();
+                            await _dnsWebService._authManager.SaveAsync();
 
                             _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Forwarder zone was created: " + zoneInfo.DisplayName);
                         }
@@ -1477,7 +1477,7 @@ namespace DnsServerCore
                 }
             }
 
-            public void CloneZone(HttpContext context)
+            public async Task CloneZoneAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -1505,7 +1505,7 @@ namespace DnsServerCore
 
                 _dnsWebService._authManager.CopyZoneGrants(sourceZoneInfo.Name, zoneInfo.Name);
                 _dnsWebService._authManager.GrantNewZone(zoneInfo.Name, sessionUser);
-                _dnsWebService._authManager.SaveConfigFile();
+                await _dnsWebService._authManager.SaveAsync();
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] " + sourceZoneInfo.TypeName + " zone '" + sourceZoneInfo.DisplayName + "' was cloned as '" + zoneInfo.DisplayName + "' sucessfully.");
             }
@@ -2285,7 +2285,7 @@ namespace DnsServerCore
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] The DNSKEY (" + keyTag + ") from the primary zone was retired successfully: " + zoneName);
             }
 
-            public void DeleteZone(HttpContext context)
+            public async Task DeleteZoneAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -2304,7 +2304,7 @@ namespace DnsServerCore
 
                         try
                         {
-                            DeleteZone(zoneName);
+                            await DeleteOneZoneAsync(zoneName);
                             deleted.Add(zoneName);
                         }
                         catch (Exception ex)
@@ -2334,10 +2334,10 @@ namespace DnsServerCore
                 {
                     string zoneName = context.Request.GetQueryOrFormAlt("zone", "domain").Trim('.');
 
-                    DeleteZone(zoneName);
+                    await DeleteOneZoneAsync(zoneName);
                 }
 
-                void DeleteZone(string zoneName)
+                async Task DeleteOneZoneAsync(string zoneName)
                 {
                     if (DnsClient.IsDomainNameUnicode(zoneName))
                         zoneName = DnsClient.ConvertDomainNameToAscii(zoneName);
@@ -2353,7 +2353,7 @@ namespace DnsServerCore
                         throw new DnsWebServiceException("Failed to delete the zone '" + zoneInfo.DisplayName + "': no such zone exists.");
 
                     _dnsWebService._authManager.RemoveAllPermissions(PermissionSection.Zones, zoneInfo.Name);
-                    _dnsWebService._authManager.SaveConfigFile();
+                    await _dnsWebService._authManager.SaveAsync();
 
                     _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] " + zoneInfo.TypeName + " zone was deleted: " + zoneInfo.DisplayName);
 
@@ -2952,7 +2952,7 @@ namespace DnsServerCore
                 }
             }
 
-            public void AddRecord(HttpContext context)
+            public async Task AddRecordAsync(HttpContext context)
             {
                 HttpRequest request = context.Request;
 
@@ -3030,6 +3030,8 @@ namespace DnsServerCore
                                     reverseZoneInfo = Api.ReversePtr.CreateZone(_dnsWebService._dnsServer, _dnsWebService._authManager, sessionUser, ipAddress);
                                     if (reverseZoneInfo == null)
                                         throw new DnsWebServiceException("Failed to create reverse zone to add PTR record: " + Api.ReversePtr.NewZoneName(ipAddress));
+
+                                    await _dnsWebService._authManager.SaveAsync();
                                 }
                                 else
                                 {
@@ -3728,7 +3730,7 @@ namespace DnsServerCore
                 _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(zoneInfo.Name);
             }
 
-            public void UpdateRecord(HttpContext context)
+            public async Task UpdateRecordAsync(HttpContext context)
             {
                 HttpRequest request = context.Request;
 
@@ -3809,6 +3811,8 @@ namespace DnsServerCore
                                     newReverseZoneInfo = Api.ReversePtr.CreateZone(_dnsWebService._dnsServer, _dnsWebService._authManager, sessionUser, newIpAddress);
                                     if (newReverseZoneInfo is null)
                                         throw new DnsWebServiceException("Failed to create reverse zone to add PTR record: " + Api.ReversePtr.NewZoneName(newIpAddress));
+
+                                    await _dnsWebService._authManager.SaveAsync();
                                 }
                                 else
                                 {
