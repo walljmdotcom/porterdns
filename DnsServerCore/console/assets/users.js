@@ -291,6 +291,7 @@ async function loadGroupMapSet() {
 }
 
 async function openUserSheet(v, username, key, focusedId) {
+    const gen = v.gen;
     let user;
     try {
         user = await api.get("/users/" + encodeURIComponent(username));
@@ -303,7 +304,8 @@ async function openUserSheet(v, username, key, focusedId) {
         }
         return;
     }
-    if (param("user").toLowerCase() !== username.toLowerCase()) return;
+    // A draw that started while the user loaded owns the sheet now, and may have cleared v.data.
+    if (v.gen !== gen || param("user").toLowerCase() !== username.toLowerCase()) return;
 
     const me = v.me;
     const write = canWrite(me);
@@ -614,6 +616,7 @@ const groupsView = {
 };
 
 async function openGroupSheet(v, name, key, focusedId) {
+    const gen = v.gen;
     let group;
     try {
         group = await api.get("/groups/" + encodeURIComponent(name));
@@ -626,7 +629,8 @@ async function openGroupSheet(v, name, key, focusedId) {
         }
         return;
     }
-    if (param("group").toLowerCase() !== name.toLowerCase()) return;
+    // A draw that started while the group loaded owns the sheet now, and may have cleared v.data.
+    if (v.gen !== gen || param("group").toLowerCase() !== name.toLowerCase()) return;
 
     const me = v.me;
     const write = canWrite(me);
