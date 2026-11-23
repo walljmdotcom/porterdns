@@ -4,6 +4,8 @@
 // URL; a page without one shows a placeholder. `commands(me)`, when present, returns the page's own command palette
 // items.
 
+import { clientsCommands, renderClients } from "./clients.js";
+import { dhcpCommands, renderDhcp } from "./dhcp.js";
 import { lookupCommands, renderLookup } from "./lookup.js";
 import { renderSettings, settingsCommands } from "./settings.js";
 import { renderSystem, systemCommands } from "./system.js";
@@ -22,10 +24,12 @@ export const pages = [
     {
         id: "clients", path: "clients", label: "Clients", key: "c", sections: ["devices"],
         title: "Clients", blurb: "Every device that asked this server something in the last 7 days. Names come from DHCP leases until you rename them.",
+        render: renderClients, commands: clientsCommands,
     },
     {
         id: "dhcp", path: "dhcp", label: "DHCP", key: "d", sections: ["dhcp"],
         title: "DHCP", blurb: "Hands out addresses on your network and registers each device's name in the home zone.",
+        render: renderDhcp, commands: dhcpCommands,
     },
     {
         id: "blocking", path: "blocking", label: "Blocking", key: "b", sections: ["blocking"],
