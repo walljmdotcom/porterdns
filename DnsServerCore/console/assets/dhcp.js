@@ -336,6 +336,17 @@ async function leaseAction(v, act, scope, mac) {
     if (lease === undefined) return;
     const reservations = scopePath(scope) + "/reservations";
     const one = reservations + "/" + encodeURIComponent(mac);
+
+    // A release can't be undone, so it asks first.
+    if (act === "release") {
+        const sure = await confirmDialog({
+            title: `Release ${lease.address}?`,
+            text: `${lease.hostname || mac} gives up this address and asks for one again when it next needs it.${lease.type === "reserved" ? " Its reservation stays, so it gets the same address back." : ""}`,
+            confirmLabel: "Release",
+        });
+        if (!sure) return;
+    }
+
     try {
         if (act === "reserve") {
             await api.post(reservations, { mac, address: null, hostname: lease.hostname, comment: null });
@@ -348,7 +359,7 @@ async function leaseAction(v, act, scope, mac) {
             undoToast(`${lease.address} is dynamic again.`, () => api.post(reservations, restore), refresh);
         } else if (act === "release") {
             await api.delete(scopePath(scope) + "/leases/" + encodeURIComponent(mac));
-            toast(`Released ${lease.address}. The device asks again when it next needs an address.`);
+            toast(`Released ${lease.address}.`);
         }
     } catch (error) {
         fail(error);
