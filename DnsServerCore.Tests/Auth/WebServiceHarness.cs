@@ -68,10 +68,13 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     public string Origin => BaseAddress.GetLeftPart(UriPartial.Authority);
 
     /// <summary>The web service's DNS server, which it keeps in a private field.</summary>
-    public DnsServer DnsServer =>
+    public DnsServer DnsServer => DnsServerOf(WebService);
+
+    /// <summary>A web service's DNS server, which it keeps in a private field.</summary>
+    internal static DnsServer DnsServerOf(DnsWebService webService) =>
         typeof(DnsWebService)
             .GetField("_dnsServer", BindingFlags.NonPublic | BindingFlags.Instance)
-            ?.GetValue(WebService) as DnsServer
+            ?.GetValue(webService) as DnsServer
         ?? throw new InvalidOperationException("DnsWebService no longer has a _dnsServer field.");
 
     /// <summary>The web service's users, groups, grants, and sessions, which it keeps in a private field.</summary>

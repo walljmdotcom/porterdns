@@ -264,7 +264,7 @@ namespace DnsServerCore
                 _webServiceReverseProxyAddresses = webServiceReverseProxyAddresses.Split(NetworkAccessControl.Parse, ',');
         }
 
-        private void CreateForwarderZoneToDisableDnssecForNTP()
+        private async Task CreateForwarderZoneToDisableDnssecForNTPAsync()
         {
             if (Environment.OSVersion.Platform == PlatformID.Unix)
             {
@@ -274,6 +274,8 @@ namespace DnsServerCore
 
                 if (_dnsServer.AuthZoneManager.CreateForwarderZone(ntpDomain, DnsTransportProtocol.Udp, "this-server", false, DnsForwarderRecordProxyType.DefaultProxy, null, 0, null, null, fwdRecordComments) is not null)
                 {
+                    await _dnsServer.AuthZoneManager.SaveZoneAsync(ntpDomain);
+
                     //set permissions
                     _authManager.SetPermission(PermissionSection.Zones, ntpDomain, _authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
                     _authManager.SetPermission(PermissionSection.Zones, ntpDomain, _authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
@@ -2356,15 +2358,17 @@ namespace DnsServerCore
                 // Imports upstream's auth.config the first time, and fails the start on damaged auth data.
                 await _authManager.OpenAsync(data.Porter, CancellationToken.None);
 
-                if (_settings.MadeDefaultConsoleSettings)
-                    CreateForwarderZoneToDisableDnssecForNTP();
-
                 //load all dns applications
                 await _dnsServer.DnsApplicationManager.LoadAllApplicationsAsync();
 
                 // Loads the zones, importing upstream's zone files the first time, and fails the start on a zone file
                 // it can't import or damaged zone data.
                 await _dnsServer.AuthZoneManager.OpenAsync(data.Porter, CancellationToken.None);
+
+                // After the zones load, which replaces every zone in memory.
+                if (_settings.MadeDefaultConsoleSettings)
+                    await CreateForwarderZoneToDisableDnssecForNTPAsync();
+
                 await InspectAndFixZonePermissionsAsync();
 
                 //load allowed zone and blocked zone files
