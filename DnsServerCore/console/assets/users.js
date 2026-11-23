@@ -24,8 +24,10 @@ const TABS = [
 export const SECTIONS = {
     administration: ["Administration", "Users, groups, access, sign-in settings, and other people's tokens and sessions."],
     apps: ["Apps", "Installing, updating, and configuring DNS apps."],
+    blocking: ["Blocking", "Block lists, groups, rules, pauses, and each device's group."],
     cache: ["Cache", "Browsing and clearing the DNS cache."],
     dashboard: ["Dashboard", "Statistics and the metrics endpoint."],
+    devices: ["Devices", "The devices seen on the network, their names, and the vendor registry."],
     dhcp: ["DHCP", "Scopes, leases, and reservations."],
     dnsClient: ["DNS client", "Look up, against this server or another."],
     logs: ["Logs", "The query log and the server log."],

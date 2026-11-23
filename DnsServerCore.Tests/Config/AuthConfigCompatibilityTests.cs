@@ -47,6 +47,12 @@ public sealed class AuthConfigCompatibilityTests
         Assert.Same(administrators, devices.GroupPermissions.Keys.Single());
         Assert.Empty(devices.UserPermissions);
 
+        // The same goes for blocking, which stands in for upstream's Allowed and Blocked sections.
+        Permission? blocking = auth.GetPermission(PermissionSection.Blocking);
+        Assert.NotNull(blocking);
+        Assert.Equal(PermissionFlag.ViewModifyDelete, Assert.Single(blocking.GroupPermissions).Value);
+        Assert.Same(administrators, blocking.GroupPermissions.Keys.Single());
+
         Assert.Equal(
             ["Administrators", "DHCP Administrators", "DNS Administrators", "Everyone", "Fixture Group"],
             auth.Groups.Select(static group => group.Name).Order(StringComparer.Ordinal)

@@ -442,18 +442,32 @@ namespace DnsServerCore.Auth
                     throw new InvalidDataException("DNS Server auth config version not supported.");
             }
 
-            //a section added after the config was written starts with grants to Administrators only
-            if (!permissions.ContainsKey(PermissionSection.Devices) && groups.TryGetValue(Group.ADMINISTRATORS.ToLowerInvariant(), out Group administrators))
-            {
-                Permission devices = new Permission(PermissionSection.Devices);
-                devices.SetPermission(administrators, PermissionFlag.ViewModifyDelete);
-                permissions.TryAdd(PermissionSection.Devices, devices);
-            }
+            AddSectionsAddedSince(permissions, groups);
 
             _groups = groups;
             _users = users;
             _permissions = permissions;
             _sessions = sessions;
+        }
+
+        /// <summary>
+        /// Gives each section added after the auth data was written its first grants: every permission, to
+        /// Administrators only. A section that already has grants is left alone.
+        /// </summary>
+        internal static void AddSectionsAddedSince(ConcurrentDictionary<PermissionSection, Permission> permissions, ConcurrentDictionary<string, Group> groups)
+        {
+            if (!groups.TryGetValue(Group.ADMINISTRATORS.ToLowerInvariant(), out Group administrators))
+                return;
+
+            foreach (PermissionSection section in new PermissionSection[] { PermissionSection.Devices, PermissionSection.Blocking })
+            {
+                if (permissions.ContainsKey(section))
+                    continue;
+
+                Permission permission = new Permission(section);
+                permission.SetPermission(administrators, PermissionFlag.ViewModifyDelete);
+                permissions.TryAdd(section, permission);
+            }
         }
 
         private void WriteConfigTo(Stream s)
@@ -568,6 +582,9 @@ namespace DnsServerCore.Auth
             SetPermission(PermissionSection.Administration, adminGroup, PermissionFlag.ViewModifyDelete);
             SetPermission(PermissionSection.Logs, adminGroup, PermissionFlag.ViewModifyDelete);
             SetPermission(PermissionSection.Devices, adminGroup, PermissionFlag.ViewModifyDelete);
+            SetPermission(PermissionSection.Blocking, adminGroup, PermissionFlag.ViewModifyDelete);
+            SetPermission(PermissionSection.Blocking, dnsAdminGroup, PermissionFlag.ViewModifyDelete);
+            SetPermission(PermissionSection.Blocking, everyoneGroup, PermissionFlag.View);
 
             SetPermission(PermissionSection.Zones, dnsAdminGroup, PermissionFlag.ViewModifyDelete);
             SetPermission(PermissionSection.Cache, dnsAdminGroup, PermissionFlag.ViewModifyDelete);

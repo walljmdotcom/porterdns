@@ -332,7 +332,7 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
 
         (await AsAdminAsync(HttpMethod.Put, "permissions/dhcp", Grants("ua-nobody", true, false, false)))
             .Expect(HttpStatusCode.UnprocessableEntity, "validation-failed");
-        (await AsAdminAsync(HttpMethod.Put, "permissions/blocking", new { users = None, groups = None }))
+        (await AsAdminAsync(HttpMethod.Put, "permissions/weather", new { users = None, groups = None }))
             .Expect(HttpStatusCode.NotFound);
     }
 

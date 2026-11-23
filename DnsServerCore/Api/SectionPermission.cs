@@ -47,6 +47,7 @@ internal static class ApiSections
         [
             PermissionSection.Administration,
             PermissionSection.Apps,
+            PermissionSection.Blocking,
             PermissionSection.Cache,
             PermissionSection.Dashboard,
             PermissionSection.Devices,
@@ -63,6 +64,7 @@ internal static class ApiSections
         {
             PermissionSection.Administration => "administration",
             PermissionSection.Apps => "apps",
+            PermissionSection.Blocking => "blocking",
             PermissionSection.Cache => "cache",
             PermissionSection.Dashboard => "dashboard",
             PermissionSection.Devices => "devices",

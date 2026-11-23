@@ -18,7 +18,19 @@ namespace DnsServerCore.Tests.Api;
 public sealed class JsonConventionTests : IClassFixture<RunningWebService>
 {
     private static readonly string[] Sections =
-        ["administration", "apps", "cache", "dashboard", "devices", "dhcp", "dnsClient", "logs", "settings", "zones"];
+    [
+        "administration",
+        "apps",
+        "blocking",
+        "cache",
+        "dashboard",
+        "devices",
+        "dhcp",
+        "dnsClient",
+        "logs",
+        "settings",
+        "zones",
+    ];
 
     private readonly WebServiceHarness _web;
 

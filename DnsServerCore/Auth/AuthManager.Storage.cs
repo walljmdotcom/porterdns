@@ -318,6 +318,9 @@ sealed partial class AuthManager
                 .SetPermission(groups[row.GroupName.ToLowerInvariant()], (PermissionFlag)row.Flags);
         }
 
+        // A porter.db written before a section existed has no row for it.
+        AddSectionsAddedSince(permissions, groups);
+
         ILookup<string, TokenPermissionRow> tokenPermissions =
             stored.TokenPermissions.ToLookup(static row => row.Token);
         ConcurrentDictionary<string, UserSession> sessions = new(1, 10);

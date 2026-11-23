@@ -93,7 +93,7 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
     }
 
     [Theory]
-    [InlineData("""{"name":"x","permissions":{"blocking":{"view":true}}}""", "permissions.blocking")]
+    [InlineData("""{"name":"x","permissions":{"weather":{"view":true}}}""", "permissions.weather")]
     [InlineData("""{"name":"","permissions":{}}""", "name")]
     [InlineData("""{"name":"x"}""", "permissions")]
     [InlineData("""{"name":"x","permissions":{},"expiresAt":"2001-01-01T00:00:00.000Z"}""", "expiresAt")]
