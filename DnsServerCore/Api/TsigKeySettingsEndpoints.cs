@@ -79,7 +79,8 @@ internal sealed class TsigKeySettingsEndpoints
     {
         TsigKeysRequest body = await ApiJson.ReadBodyAsync<TsigKeysRequest>(context.Request, cancellationToken);
 
-        lock (_store.Lock)
+        await _store.Gate.WaitAsync(cancellationToken);
+        try
         {
             FieldErrors errors = new();
             DnsServer server = _store.Server;
@@ -101,7 +102,7 @@ internal sealed class TsigKeySettingsEndpoints
                 return errors.ToProblem();
 
             server.TsigKeys = keys;
-            _store.Saved(context, "TSIG key");
+            await _store.SavedAsync(context, "TSIG key");
             return ApiJson.Ok(new TsigKeysReplacedResponse(Describe(server), generated));
 
             void ReadKey(TsigKeyRequest? key, string at)
@@ -153,6 +154,10 @@ internal sealed class TsigKeySettingsEndpoints
                     generated.Add(new GeneratedSecretResponse(name, made.SharedSecret));
                 }
             }
+        }
+        finally
+        {
+            _store.Gate.Release();
         }
     }
 

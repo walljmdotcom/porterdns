@@ -5,8 +5,8 @@ using System.Text;
 namespace DnsServerCore.Tests;
 
 /// <summary>
-/// A throwaway server config folder. It starts with a log.config that turns logging off, because a
-/// LogManager with no config defaults to writing under /var/log.
+/// A throwaway server config folder. It starts with an upstream log.config that turns logging off, which the first
+/// start imports into porter.db, because a first start with no log.config logs under /var/log.
 /// </summary>
 internal sealed class ConfigFolder : IDisposable
 {

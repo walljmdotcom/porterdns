@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Net;
 using System.Threading;
 using DnsServerCore.Api;
+using DnsServerCore.Settings;
 using TechnitiumLibrary;
 using TechnitiumLibrary.Net;
 
@@ -78,11 +79,24 @@ public sealed partial class DnsWebService
             bool same = string.Equals(path, _webServiceTlsCertificatePath, StringComparison.Ordinal)
                 && (password == _webServiceTlsCertificatePassword) && hadCertificate;
 
-            if ((!same || (oldHttp3 != settings.Http3))
-                && (CertificateFiles.Load(
+            // A new path or password reads the file; the same one loads again from porter.db, so HTTP/3 can change
+            // after the file is gone.
+            string? problem = null;
+            if (!same)
+            {
+                problem = CertificateFiles.Load(
                     _log.ConvertToAbsolutePath(path),
                     () => SetWebServiceTlsCertificate(path, password)
-                ) is string problem))
+                );
+            }
+            else if ((oldHttp3 != settings.Http3) && (_webServiceTlsCertificate is StoredCertificate stored))
+            {
+                problem = CertificateFiles.Open(
+                    () => LoadWebServiceTlsCertificate(stored, password, "porter.db, as read from " + path)
+                );
+            }
+
+            if (problem is not null)
             {
                 _webServiceEnableHttp3 = oldHttp3;
                 return problem;
@@ -113,8 +127,6 @@ public sealed partial class DnsWebService
         bool restart = addressesChanged || (oldHttpPort != settings.HttpPort) || (oldTls != settings.Https)
             || (settings.Https && ((oldTlsPort != settings.HttpsPort) || (oldHttp3 != settings.Http3)
                 || (oldRedirect != settings.RedirectHttp) || (hadCertificate != hasCertificate)));
-
-        SaveConfigFile();
 
         if (restart)
             RestartService(false, true, oldAddresses, oldHttpPort, oldTlsPort);

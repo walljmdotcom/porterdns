@@ -111,7 +111,8 @@ internal sealed partial class ConsoleSettingsEndpoints
             cancellationToken
         );
 
-        lock (_store.Lock)
+        await _store.Gate.WaitAsync(cancellationToken);
+        try
         {
             ConsoleSettings current = _store.Host.ConsoleSettings.Settings;
             FieldErrors errors = new();
@@ -191,8 +192,12 @@ internal sealed partial class ConsoleSettingsEndpoints
                 return errors.ToProblem();
             }
 
-            _store.Logged(context, "Web console");
+            await _store.SavedAsync(context, "Web console");
             return ApiJson.Ok(Describe(_store.Host.ConsoleSettings));
+        }
+        finally
+        {
+            _store.Gate.Release();
         }
     }
 

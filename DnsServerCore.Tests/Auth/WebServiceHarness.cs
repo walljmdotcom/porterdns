@@ -364,7 +364,11 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         _folder.Dispose();
     }
 
-    /// <summary>Writes the config <see cref="StartAsync"/> starts from: loopback ports, plain HTTP, no recursion.</summary>
+    /// <summary>
+    /// Writes the config <see cref="StartAsync"/> starts from: loopback ports, plain HTTP, no recursion. Auth goes
+    /// into porter.db, and the settings into upstream's dns.config and webservice.config, which the first start
+    /// imports.
+    /// </summary>
     internal static async Task WriteConfigAsync(
         ConfigFolder folder,
         int httpPort,
@@ -389,12 +393,29 @@ internal sealed class WebServiceHarness : IAsyncDisposable
             IPEndPoint dnsEndPoint = new(IPAddress.Loopback, dnsPort);
             DnsServer server = new(folder.Path, dohwww, [dnsEndPoint], log, "porter-auth");
             server.Recursion = DnsServerRecursion.Deny;
-            server.SaveConfigFile(immediately: true);
+            await using (FileStream dnsConfig = File.Create(folder.PathOf("dns.config")))
+                server.WriteBackupTo(dnsConfig);
+
             await server.DisposeAsync();
         }
 
-        await using FileStream stream = File.Create(folder.PathOf("webservice.config"));
-        await using BinaryWriter writer = new(stream);
+        WriteWebServiceConfig(folder, httpPort, certificatePath: "", certificatePassword: "", selfSigned: false);
+    }
+
+    /// <summary>
+    /// Writes an upstream webservice.config: loopback on <paramref name="httpPort"/>, plain HTTP, and the certificate
+    /// HTTPS would present, a file or a self-signed one.
+    /// </summary>
+    internal static void WriteWebServiceConfig(
+        ConfigFolder folder,
+        int httpPort,
+        string certificatePath,
+        string certificatePassword,
+        bool selfSigned
+    )
+    {
+        using FileStream stream = File.Create(folder.PathOf("webservice.config"));
+        using BinaryWriter writer = new(stream);
         writer.Write("WC"u8);
         writer.Write((byte)4); // version
         writer.Write(httpPort);
@@ -408,10 +429,10 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         writer.Write(false); // TLS
         writer.Write(false); // HTTP/3
         writer.Write(false); // HTTP to TLS redirect
-        writer.Write(false); // self-signed certificate
+        writer.Write(selfSigned);
         AuthZoneInfo.WriteNetworkACLTo([NetworkAccessControl.Parse("127.0.0.0/8")], writer); // reverse proxies
-        stream.WriteShortString(""); // certificate path
-        stream.WriteShortString(""); // certificate password
+        stream.WriteShortString(certificatePath);
+        stream.WriteShortString(certificatePassword);
         stream.WriteShortString(RealIpHeader);
         stream.WriteShortString("'none'"); // CSP frame ancestors
     }

@@ -10,7 +10,7 @@ using Xunit;
 
 namespace DnsServerCore.Tests.Config;
 
-public sealed class AuthAndWebServiceConfigCompatibilityTests
+public sealed class AuthConfigCompatibilityTests
 {
     /// <summary>
     /// The fixture imported into porter.db and read back matches the fixture read straight from the file, entry for
@@ -169,17 +169,5 @@ public sealed class AuthAndWebServiceConfigCompatibilityTests
         Assert.Contains("auth.config", refused.Message, StringComparison.Ordinal);
         Assert.Empty(await AuthStore.RowsAsync(folder.Path, "SELECT id FROM auth_settings"));
         Assert.Empty(await AuthStore.RowsAsync(folder.Path, "SELECT username FROM auth_users"));
-    }
-
-    [Fact]
-    public async Task WebServiceConfig_SavesTheBytesItLoaded()
-    {
-        using ConfigFolder folder = new();
-        await using DnsWebService webService = new(false, folder.Path);
-
-        using (FileStream fixture = Fixture.Open("webservice.config"))
-            webService.LoadConfig(fixture);
-
-        Assert.Equal(Fixture.Bytes("webservice.config"), File.ReadAllBytes(folder.PathOf("webservice.config")));
     }
 }

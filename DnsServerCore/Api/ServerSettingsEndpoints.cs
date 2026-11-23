@@ -92,7 +92,8 @@ internal sealed class ServerSettingsEndpoints
             cancellationToken
         );
 
-        lock (_store.Lock)
+        await _store.Gate.WaitAsync(cancellationToken);
+        try
         {
             FieldErrors errors = new();
             string serverName = ReadServerName(body.ServerName, errors);
@@ -154,12 +155,16 @@ internal sealed class ServerSettingsEndpoints
             server.NotifyAllowedNetworks = notifyAllowedFrom;
 
             _store.Host.DnsSettingsChanged(nameChanged);
-            _store.Saved(context, "Server");
+            await _store.SavedAsync(context, "Server");
 
             if (listenChanged)
                 _store.Host.RestartDnsService();
 
             return ApiJson.Ok(Describe(server));
+        }
+        finally
+        {
+            _store.Gate.Release();
         }
     }
 

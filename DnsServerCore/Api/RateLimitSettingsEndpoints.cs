@@ -72,7 +72,8 @@ internal sealed class RateLimitSettingsEndpoints
             cancellationToken
         );
 
-        lock (_store.Lock)
+        await _store.Gate.WaitAsync(cancellationToken);
+        try
         {
             FieldErrors errors = new();
             Dictionary<int, (int, int)> ipv4 = ReadLimits(body.Ipv4Limits, "ipv4Limits", 32, errors);
@@ -91,8 +92,12 @@ internal sealed class RateLimitSettingsEndpoints
             server.QpmPrefixLimitsIPv4 = ipv4;
             server.QpmPrefixLimitsIPv6 = ipv6;
 
-            _store.Saved(context, "Rate limiting");
+            await _store.SavedAsync(context, "Rate limiting");
             return ApiJson.Ok(Describe(server));
+        }
+        finally
+        {
+            _store.Gate.Release();
         }
     }
 

@@ -2,7 +2,7 @@
 
 Technitium DNS Server supports environment variables to allow initializing the config when the DNS server starts for the first time. These environment variables are useful for creating docker container and can be used as shown in the [docker-compose.yml](https://github.com/TechnitiumSoftware/DnsServer/blob/master/docker-compose.yml) file.
 
-NOTE! These environment variables are read by the DNS server only when the DNS config file does not exists i.e. when the DNS server starts for the first time.
+NOTE! These environment variables are read by the DNS server only when it starts for the first time: when `porter.db` holds no settings yet and the config folder has no upstream config file for them to come from (`dns.config`, `webservice.config`, or `log.config`, or `auth.config` for the admin password).
 
 The environment variables are described below:
 

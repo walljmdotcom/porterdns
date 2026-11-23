@@ -42,6 +42,8 @@ Ignore everything else, including fixes for bugs PorterDNS doesn't hit.
 
 Auth is kept in `porter.db`, not `auth.config`. A fix to how upstream reads `auth.config` goes into the import and backup-restore readers (`AuthManager.ReadConfigFrom` and the `BinaryReader` constructors in `DnsServerCore/Auth/`), since nothing else reads the file. A fix to how upstream saves auth, or to what a saved session or grant holds, goes into `DnsServerCore/Auth/AuthManager.Storage.cs` and the auth tables, with a new migration when the schema changes. Fixes to sign-in, sessions, and permission checks port as any other server fix.
 
+The server's settings are kept in `porter.db` too, not in `dns.config`, `webservice.config`, or `log.config`, and so are the certificate files those settings name and the self-signed certificate. A fix to how upstream reads one of those files goes into its import and backup-restore reader (`ReadConfigFrom` in `DnsServer`, `DnsWebService`, or `LogManager`), since nothing else reads the files. A fix to what a setting holds, or to its default on a first start, goes into the setting itself as any server fix does, plus its owner's capture and load (`DnsServerCore/Dns/DnsServer.Settings.cs`, `DnsServerCore/DnsWebService.Settings.cs`, or `LogManager`) and the `settings_*` tables, with a new migration when the schema changes. A fix to how a certificate file is opened goes into `DnsServerCore/Settings/StoredCertificate.cs`, which both the console and the encrypted DNS listeners use.
+
 **TechnitiumLibrary.** The vendored copy is kept close to upstream, so a library fix usually applies as its own commit's diff:
 
 ```

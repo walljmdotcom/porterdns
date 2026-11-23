@@ -93,7 +93,8 @@ internal sealed class EncryptedDnsSettingsEndpoints
             cancellationToken
         );
 
-        lock (_store.Lock)
+        await _store.Gate.WaitAsync(cancellationToken);
+        try
         {
             FieldErrors errors = new();
             bool dot = errors.Flag(body.Dot, "dot");
@@ -172,12 +173,16 @@ internal sealed class EncryptedDnsSettingsEndpoints
             server.DnsReverseProxyNetworkACL = trustedProxies;
             server.DnsOverHttpRealIpHeader = realIpHeader;
 
-            _store.Saved(context, "Encrypted DNS");
+            await _store.SavedAsync(context, "Encrypted DNS");
 
             if (restart)
                 _store.Host.RestartDnsService();
 
             return ApiJson.Ok(Describe(server));
+        }
+        finally
+        {
+            _store.Gate.Release();
         }
     }
 

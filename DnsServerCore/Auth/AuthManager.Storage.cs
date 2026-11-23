@@ -416,7 +416,8 @@ sealed partial class AuthManager
     /// </summary>
     private async Task WriteAsync(SqliteConnection connection, CancellationToken cancellationToken)
     {
-        await UseFullSyncAsync(connection, cancellationToken);
+        // A grant or revocation survives a power cut as well as a crash.
+        await DataStore.UseFullSyncAsync(connection, cancellationToken);
         await using SqliteTransaction transaction = connection.BeginTransaction();
 
         await AuthCommands.DeleteUsersAsync(connection, cancellationToken).ExecuteAsync(cancellationToken);
@@ -498,21 +499,6 @@ sealed partial class AuthManager
         }
 
         await transaction.CommitAsync(cancellationToken);
-    }
-
-    /// <summary>
-    /// Makes each commit on the connection wait for the disk, so a grant or revocation survives a power cut as well
-    /// as a crash. Connections open with synchronous NORMAL, whose last commits a power cut can undo.
-    /// </summary>
-    /// <remarks>
-    /// Not a typed command: the generated validator runs each command inside a transaction, where SQLite refuses to
-    /// change this setting.
-    /// </remarks>
-    private static async Task UseFullSyncAsync(SqliteConnection connection, CancellationToken cancellationToken)
-    {
-        await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "PRAGMA synchronous = FULL";
-        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task InsertUserAsync(

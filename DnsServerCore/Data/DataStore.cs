@@ -88,6 +88,21 @@ internal sealed class DataStore
         return new DataStore(porter);
     }
 
+    /// <summary>
+    /// Makes each commit on the connection wait for the disk, so a change a request reported done survives a power
+    /// cut as well as a crash. Connections open with synchronous NORMAL, whose last commits a power cut can undo.
+    /// </summary>
+    /// <remarks>
+    /// Not a typed command: the generated validator runs each command inside a transaction, where SQLite refuses to
+    /// change this setting.
+    /// </remarks>
+    public static async Task UseFullSyncAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        await using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "PRAGMA synchronous = FULL";
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     /// <summary>Applies the database's pending migrations to an open connection with no transaction.</summary>
     public static Task MigrateAsync(
         SqliteConnection connection,

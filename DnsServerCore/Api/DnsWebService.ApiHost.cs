@@ -2,6 +2,7 @@
 
 using System;
 using System.Net;
+using System.Threading.Tasks;
 using DnsServerCore.Api;
 using DnsServerCore.Auth;
 using DnsServerCore.Dhcp;
@@ -55,6 +56,8 @@ public sealed partial class DnsWebService : IApiHost
     void IApiHost.RestartWebService() => RestartService(false, true);
 
     void IApiHost.RestartDnsService() => RestartService(true, false);
+
+    Task IApiHost.SaveSettingsAsync() => SaveSettingsAsync();
 
     void IApiHost.DnsSettingsChanged(bool serverNameChanged)
     {

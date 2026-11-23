@@ -23,6 +23,7 @@ using DnsServerCore.Dns.ResourceRecords;
 using DnsServerCore.Dns.Trees;
 using DnsServerCore.Dns.ZoneManagers;
 using DnsServerCore.Dns.Zones;
+using DnsServerCore.Settings;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -224,7 +225,7 @@ namespace DnsServerCore.Dns
         const int TLS_CERTIFICATE_UPDATE_TIMER_INITIAL_INTERVAL = 60000;
         const int TLS_CERTIFICATE_UPDATE_TIMER_INTERVAL = 60000;
 
-        DateTime _dnsTlsCertificateLastModifiedOn;
+        StoredCertificate _dnsTlsCertificate;
         SslServerAuthenticationOptions _dotSslServerAuthenticationOptions;
         SslServerAuthenticationOptions _doqSslServerAuthenticationOptions;
         SslServerAuthenticationOptions _dohSslServerAuthenticationOptions;
@@ -278,11 +279,6 @@ namespace DnsServerCore.Dns
         readonly ConcurrentDictionary<string, Task<RecursiveResolveResponse>> _resolverTasks = new ConcurrentDictionary<string, Task<RecursiveResolveResponse>>(-1, 1000);
 
         volatile ServiceState _state = ServiceState.Stopped;
-
-        readonly Lock _saveLock = new Lock();
-        bool _pendingSave;
-        readonly Timer _saveTimer;
-        const int SAVE_TIMER_INITIAL_INTERVAL = 5000;
 
         #endregion
 
@@ -341,25 +337,6 @@ namespace DnsServerCore.Dns
                     }
                 });
             }
-
-            _saveTimer = new Timer(delegate (object state)
-            {
-                lock (_saveLock)
-                {
-                    if (_pendingSave)
-                    {
-                        try
-                        {
-                            SaveConfigFileInternal();
-                            _pendingSave = false;
-                        }
-                        catch (Exception ex)
-                        {
-                            _log.Write(ex);
-                        }
-                    }
-                }
-            });
         }
 
         #endregion
@@ -390,27 +367,6 @@ namespace DnsServerCore.Dns
 
             _resolverWorkerPool?.Dispose();
 
-            lock (_saveLock)
-            {
-                _saveTimer?.Dispose();
-
-                if (_pendingSave)
-                {
-                    try
-                    {
-                        SaveConfigFileInternal();
-                    }
-                    catch (Exception ex)
-                    {
-                        _log.Write(ex);
-                    }
-                    finally
-                    {
-                        _pendingSave = false;
-                    }
-                }
-            }
-
             if (_saveCacheToDisk)
             {
                 try
@@ -436,194 +392,138 @@ namespace DnsServerCore.Dns
 
         #region config
 
-        public void LoadConfigFile()
+        /// <summary>Takes the settings a first start with no dns.config uses: defaults and DNS_SERVER_* variables.</summary>
+        internal void ApplyDefaultSettings()
         {
-            string dnsConfigFile = Path.Combine(_configFolder, "dns.config");
+            //general
+            string serverDomain = Environment.GetEnvironmentVariable("DNS_SERVER_DOMAIN");
+            if (!string.IsNullOrEmpty(serverDomain))
+                ServerDomain = serverDomain;
 
-            try
+            string strPreferIPv6 = Environment.GetEnvironmentVariable("DNS_SERVER_PREFER_IPV6");
+            if (!string.IsNullOrEmpty(strPreferIPv6))
+                IPv6Mode = bool.Parse(strPreferIPv6) ? IPv6Mode.Preferred : IPv6Mode.Disabled;
+
+            string strIPv6Mode = Environment.GetEnvironmentVariable("DNS_SERVER_IPV6_MODE");
+            if (!string.IsNullOrEmpty(strIPv6Mode))
+                IPv6Mode = Enum.Parse<IPv6Mode>(strIPv6Mode);
+
+            DnssecValidation = true;
+
+            EnableUdpSocketPool = Environment.OSVersion.Platform == PlatformID.Win32NT;
+
+            //optional protocols
+            EnableEDnsClientSubnetSourceAddress = false;
+
+            string strDnsOverHttp = Environment.GetEnvironmentVariable("DNS_SERVER_OPTIONAL_PROTOCOL_DNS_OVER_HTTP");
+            if (!string.IsNullOrEmpty(strDnsOverHttp))
+                EnableDnsOverHttp = bool.Parse(strDnsOverHttp);
+
+            EnableDnsOverHttpHelpRedirect = true;
+
+            //recursion
+            string strRecursion = Environment.GetEnvironmentVariable("DNS_SERVER_RECURSION");
+            if (!string.IsNullOrEmpty(strRecursion))
+                Recursion = Enum.Parse<DnsServerRecursion>(strRecursion, true);
+            else
+                Recursion = DnsServerRecursion.AllowOnlyForPrivateNetworks; //default for security reasons
+
+            string strRecursionNetworkACL = Environment.GetEnvironmentVariable("DNS_SERVER_RECURSION_NETWORK_ACL");
+            if (!string.IsNullOrEmpty(strRecursionNetworkACL))
             {
-                using (FileStream fS = new FileStream(dnsConfigFile, FileMode.Open, FileAccess.Read))
-                {
-                    ReadConfigFrom(fS);
-                }
-
-                _log.Write("DNS Server config file was loaded: " + dnsConfigFile);
+                RecursionNetworkACL = strRecursionNetworkACL.Split(NetworkAccessControl.Parse, ',');
             }
-            catch (FileNotFoundException)
+            else
             {
-                //general
-                string serverDomain = Environment.GetEnvironmentVariable("DNS_SERVER_DOMAIN");
-                if (!string.IsNullOrEmpty(serverDomain))
-                    ServerDomain = serverDomain;
+                NetworkAddress[] recursionDeniedNetworks = null;
+                NetworkAddress[] recursionAllowedNetworks = null;
 
-                string strPreferIPv6 = Environment.GetEnvironmentVariable("DNS_SERVER_PREFER_IPV6");
-                if (!string.IsNullOrEmpty(strPreferIPv6))
-                    IPv6Mode = bool.Parse(strPreferIPv6) ? IPv6Mode.Preferred : IPv6Mode.Disabled;
+                string strRecursionDeniedNetworks = Environment.GetEnvironmentVariable("DNS_SERVER_RECURSION_DENIED_NETWORKS");
+                if (!string.IsNullOrEmpty(strRecursionDeniedNetworks))
+                    recursionDeniedNetworks = strRecursionDeniedNetworks.Split(NetworkAddress.Parse, ',');
 
-                string strIPv6Mode = Environment.GetEnvironmentVariable("DNS_SERVER_IPV6_MODE");
-                if (!string.IsNullOrEmpty(strIPv6Mode))
-                    IPv6Mode = Enum.Parse<IPv6Mode>(strIPv6Mode);
+                string strRecursionAllowedNetworks = Environment.GetEnvironmentVariable("DNS_SERVER_RECURSION_ALLOWED_NETWORKS");
+                if (!string.IsNullOrEmpty(strRecursionAllowedNetworks))
+                    recursionAllowedNetworks = strRecursionAllowedNetworks.Split(NetworkAddress.Parse, ',');
 
-                DnssecValidation = true;
+                RecursionNetworkACL = AuthZoneInfo.ConvertDenyAllowToACL(recursionDeniedNetworks, recursionAllowedNetworks);
+            }
 
-                EnableUdpSocketPool = Environment.OSVersion.Platform == PlatformID.Win32NT;
+            RandomizeName = false; //default false to allow resolving from bad name servers
+            QnameMinimization = true; //default true to enable privacy feature
+            LocallyServedDnsZones = true; //default true as per RFC 6303
 
-                //optional protocols
-                EnableEDnsClientSubnetSourceAddress = false;
+            //cache
+            _cacheZoneManager.MaximumEntries = 10000;
 
-                string strDnsOverHttp = Environment.GetEnvironmentVariable("DNS_SERVER_OPTIONAL_PROTOCOL_DNS_OVER_HTTP");
-                if (!string.IsNullOrEmpty(strDnsOverHttp))
-                    EnableDnsOverHttp = bool.Parse(strDnsOverHttp);
+            //blocking
+            string strEnableBlocking = Environment.GetEnvironmentVariable("DNS_SERVER_ENABLE_BLOCKING");
+            if (!string.IsNullOrEmpty(strEnableBlocking))
+                EnableBlocking = bool.Parse(strEnableBlocking);
 
-                EnableDnsOverHttpHelpRedirect = true;
+            string strAllowTxtBlockingReport = Environment.GetEnvironmentVariable("DNS_SERVER_ALLOW_TXT_BLOCKING_REPORT");
+            if (!string.IsNullOrEmpty(strAllowTxtBlockingReport))
+                AllowTxtBlockingReport = bool.Parse(strAllowTxtBlockingReport);
 
-                //recursion
-                string strRecursion = Environment.GetEnvironmentVariable("DNS_SERVER_RECURSION");
-                if (!string.IsNullOrEmpty(strRecursion))
-                    Recursion = Enum.Parse<DnsServerRecursion>(strRecursion, true);
+            string strBlockListUrls = Environment.GetEnvironmentVariable("DNS_SERVER_BLOCK_LIST_URLS");
+            if (!string.IsNullOrEmpty(strBlockListUrls))
+                _blockListZoneManager.BlockListUrls = strBlockListUrls.Split(commaSeparator, StringSplitOptions.RemoveEmptyEntries);
+
+            //proxy & forwarders
+            string strForwarders = Environment.GetEnvironmentVariable("DNS_SERVER_FORWARDERS");
+            if (!string.IsNullOrEmpty(strForwarders))
+            {
+                DnsTransportProtocol forwarderProtocol;
+
+                string strForwarderProtocol = Environment.GetEnvironmentVariable("DNS_SERVER_FORWARDER_PROTOCOL");
+                if (string.IsNullOrEmpty(strForwarderProtocol))
+                {
+                    forwarderProtocol = DnsTransportProtocol.Udp;
+                }
                 else
-                    Recursion = DnsServerRecursion.AllowOnlyForPrivateNetworks; //default for security reasons
-
-                string strRecursionNetworkACL = Environment.GetEnvironmentVariable("DNS_SERVER_RECURSION_NETWORK_ACL");
-                if (!string.IsNullOrEmpty(strRecursionNetworkACL))
                 {
-                    RecursionNetworkACL = strRecursionNetworkACL.Split(NetworkAccessControl.Parse, ',');
-                }
-                else
-                {
-                    NetworkAddress[] recursionDeniedNetworks = null;
-                    NetworkAddress[] recursionAllowedNetworks = null;
-
-                    string strRecursionDeniedNetworks = Environment.GetEnvironmentVariable("DNS_SERVER_RECURSION_DENIED_NETWORKS");
-                    if (!string.IsNullOrEmpty(strRecursionDeniedNetworks))
-                        recursionDeniedNetworks = strRecursionDeniedNetworks.Split(NetworkAddress.Parse, ',');
-
-                    string strRecursionAllowedNetworks = Environment.GetEnvironmentVariable("DNS_SERVER_RECURSION_ALLOWED_NETWORKS");
-                    if (!string.IsNullOrEmpty(strRecursionAllowedNetworks))
-                        recursionAllowedNetworks = strRecursionAllowedNetworks.Split(NetworkAddress.Parse, ',');
-
-                    RecursionNetworkACL = AuthZoneInfo.ConvertDenyAllowToACL(recursionDeniedNetworks, recursionAllowedNetworks);
+                    forwarderProtocol = Enum.Parse<DnsTransportProtocol>(strForwarderProtocol, true);
+                    if (forwarderProtocol == DnsTransportProtocol.HttpsJson)
+                        forwarderProtocol = DnsTransportProtocol.Https;
                 }
 
-                RandomizeName = false; //default false to allow resolving from bad name servers
-                QnameMinimization = true; //default true to enable privacy feature
-                LocallyServedDnsZones = true; //default true as per RFC 6303
-
-                //cache
-                _cacheZoneManager.MaximumEntries = 10000;
-
-                //blocking
-                string strEnableBlocking = Environment.GetEnvironmentVariable("DNS_SERVER_ENABLE_BLOCKING");
-                if (!string.IsNullOrEmpty(strEnableBlocking))
-                    EnableBlocking = bool.Parse(strEnableBlocking);
-
-                string strAllowTxtBlockingReport = Environment.GetEnvironmentVariable("DNS_SERVER_ALLOW_TXT_BLOCKING_REPORT");
-                if (!string.IsNullOrEmpty(strAllowTxtBlockingReport))
-                    AllowTxtBlockingReport = bool.Parse(strAllowTxtBlockingReport);
-
-                string strBlockListUrls = Environment.GetEnvironmentVariable("DNS_SERVER_BLOCK_LIST_URLS");
-                if (!string.IsNullOrEmpty(strBlockListUrls))
-                    _blockListZoneManager.BlockListUrls = strBlockListUrls.Split(commaSeparator, StringSplitOptions.RemoveEmptyEntries);
-
-                //proxy & forwarders
-                string strForwarders = Environment.GetEnvironmentVariable("DNS_SERVER_FORWARDERS");
-                if (!string.IsNullOrEmpty(strForwarders))
+                Forwarders = strForwarders.Split(delegate (string value)
                 {
-                    DnsTransportProtocol forwarderProtocol;
+                    NameServerAddress forwarder = NameServerAddress.Parse(value);
 
-                    string strForwarderProtocol = Environment.GetEnvironmentVariable("DNS_SERVER_FORWARDER_PROTOCOL");
-                    if (string.IsNullOrEmpty(strForwarderProtocol))
-                    {
-                        forwarderProtocol = DnsTransportProtocol.Udp;
-                    }
-                    else
-                    {
-                        forwarderProtocol = Enum.Parse<DnsTransportProtocol>(strForwarderProtocol, true);
-                        if (forwarderProtocol == DnsTransportProtocol.HttpsJson)
-                            forwarderProtocol = DnsTransportProtocol.Https;
-                    }
+                    if (forwarder.Protocol != forwarderProtocol)
+                        forwarder = forwarder.Clone(forwarderProtocol);
 
-                    Forwarders = strForwarders.Split(delegate (string value)
-                    {
-                        NameServerAddress forwarder = NameServerAddress.Parse(value);
-
-                        if (forwarder.Protocol != forwarderProtocol)
-                            forwarder = forwarder.Clone(forwarderProtocol);
-
-                        return forwarder;
-                    }, ',');
-                }
-
-                //logging
-                ResolverLogManager = _log;
-
-                string strEnableInMemoryStats = Environment.GetEnvironmentVariable("DNS_SERVER_STATS_ENABLE_IN_MEMORY_STATS");
-                if (!string.IsNullOrEmpty(strEnableInMemoryStats))
-                    _statsManager.EnableInMemoryStats = bool.Parse(strEnableInMemoryStats);
-
-                string strMaxStatFileDays = Environment.GetEnvironmentVariable("DNS_SERVER_STATS_MAX_STAT_FILE_DAYS");
-                if (!string.IsNullOrEmpty(strMaxStatFileDays))
-                    _statsManager.MaxStatFileDays = int.Parse(strMaxStatFileDays);
-                else
-                    _statsManager.MaxStatFileDays = 365;
-
-                lock (_saveLock)
-                {
-                    SaveConfigFileInternal();
-                }
+                    return forwarder;
+                }, ',');
             }
-            catch (Exception ex)
-            {
-                _log.Write("DNS Server encountered an error while loading DNS config file: " + dnsConfigFile, ex);
-                _log.Write("Note: You may try deleting the DNS config file to fix this issue. However, you will lose DNS settings but, other data wont be affected.");
-            }
+
+            //logging
+            ResolverLogManager = _log;
+
+            string strEnableInMemoryStats = Environment.GetEnvironmentVariable("DNS_SERVER_STATS_ENABLE_IN_MEMORY_STATS");
+            if (!string.IsNullOrEmpty(strEnableInMemoryStats))
+                _statsManager.EnableInMemoryStats = bool.Parse(strEnableInMemoryStats);
+
+            string strMaxStatFileDays = Environment.GetEnvironmentVariable("DNS_SERVER_STATS_MAX_STAT_FILE_DAYS");
+            if (!string.IsNullOrEmpty(strMaxStatFileDays))
+                _statsManager.MaxStatFileDays = int.Parse(strMaxStatFileDays);
+            else
+                _statsManager.MaxStatFileDays = 365;
         }
 
-        public void LoadConfig(Stream s)
+        /// <summary>
+        /// Replaces the settings with an upstream dns.config, from a first start's import or a backup, and reads the
+        /// certificate file it names once.
+        /// </summary>
+        internal void ReadConfig(Stream s)
         {
-            lock (_saveLock)
-            {
-                ReadConfigFrom(s);
-
-                //save config file
-                SaveConfigFileInternal();
-                _pendingSave = false;
-            }
+            ReadConfigFrom(s);
+            ReadDnsTlsCertificateFile();
         }
 
-        private void SaveConfigFileInternal()
-        {
-            string tmpConfigFile = Path.Combine(_configFolder, "dns.tmp");
-            string configFile = Path.Combine(_configFolder, "dns.config");
-
-            using (FileStream fS = new FileStream(tmpConfigFile, FileMode.Create, FileAccess.Write))
-            {
-                WriteConfigTo(fS);
-            }
-
-            File.Move(tmpConfigFile, configFile, true);
-
-            _log.Write("DNS Server config file was saved: " + configFile);
-        }
-
-        public void SaveConfigFile(bool immediately = false)
-        {
-            lock (_saveLock)
-            {
-                if (immediately)
-                {
-                    SaveConfigFileInternal();
-                    _pendingSave = false;
-                    return;
-                }
-
-                if (_pendingSave)
-                    return;
-
-                _pendingSave = true;
-                _saveTimer.Change(SAVE_TIMER_INITIAL_INTERVAL, Timeout.Infinite);
-            }
-        }
+        /// <summary>Writes the settings in dns.config's format, for a backup.</summary>
+        internal void WriteBackupTo(Stream s) => WriteConfigTo(s);
 
         private void ReadConfigFrom(Stream s)
         {
@@ -844,26 +744,6 @@ namespace DnsServerCore.Dns
 
             if (_dnsTlsCertificatePath.Length == 0)
                 _dnsTlsCertificatePath = null;
-
-            if (_dnsTlsCertificatePath is null)
-            {
-                StopTlsCertificateUpdateTimer();
-            }
-            else
-            {
-                string dnsTlsCertificateAbsolutePath = _log.ConvertToAbsolutePath(_dnsTlsCertificatePath);
-
-                try
-                {
-                    LoadDnsTlsCertificate(dnsTlsCertificateAbsolutePath, _dnsTlsCertificatePassword);
-                }
-                catch (Exception ex)
-                {
-                    _log.Write("DNS Server encountered an error while loading DNS Server TLS certificate: " + dnsTlsCertificateAbsolutePath, ex);
-                }
-
-                StartTlsCertificateUpdateTimer();
-            }
 
             _dnsOverHttpRealIpHeader = s.ReadShortString();
 
@@ -1348,8 +1228,14 @@ namespace DnsServerCore.Dns
                         {
                             FileInfo fileInfo = new FileInfo(dnsTlsCertificatePath);
 
-                            if (fileInfo.Exists && (fileInfo.LastWriteTimeUtc != _dnsTlsCertificateLastModifiedOn))
-                                LoadDnsTlsCertificate(dnsTlsCertificatePath, _dnsTlsCertificatePassword);
+                            // A renewed file replaces the stored certificate; a missing one leaves it in use.
+                            if (fileInfo.Exists && !(_dnsTlsCertificate?.CameFrom(fileInfo) ?? false))
+                            {
+                                StoredCertificate certificate = StoredCertificate.ReadFile(dnsTlsCertificatePath, DnsTlsCertificateName);
+                                LoadDnsTlsCertificate(certificate, _dnsTlsCertificatePassword, dnsTlsCertificatePath);
+                                _dnsTlsCertificate = certificate;
+                                CertificateChanged?.Invoke();
+                            }
                         }
                         catch (Exception ex)
                         {
@@ -1370,37 +1256,10 @@ namespace DnsServerCore.Dns
             }
         }
 
-        private void LoadDnsTlsCertificate(string tlsCertificatePath, string tlsCertificatePassword)
+        /// <param name="source">Where the certificate came from, for the log.</param>
+        private void LoadDnsTlsCertificate(StoredCertificate certificate, string tlsCertificatePassword, string source)
         {
-            FileInfo fileInfo = new FileInfo(tlsCertificatePath);
-
-            if (!fileInfo.Exists)
-                throw new ArgumentException("DNS Server TLS certificate file does not exists: " + tlsCertificatePath);
-
-            switch (Path.GetExtension(tlsCertificatePath).ToLowerInvariant())
-            {
-                case ".pfx":
-                case ".p12":
-                    break;
-
-                default:
-                    throw new ArgumentException("DNS Server TLS certificate file must be PKCS #12 formatted with .pfx or .p12 extension: " + tlsCertificatePath);
-            }
-
-            X509Certificate2Collection certificateCollection = X509CertificateLoader.LoadPkcs12CollectionFromFile(tlsCertificatePath, tlsCertificatePassword, X509KeyStorageFlags.PersistKeySet);
-            X509Certificate2 serverCertificate = null;
-
-            foreach (X509Certificate2 certificate in certificateCollection)
-            {
-                if (certificate.HasPrivateKey)
-                {
-                    serverCertificate = certificate;
-                    break;
-                }
-            }
-
-            if (serverCertificate is null)
-                throw new ArgumentException("DNS Server TLS certificate file must contain a certificate with private key.");
+            X509Certificate2Collection certificateCollection = certificate.Open(tlsCertificatePassword, DnsTlsCertificateName, out X509Certificate2 serverCertificate);
 
             SslStreamCertificateContext certificateContext = SslStreamCertificateContext.Create(serverCertificate, certificateCollection, false);
 
@@ -1431,9 +1290,61 @@ namespace DnsServerCore.Dns
                 ServerCertificateContext = certificateContext,
             };
 
-            _dnsTlsCertificateLastModifiedOn = fileInfo.LastWriteTimeUtc;
+            _log.Write("DNS Server TLS certificate was loaded: " + source);
+        }
 
-            _log.Write("DNS Server TLS certificate was loaded: " + tlsCertificatePath);
+        /// <summary>
+        /// Reads the file the certificate path names, once, so porter.db can keep what it held. A file that can't be
+        /// read leaves no stored certificate.
+        /// </summary>
+        private void ReadDnsTlsCertificateFile()
+        {
+            _dnsTlsCertificate = null;
+
+            if (_dnsTlsCertificatePath is not null)
+            {
+                string path = _log.ConvertToAbsolutePath(_dnsTlsCertificatePath);
+
+                try
+                {
+                    _dnsTlsCertificate = StoredCertificate.ReadFile(path, DnsTlsCertificateName);
+                }
+                catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+                {
+                    _log.Write("DNS Server encountered an error while reading DNS Server TLS certificate: " + path, ex);
+                }
+            }
+
+            LoadStoredDnsTlsCertificate(_dnsTlsCertificatePath);
+        }
+
+        /// <summary>Loads the stored certificate for the certificate path, and watches the file for a renewal.</summary>
+        /// <param name="source">Where the stored certificate came from, for the log.</param>
+        private void LoadStoredDnsTlsCertificate(string source)
+        {
+            if (_dnsTlsCertificatePath is null)
+            {
+                StopTlsCertificateUpdateTimer();
+                return;
+            }
+
+            if (_dnsTlsCertificate is null)
+            {
+                _log.Write("DNS Server has no stored TLS certificate for '" + _dnsTlsCertificatePath + "', and loads the file once it can be read.");
+            }
+            else
+            {
+                try
+                {
+                    LoadDnsTlsCertificate(_dnsTlsCertificate, _dnsTlsCertificatePassword, source);
+                }
+                catch (Exception ex)
+                {
+                    _log.Write("DNS Server encountered an error while loading DNS Server TLS certificate: " + source, ex);
+                }
+            }
+
+            StartTlsCertificateUpdateTimer();
         }
 
         public void RemoveDnsTlsCertificate()
@@ -1444,6 +1355,7 @@ namespace DnsServerCore.Dns
 
             _dnsTlsCertificatePath = null;
             _dnsTlsCertificatePassword = null;
+            _dnsTlsCertificate = null;
 
             StopTlsCertificateUpdateTimer();
         }
@@ -1461,15 +1373,22 @@ namespace DnsServerCore.Dns
 
             dnsTlsCertificatePath = _log.ConvertToAbsolutePath(dnsTlsCertificatePath);
 
+            // The file is read once here; porter.db keeps what it held, and a start loads it from there.
             if (throwException)
             {
-                LoadDnsTlsCertificate(dnsTlsCertificatePath, dnsTlsCertificatePassword);
+                StoredCertificate certificate = StoredCertificate.ReadFile(dnsTlsCertificatePath, DnsTlsCertificateName);
+                LoadDnsTlsCertificate(certificate, dnsTlsCertificatePassword, dnsTlsCertificatePath);
+                _dnsTlsCertificate = certificate;
             }
             else
             {
+                _dnsTlsCertificate = null;
+
                 try
                 {
-                    LoadDnsTlsCertificate(dnsTlsCertificatePath, dnsTlsCertificatePassword);
+                    StoredCertificate certificate = StoredCertificate.ReadFile(dnsTlsCertificatePath, DnsTlsCertificateName);
+                    LoadDnsTlsCertificate(certificate, dnsTlsCertificatePassword, dnsTlsCertificatePath);
+                    _dnsTlsCertificate = certificate;
                 }
                 catch (Exception ex)
                 {

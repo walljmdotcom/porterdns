@@ -1568,10 +1568,8 @@ namespace DnsServerCore
                         }
 
                         //save config
-                        _dnsWebService.SaveConfigFile();
-                        _dnsWebService._dnsServer.SaveConfigFile();
+                        await _dnsWebService.SaveSettingsAsync();
                         _dnsWebService._dnsServer.BlockListZoneManager.SaveConfigFile();
-                        _dnsWebService._log.SaveConfigFile();
                     }
 
                     _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DNS Settings were updated successfully.");

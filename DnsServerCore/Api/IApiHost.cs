@@ -92,13 +92,19 @@ internal interface IApiHost
     IReadOnlyList<IPEndPoint> WebServiceEndPoints { get; }
 
     /// <summary>
-    /// Applies console settings that were already checked, saves them, and restarts the web service after the
-    /// response when a listener changes, keeping the old addresses answering for the window after a move. A new
-    /// certificate file is loaded first, and a file that doesn't load changes nothing.
+    /// Applies console settings that were already checked, and restarts the web service after the response when a
+    /// listener changes, keeping the old addresses answering for the window after a move. A new certificate file is
+    /// read and loaded first, and a file that doesn't load changes nothing. The caller saves the settings.
     /// </summary>
     /// <param name="certificatePassword">Null keeps the stored password.</param>
     /// <returns>Why the certificate file didn't load, or null.</returns>
     string? ApplyConsoleSettings(ConsoleSettings settings, string? certificatePassword);
+
+    /// <summary>
+    /// Writes every setting, and the certificates Porter keeps, to porter.db before returning, so a change reported
+    /// done survives a restart or a power cut.
+    /// </summary>
+    Task SaveSettingsAsync();
 
     /// <summary>Writes a backup zip of <paramref name="parts"/> to <paramref name="zip"/>.</summary>
     Task BackupAsync(Stream zip, BackupParts parts);

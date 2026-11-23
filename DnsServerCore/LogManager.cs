@@ -17,6 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 */
 
+using DnsServerCore.Settings;
 using Microsoft.AspNetCore.Http;
 using System;
 using System.Globalization;
@@ -77,10 +78,7 @@ namespace DnsServerCore
         const int LOG_CLEANUP_TIMER_INITIAL_INTERVAL = 60 * 1000;
         const int LOG_CLEANUP_TIMER_PERIODIC_INTERVAL = 60 * 60 * 1000;
 
-        readonly Lock _saveLock = new Lock();
-        bool _pendingSave;
-        readonly Timer _saveTimer;
-        const int SAVE_TIMER_INITIAL_INTERVAL = 5000;
+        bool _settingsLoaded;
 
         #endregion
 
@@ -148,26 +146,9 @@ namespace DnsServerCore
                 }
             });
 
-            LoadConfigFile();
-
-            _saveTimer = new Timer(delegate (object state)
-            {
-                lock (_saveLock)
-                {
-                    if (_pendingSave)
-                    {
-                        try
-                        {
-                            SaveConfigFileInternal();
-                            _pendingSave = false;
-                        }
-                        catch (Exception ex)
-                        {
-                            Write(ex);
-                        }
-                    }
-                }
-            });
+            // Until porter.db's settings load, nothing is logged unless a setting is changed by hand.
+            _loggingType = LoggingType.None;
+            _logFolder = "logs";
         }
 
         #endregion
@@ -185,27 +166,6 @@ namespace DnsServerCore
 
             await StopLoggingAsync();
 
-            lock (_saveLock)
-            {
-                _saveTimer?.Dispose();
-
-                if (_pendingSave)
-                {
-                    try
-                    {
-                        SaveConfigFileInternal();
-                    }
-                    catch (Exception ex)
-                    {
-                        Write(ex);
-                    }
-                    finally
-                    {
-                        _pendingSave = false;
-                    }
-                }
-            }
-
             _disposed = true;
             GC.SuppressFinalize(this);
         }
@@ -214,65 +174,26 @@ namespace DnsServerCore
 
         #region config
 
-        private void LoadConfigFile()
+        /// <summary>
+        /// Takes a first start's settings: upstream's log.config when there is one, or the defaults and the
+        /// DNS_SERVER_LOG_* variables when <paramref name="logConfig"/> is null.
+        /// </summary>
+        internal void ImportConfig(Stream logConfig)
         {
-            string logConfigFile = Path.Combine(_configFolder, "log.config");
+            if (logConfig is null)
+                ApplyDefaultSettings();
+            else
+                ReadConfigFrom(logConfig);
 
+            ApplySettings();
+        }
+
+        /// <summary>Replaces the settings with a backup's log.config. A file that doesn't read is written to the console.</summary>
+        internal void RestoreConfig(Stream logConfig)
+        {
             try
             {
-                using (FileStream fS = new FileStream(logConfigFile, FileMode.Open, FileAccess.Read))
-                {
-                    ReadConfigFrom(fS);
-                }
-            }
-            catch (FileNotFoundException)
-            {
-                _loggingType = LoggingType.File;
-
-                string strLogFolder = Environment.GetEnvironmentVariable("DNS_SERVER_LOG_FOLDER_PATH");
-                if (!string.IsNullOrEmpty(strLogFolder))
-                {
-                    LogFolder = strLogFolder;
-                }
-                else
-                {
-                    if (_isPortableApp)
-                    {
-                        _logFolder = "logs";
-                    }
-                    else
-                    {
-                        switch (Environment.OSVersion.Platform)
-                        {
-                            case PlatformID.Win32NT:
-                                _logFolder = Path.Combine(Environment.GetEnvironmentVariable("ProgramData"), "Technitium DNS Server", "logs");
-                                break;
-
-                            case PlatformID.Unix:
-                                _logFolder = "/var/log/technitium/dns";
-                                break;
-
-                            default:
-                                _logFolder = "logs";
-                                break;
-                        }
-                    }
-                }
-
-                string strMaxLogFileDays = Environment.GetEnvironmentVariable("DNS_SERVER_LOG_MAX_LOG_FILE_DAYS");
-                if (!string.IsNullOrEmpty(strMaxLogFileDays))
-                    MaxLogFileDays = int.Parse(strMaxLogFileDays);
-                else
-                    _maxLogFileDays = 365;
-
-                string strUseLocalTime = Environment.GetEnvironmentVariable("DNS_SERVER_LOG_USING_LOCAL_TIME");
-                if (!string.IsNullOrEmpty(strUseLocalTime))
-                    _useLocalTime = bool.Parse(strUseLocalTime);
-
-                lock (_saveLock)
-                {
-                    SaveConfigFileInternal();
-                }
+                ReadConfigFrom(logConfig);
             }
             catch (Exception ex)
             {
@@ -281,60 +202,86 @@ namespace DnsServerCore
                 return;
             }
 
+            ApplySettings();
+        }
+
+        /// <summary>The settings log.config held.</summary>
+        internal ServerLogSettingsRow CaptureSettings() =>
+            new((long)_loggingType, _logFolder, _noStackTrace, _maxLogFileDays, _useLocalTime);
+
+        /// <summary>Replaces the settings with what porter.db holds, as reading log.config would.</summary>
+        /// <exception cref="InvalidDataException">A value is one the log can't take.</exception>
+        internal void LoadSettings(ServerLogSettingsRow settings)
+        {
+            if (settings.LoggingType is < (long)LoggingType.None or > (long)LoggingType.FileAndConsole)
+                throw new InvalidDataException("its logging type " + settings.LoggingType + " isn't one the server knows");
+
+            _loggingType = (LoggingType)settings.LoggingType;
+            _logFolder = settings.Folder;
+            _noStackTrace = settings.NoStackTrace;
+            _maxLogFileDays = checked((int)settings.MaxLogFileDays);
+            _useLocalTime = settings.UseLocalTime;
+
+            ApplySettings();
+        }
+
+        /// <summary>Writes the settings in log.config's format, for a backup.</summary>
+        internal void WriteBackupTo(Stream s) => WriteConfigTo(s);
+
+        /// <summary>Whether porter.db's settings, or a first start's, have been taken since the log was made.</summary>
+        internal bool SettingsLoaded => _settingsLoaded;
+
+        private void ApplySettings()
+        {
+            _settingsLoaded = true;
+
             ApplyMaxLogFileDays();
             ApplyLoggingType();
         }
 
-        public void LoadConfig(Stream s)
+        private void ApplyDefaultSettings()
         {
-            lock (_saveLock)
+            _loggingType = LoggingType.File;
+
+            string strLogFolder = Environment.GetEnvironmentVariable("DNS_SERVER_LOG_FOLDER_PATH");
+            if (!string.IsNullOrEmpty(strLogFolder))
             {
-                try
+                LogFolder = strLogFolder;
+            }
+            else
+            {
+                if (_isPortableApp)
                 {
-                    ReadConfigFrom(s);
+                    _logFolder = "logs";
                 }
-                catch (Exception ex)
+                else
                 {
-                    //log to console since logger failed to load
-                    Console.Write(ex.ToString());
-                    return;
+                    switch (Environment.OSVersion.Platform)
+                    {
+                        case PlatformID.Win32NT:
+                            _logFolder = Path.Combine(Environment.GetEnvironmentVariable("ProgramData"), "Technitium DNS Server", "logs");
+                            break;
+
+                        case PlatformID.Unix:
+                            _logFolder = "/var/log/technitium/dns";
+                            break;
+
+                        default:
+                            _logFolder = "logs";
+                            break;
+                    }
                 }
-
-                //apply config changes
-                ApplyMaxLogFileDays();
-                ApplyLoggingType();
-
-                //save config file
-                SaveConfigFileInternal();
-                _pendingSave = false;
-            }
-        }
-
-        private void SaveConfigFileInternal()
-        {
-            string tmpLogConfigFile = Path.Combine(_configFolder, "log.tmp");
-            string logConfigFile = Path.Combine(_configFolder, "log.config");
-
-            using (FileStream fS = new FileStream(tmpLogConfigFile, FileMode.Create, FileAccess.Write))
-            {
-                WriteConfigTo(fS);
             }
 
-            File.Move(tmpLogConfigFile, logConfigFile, true);
+            string strMaxLogFileDays = Environment.GetEnvironmentVariable("DNS_SERVER_LOG_MAX_LOG_FILE_DAYS");
+            if (!string.IsNullOrEmpty(strMaxLogFileDays))
+                MaxLogFileDays = int.Parse(strMaxLogFileDays);
+            else
+                _maxLogFileDays = 365;
 
-            Write("DNS Server log config file was saved: " + logConfigFile);
-        }
-
-        public void SaveConfigFile()
-        {
-            lock (_saveLock)
-            {
-                if (_pendingSave)
-                    return;
-
-                _pendingSave = true;
-                _saveTimer.Change(SAVE_TIMER_INITIAL_INTERVAL, Timeout.Infinite);
-            }
+            string strUseLocalTime = Environment.GetEnvironmentVariable("DNS_SERVER_LOG_USING_LOCAL_TIME");
+            if (!string.IsNullOrEmpty(strUseLocalTime))
+                _useLocalTime = bool.Parse(strUseLocalTime);
         }
 
         private void ReadConfigFrom(Stream s)

@@ -195,13 +195,17 @@ internal static class ServerRun
         bool clientSubnets
     )
     {
+        // The server imports these upstream files into porter.db at its first start.
         await using LogManager log = new(true, folder);
+        log.ImportConfig(null);
+        await using (FileStream logConfig = File.Create(Path.Combine(folder, "log.config")))
+            log.WriteBackupTo(logConfig);
 
         string dohwww = Path.Combine(folder, "dohwww");
         Directory.CreateDirectory(dohwww);
 
         await using DnsServer server = new(folder, dohwww, [dns], log);
-        server.LoadConfigFile();
+        server.ImportConfig(null);
         server.Forwarders = [new NameServerAddress(upstream, DnsTransportProtocol.Udp)];
         server.DnssecValidation = false;
         if (perCore is { } value)
@@ -228,7 +232,9 @@ internal static class ServerRun
             server.BlockListZoneManager.SaveConfigFile();
         }
 
-        server.SaveConfigFile(immediately: true);
+        await using (FileStream dnsConfig = File.Create(Path.Combine(folder, "dns.config")))
+            server.WriteBackupTo(dnsConfig);
+
         return (server.MaxConcurrentResolutionsPerCore, server.CacheZoneManager.MaximumEntries);
     }
 

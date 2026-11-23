@@ -66,7 +66,8 @@ internal sealed class RecursionSettingsEndpoints
             cancellationToken
         );
 
-        lock (_store.Lock)
+        await _store.Gate.WaitAsync(cancellationToken);
+        try
         {
             FieldErrors errors = new();
             DnsServerRecursion allow = body.Allow switch
@@ -102,8 +103,12 @@ internal sealed class RecursionSettingsEndpoints
             server.ResolverConcurrency = concurrency;
             server.ResolverMaxStackCount = maxStackCount;
 
-            _store.Saved(context, "Recursion");
+            await _store.SavedAsync(context, "Recursion");
             return ApiJson.Ok(Describe(server));
+        }
+        finally
+        {
+            _store.Gate.Release();
         }
     }
 

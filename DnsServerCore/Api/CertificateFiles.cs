@@ -22,11 +22,12 @@ internal static class CertificateFiles
     /// Runs <paramref name="load"/> on the file at <paramref name="absolutePath"/>, or says in our words why it
     /// didn't load. A failed load changes nothing.
     /// </summary>
-    public static string? Load(string absolutePath, Action load)
-    {
-        if (!File.Exists(absolutePath))
-            return "No file is at this path.";
+    public static string? Load(string absolutePath, Action load) =>
+        File.Exists(absolutePath) ? Open(load) : "No file is at this path.";
 
+    /// <summary>Runs <paramref name="load"/>, or says in our words why the certificate didn't load.</summary>
+    public static string? Open(Action load)
+    {
         try
         {
             load();

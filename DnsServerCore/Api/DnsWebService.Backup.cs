@@ -15,19 +15,9 @@ public sealed partial class DnsWebService
     {
         CreatePartFolders();
 
-        // The engine backs up the files, and a change waits a few seconds before it reaches its file.
         bool settings = parts.HasFlag(BackupParts.Settings);
-        if (settings)
-        {
-            _dnsServer.SaveConfigFile(immediately: true);
 
-            lock (_saveLock)
-            {
-                SaveConfigFileInternal();
-                _pendingSave = false;
-            }
-        }
-
+        // The engine backs up the zone files, and a change waits a few seconds before it reaches its file.
         if (parts.HasFlag(BackupParts.Zones))
             _dnsServer.AuthZoneManager.SavePendingZoneFiles();
 

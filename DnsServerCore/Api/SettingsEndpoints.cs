@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using DnsServerCore.Auth;
 using DnsServerCore.Dns;
 using Microsoft.AspNetCore.Builder;
@@ -17,8 +18,8 @@ namespace DnsServerCore.Api;
 
 /// <summary>
 /// The server's settings under /api/v1/settings. Each section is one resource: GET returns it, and PUT replaces it
-/// after checking every field, so a refused PUT changes nothing. A change applies to the running server and is saved
-/// to dns.config, or webservice.config for the console's own. Section: settings, view to read and modify to change.
+/// after checking every field, so a refused PUT changes nothing. A change applies to the running server and is in
+/// porter.db before the response. Section: settings, view to read and modify to change.
 /// </summary>
 internal static class SettingsEndpoints
 {
@@ -49,20 +50,19 @@ internal sealed class SettingsStore
 
     public DnsServer Server => Host.DnsServer;
 
-    /// <summary>Held from validating a PUT through applying it.</summary>
-    public Lock Lock { get; } = new();
+    /// <summary>Held from validating a PUT through saving it, so two changes never interleave.</summary>
+    public SemaphoreSlim Gate { get; } = new(1, 1);
 
     public const string NoQuicMessage = "This system has no QUIC support. On Linux, install libmsquic.";
 
-    /// <summary>Saves dns.config the way other changes do, after a short delay, and logs who changed what.</summary>
-    public void Saved(HttpContext context, string section)
+    /// <summary>Writes the settings to porter.db, then logs who changed what.</summary>
+    public async Task SavedAsync(HttpContext context, string section)
     {
-        Server.SaveConfigFile();
+        await Host.SaveSettingsAsync();
         Logged(context, section);
     }
 
-    /// <summary>Logs who changed a section, for a section saved to a file other than dns.config.</summary>
-    public void Logged(HttpContext context, string section)
+    private void Logged(HttpContext context, string section)
     {
         UserSession caller = ApiCaller.Require(context);
         Host.Log.Write(

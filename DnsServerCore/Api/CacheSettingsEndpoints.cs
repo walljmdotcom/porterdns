@@ -61,7 +61,8 @@ internal sealed class CacheSettingsEndpoints
             cancellationToken
         );
 
-        lock (_store.Lock)
+        await _store.Gate.WaitAsync(cancellationToken);
+        try
         {
             FieldErrors errors = new();
             long maxEntries = errors.Number(body.MaxEntries, "maxEntries", 0, long.MaxValue);
@@ -93,8 +94,12 @@ internal sealed class CacheSettingsEndpoints
             server.ServeStale = serveStale;
             server.EnableCachePrefetch = prefetch;
 
-            _store.Saved(context, "Cache");
+            await _store.SavedAsync(context, "Cache");
             return ApiJson.Ok(Describe(server));
+        }
+        finally
+        {
+            _store.Gate.Release();
         }
     }
 

@@ -24,6 +24,7 @@ using DnsServerCore.Dhcp;
 using DnsServerCore.Dns;
 using DnsServerCore.Dns.Applications;
 using DnsServerCore.Dns.Zones;
+using DnsServerCore.Settings;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -139,15 +140,13 @@ namespace DnsServerCore
         const int TLS_CERTIFICATE_UPDATE_TIMER_INITIAL_INTERVAL = 60000;
         const int TLS_CERTIFICATE_UPDATE_TIMER_INTERVAL = 60000;
 
-        DateTime _webServiceCertificateLastModifiedOn;
+        StoredCertificate _webServiceTlsCertificate;
+        StoredCertificate _selfSignedTlsCertificate;
         SslServerAuthenticationOptions _webServiceSslServerAuthenticationOptions;
 
         bool _ssoEnabled;
 
-        readonly Lock _saveLock = new Lock();
-        bool _pendingSave;
-        readonly Timer _saveTimer;
-        const int SAVE_TIMER_INITIAL_INTERVAL = 5000;
+        SettingsStorage _settings;
 
         bool _isRunning;
 
@@ -184,25 +183,6 @@ namespace DnsServerCore
             _dhcpApi = new WebServiceDhcpApi(this);
             _authApi = new WebServiceAuthApi(this);
             _logsApi = new WebServiceLogsApi(this);
-
-            _saveTimer = new Timer(delegate (object state)
-            {
-                lock (_saveLock)
-                {
-                    if (_pendingSave)
-                    {
-                        try
-                        {
-                            SaveConfigFileInternal();
-                            _pendingSave = false;
-                        }
-                        catch (Exception ex)
-                        {
-                            _log.Write(ex);
-                        }
-                    }
-                }
-            });
         }
 
         #endregion
@@ -218,28 +198,10 @@ namespace DnsServerCore
 
             StopTlsCertificateUpdateTimer();
 
-            lock (_saveLock)
-            {
-                _saveTimer?.Dispose();
-
-                if (_pendingSave)
-                {
-                    try
-                    {
-                        SaveConfigFileInternal();
-                    }
-                    catch (Exception ex)
-                    {
-                        _log.Write(ex);
-                    }
-                    finally
-                    {
-                        _pendingSave = false;
-                    }
-                }
-            }
-
             await StopAsync();
+
+            // A start that failed after the settings opened leaves them open.
+            await DisposeSettingsAsync();
 
             if (_authManager is not null)
                 await _authManager.DisposeAsync();
@@ -259,132 +221,48 @@ namespace DnsServerCore
 
         #region config
 
-        private void LoadConfigFile()
+        /// <summary>Takes the settings a first start with no webservice.config uses: defaults and DNS_SERVER_* variables.</summary>
+        private void ApplyDefaultConsoleSettings()
         {
-            string webServiceConfigFile = Path.Combine(_configFolder, "webservice.config");
+            //web service
+            string strWebServiceLocalAddresses = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_LOCAL_ADDRESSES");
+            if (!string.IsNullOrEmpty(strWebServiceLocalAddresses))
+                _webServiceLocalAddresses = strWebServiceLocalAddresses.Split(IPAddress.Parse, commaSeparator);
 
-            try
-            {
-                using (FileStream fS = new FileStream(webServiceConfigFile, FileMode.Open, FileAccess.Read))
-                {
-                    ReadConfigFrom(fS);
-                }
+            string strWebServiceHttpPort = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_HTTP_PORT");
+            if (!string.IsNullOrEmpty(strWebServiceHttpPort))
+                _webServiceHttpPort = int.Parse(strWebServiceHttpPort);
 
-                _log.Write("Web Service config file was loaded: " + webServiceConfigFile);
-            }
-            catch (FileNotFoundException)
-            {
-                //thrown from inside this catch, so the catch-all below does not add its advice to delete the Web Service config file
-                ThrowIfPreV14DnsConfigFile();
+            string webServiceTlsPort = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_HTTPS_PORT");
+            if (!string.IsNullOrEmpty(webServiceTlsPort))
+                _webServiceTlsPort = int.Parse(webServiceTlsPort);
 
-                //read environment variables and generate new config
-                CreateForwarderZoneToDisableDnssecForNTP();
+            UdpClientConnection.SocketPoolExcludedPorts = [(ushort)_webServiceTlsPort];
 
-                //web service
-                string strWebServiceLocalAddresses = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_LOCAL_ADDRESSES");
-                if (!string.IsNullOrEmpty(strWebServiceLocalAddresses))
-                    _webServiceLocalAddresses = strWebServiceLocalAddresses.Split(IPAddress.Parse, commaSeparator);
+            string webServiceEnableTls = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_ENABLE_HTTPS");
+            if (!string.IsNullOrEmpty(webServiceEnableTls))
+                _webServiceEnableTls = bool.Parse(webServiceEnableTls);
 
-                string strWebServiceHttpPort = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_HTTP_PORT");
-                if (!string.IsNullOrEmpty(strWebServiceHttpPort))
-                    _webServiceHttpPort = int.Parse(strWebServiceHttpPort);
+            string webServiceTlsCertificatePassword = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_TLS_CERTIFICATE_PASSWORD");
+            if (!string.IsNullOrEmpty(webServiceTlsCertificatePassword))
+                _webServiceTlsCertificatePassword = webServiceTlsCertificatePassword;
 
-                string webServiceTlsPort = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_HTTPS_PORT");
-                if (!string.IsNullOrEmpty(webServiceTlsPort))
-                    _webServiceTlsPort = int.Parse(webServiceTlsPort);
+            string webServiceTlsCertificatePath = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_TLS_CERTIFICATE_PATH");
+            if (!string.IsNullOrEmpty(webServiceTlsCertificatePath))
+                _webServiceTlsCertificatePath = webServiceTlsCertificatePath;
 
-                UdpClientConnection.SocketPoolExcludedPorts = [(ushort)_webServiceTlsPort];
+            // The certificates load once the DNS settings have, so a self-signed one is made for the server name.
+            string webServiceUseSelfSignedTlsCertificate = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_USE_SELF_SIGNED_CERT");
+            if (!string.IsNullOrEmpty(webServiceUseSelfSignedTlsCertificate))
+                _webServiceUseSelfSignedTlsCertificate = bool.Parse(webServiceUseSelfSignedTlsCertificate);
 
-                string webServiceEnableTls = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_ENABLE_HTTPS");
-                if (!string.IsNullOrEmpty(webServiceEnableTls))
-                    _webServiceEnableTls = bool.Parse(webServiceEnableTls);
+            string webServiceHttpToTlsRedirect = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_HTTP_TO_TLS_REDIRECT");
+            if (!string.IsNullOrEmpty(webServiceHttpToTlsRedirect))
+                _webServiceHttpToTlsRedirect = bool.Parse(webServiceHttpToTlsRedirect);
 
-                string webServiceTlsCertificatePassword = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_TLS_CERTIFICATE_PASSWORD");
-                if (!string.IsNullOrEmpty(webServiceTlsCertificatePassword))
-                    _webServiceTlsCertificatePassword = webServiceTlsCertificatePassword;
-
-                string webServiceTlsCertificatePath = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_TLS_CERTIFICATE_PATH");
-                if (!string.IsNullOrEmpty(webServiceTlsCertificatePath))
-                {
-                    _webServiceTlsCertificatePath = webServiceTlsCertificatePath;
-
-                    string webServiceTlsCertificateAbsolutePath = _log.ConvertToAbsolutePath(_webServiceTlsCertificatePath);
-
-                    try
-                    {
-                        LoadWebServiceTlsCertificate(webServiceTlsCertificateAbsolutePath, _webServiceTlsCertificatePassword);
-                    }
-                    catch (Exception ex)
-                    {
-                        _log.Write("DNS Server encountered an error while loading Web Service TLS certificate: " + webServiceTlsCertificateAbsolutePath, ex);
-                    }
-
-                    StartTlsCertificateUpdateTimer();
-                }
-
-                string webServiceUseSelfSignedTlsCertificate = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_USE_SELF_SIGNED_CERT");
-                if (!string.IsNullOrEmpty(webServiceUseSelfSignedTlsCertificate))
-                {
-                    _webServiceUseSelfSignedTlsCertificate = bool.Parse(webServiceUseSelfSignedTlsCertificate);
-
-                    if (_webServiceUseSelfSignedTlsCertificate && !File.Exists(Path.Combine(_configFolder, "dns.config")))
-                    {
-                        //read DNS server domain name here to generate self signed cert
-                        string serverDomain = Environment.GetEnvironmentVariable("DNS_SERVER_DOMAIN");
-                        if (!string.IsNullOrEmpty(serverDomain))
-                            _dnsServer.ServerDomain = serverDomain;
-                    }
-
-                    CheckAndLoadSelfSignedCertificate(false, false);
-                }
-
-                string webServiceHttpToTlsRedirect = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_HTTP_TO_TLS_REDIRECT");
-                if (!string.IsNullOrEmpty(webServiceHttpToTlsRedirect))
-                    _webServiceHttpToTlsRedirect = bool.Parse(webServiceHttpToTlsRedirect);
-
-                string webServiceReverseProxyAddresses = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_REVERSE_PROXY_ADDRESSES");
-                if (!string.IsNullOrEmpty(webServiceReverseProxyAddresses))
-                    _webServiceReverseProxyAddresses = webServiceReverseProxyAddresses.Split(NetworkAccessControl.Parse, ',');
-
-                lock (_saveLock)
-                {
-                    SaveConfigFileInternal();
-                }
-            }
-            catch (Exception ex)
-            {
-                _log.Write("DNS Server encountered an error while loading Web Service config file: " + webServiceConfigFile, ex);
-                _log.Write("Note: You may try deleting the Web Service config file to fix this issue. However, you will lose Web Service settings but, other data wont be affected.");
-                throw;
-            }
-        }
-
-        private void ThrowIfPreV14DnsConfigFile()
-        {
-            string dnsConfigFile = Path.Combine(_configFolder, "dns.config");
-            if (!File.Exists(dnsConfigFile))
-                return;
-
-            Span<byte> format = stackalloc byte[2];
-
-            using (FileStream fS = new FileStream(dnsConfigFile, FileMode.Open, FileAccess.Read))
-            {
-                if ((fS.ReadAtLeast(format, format.Length, false) < format.Length) || !format.SequenceEqual("DS"u8))
-                    return;
-            }
-
-            throw new InvalidDataException("The DNS config file '" + dnsConfigFile + "' is in the single-file config format from before Technitium DNS Server v14.0, which this build cannot read. Start a Technitium DNS Server release from v14.0 through v15.6.2 once on this config folder to migrate it, then try again. The file was not changed.");
-        }
-
-        public void LoadConfig(Stream s)
-        {
-            lock (_saveLock)
-            {
-                ReadConfigFrom(s);
-
-                SaveConfigFileInternal();
-                _pendingSave = false;
-            }
+            string webServiceReverseProxyAddresses = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_REVERSE_PROXY_ADDRESSES");
+            if (!string.IsNullOrEmpty(webServiceReverseProxyAddresses))
+                _webServiceReverseProxyAddresses = webServiceReverseProxyAddresses.Split(NetworkAccessControl.Parse, ',');
         }
 
         private void CreateForwarderZoneToDisableDnssecForNTP()
@@ -402,33 +280,6 @@ namespace DnsServerCore
                     _authManager.SetPermission(PermissionSection.Zones, ntpDomain, _authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
                     _authManager.SaveSoon();
                 }
-            }
-        }
-
-        private void SaveConfigFileInternal()
-        {
-            string tmpConfigFile = Path.Combine(_configFolder, "webservice.tmp");
-            string configFile = Path.Combine(_configFolder, "webservice.config");
-
-            using (FileStream fS = new FileStream(tmpConfigFile, FileMode.Create, FileAccess.Write))
-            {
-                WriteConfigTo(fS);
-            }
-
-            File.Move(tmpConfigFile, configFile, true);
-
-            _log.Write("Web Service config file was saved: " + configFile);
-        }
-
-        public void SaveConfigFile()
-        {
-            lock (_saveLock)
-            {
-                if (_pendingSave)
-                    return;
-
-                _pendingSave = true;
-                _saveTimer.Change(SAVE_TIMER_INITIAL_INTERVAL, Timeout.Infinite);
             }
         }
 
@@ -578,28 +429,6 @@ namespace DnsServerCore
             if (_webServiceTlsCertificatePath.Length == 0)
                 _webServiceTlsCertificatePath = null;
 
-            if (_webServiceTlsCertificatePath is null)
-            {
-                StopTlsCertificateUpdateTimer();
-            }
-            else
-            {
-                string webServiceTlsCertificateAbsolutePath = _log.ConvertToAbsolutePath(_webServiceTlsCertificatePath);
-
-                try
-                {
-                    LoadWebServiceTlsCertificate(webServiceTlsCertificateAbsolutePath, _webServiceTlsCertificatePassword);
-                }
-                catch (Exception ex)
-                {
-                    _log.Write("DNS Server encountered an error while loading Web Service TLS certificate: " + webServiceTlsCertificateAbsolutePath, ex);
-                }
-
-                StartTlsCertificateUpdateTimer();
-            }
-
-            CheckAndLoadSelfSignedCertificate(false, false);
-
             _webServiceRealIpHeader = s.ReadShortString();
 
             if (version >= 3)
@@ -674,52 +503,33 @@ namespace DnsServerCore
                     }
                 }
 
+                //porter.db holds the settings and certificates, so the backup gets them in upstream's formats from memory
                 if (webServiceSettings)
                 {
-                    string webServiceConfigFile = Path.Combine(_configFolder, "webservice.config");
-
-                    if (File.Exists(webServiceConfigFile))
-                        backupZip.CreateEntryFromFile(webServiceConfigFile, "webservice.config");
-
-                    //backup web service cert
-                    if (!string.IsNullOrEmpty(_webServiceTlsCertificatePath))
+                    await using (Stream stream = backupZip.CreateEntry("webservice.config").Open())
                     {
-                        string webServiceTlsCertificatePath = _log.ConvertToAbsolutePath(_webServiceTlsCertificatePath);
-
-                        if (File.Exists(webServiceTlsCertificatePath) && webServiceTlsCertificatePath.StartsWith(_configFolder.TrimEnd(['/', '\\']) + Path.DirectorySeparatorChar, Environment.OSVersion.Platform == PlatformID.Win32NT ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                        {
-                            string entryName = _log.ConvertToRelativePath(webServiceTlsCertificatePath).Replace('\\', '/');
-                            backupZip.CreateEntryFromFile(webServiceTlsCertificatePath, entryName);
-                        }
+                        WriteConsoleBackupTo(stream);
                     }
+
+                    await CreateCertificateBackupEntryAsync(backupZip, _webServiceTlsCertificatePath, _webServiceTlsCertificate);
                 }
 
                 if (dnsSettings)
                 {
-                    string dnsConfigFile = Path.Combine(_configFolder, "dns.config");
-
-                    if (File.Exists(dnsConfigFile))
-                        backupZip.CreateEntryFromFile(dnsConfigFile, "dns.config");
-
-                    //backup optional protocols cert
-                    if (!string.IsNullOrEmpty(_dnsServer.DnsTlsCertificatePath))
+                    await using (Stream stream = backupZip.CreateEntry("dns.config").Open())
                     {
-                        string dnsTlsCertificatePath = _log.ConvertToAbsolutePath(_dnsServer.DnsTlsCertificatePath);
-
-                        if (File.Exists(dnsTlsCertificatePath) && dnsTlsCertificatePath.StartsWith(_configFolder.TrimEnd(['/', '\\']) + Path.DirectorySeparatorChar, Environment.OSVersion.Platform == PlatformID.Win32NT ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                        {
-                            string entryName = _log.ConvertToRelativePath(dnsTlsCertificatePath).Replace('\\', '/');
-                            backupZip.CreateEntryFromFile(dnsTlsCertificatePath, entryName);
-                        }
+                        _dnsServer.WriteBackupTo(stream);
                     }
+
+                    await CreateCertificateBackupEntryAsync(backupZip, _dnsServer.DnsTlsCertificatePath, _dnsServer.StoredTlsCertificate);
                 }
 
                 if (logSettings)
                 {
-                    string logConfigFile = Path.Combine(_configFolder, "log.config");
-
-                    if (File.Exists(logConfigFile))
-                        backupZip.CreateEntryFromFile(logConfigFile, "log.config");
+                    await using (Stream stream = backupZip.CreateEntry("log.config").Open())
+                    {
+                        _log.WriteBackupTo(stream);
+                    }
                 }
 
                 if (zones)
@@ -849,7 +659,7 @@ namespace DnsServerCore
                             //dynamically load and apply logger config
                             await using (Stream stream = entry.Open())
                             {
-                                _log.LoadConfig(stream);
+                                _log.RestoreConfig(stream);
                             }
                         }
                     }
@@ -952,7 +762,7 @@ namespace DnsServerCore
                             //dynamically load and apply web service config
                             await using (Stream stream = entry.Open())
                             {
-                                LoadConfig(stream);
+                                RestoreConsoleConfig(stream);
                             }
                         }
                     }
@@ -965,10 +775,13 @@ namespace DnsServerCore
                             //dynamically load and apply DNS settings config
                             await using (Stream stream = entry.Open())
                             {
-                                _dnsServer.LoadConfig(stream);
+                                _dnsServer.ReadConfig(stream);
                             }
                         }
                     }
+
+                    if (webServiceSettings || dnsSettings || logSettings)
+                        await SaveSettingsAsync();
 
                     if (zones)
                     {
@@ -1262,6 +1075,26 @@ namespace DnsServerCore
             return signInChanged;
         }
 
+        /// <summary>
+        /// Adds a stored certificate under the path its setting names, when that path is inside the config folder, as
+        /// upstream's backup added the file.
+        /// </summary>
+        private async Task CreateCertificateBackupEntryAsync(ZipArchive backupZip, string certificatePath, StoredCertificate certificate)
+        {
+            if (string.IsNullOrEmpty(certificatePath) || (certificate is null))
+                return;
+
+            string absolutePath = _log.ConvertToAbsolutePath(certificatePath);
+            if (!absolutePath.StartsWith(_configFolder.TrimEnd(['/', '\\']) + Path.DirectorySeparatorChar, Environment.OSVersion.Platform == PlatformID.Win32NT ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                return;
+
+            string entryName = _log.ConvertToRelativePath(absolutePath).Replace('\\', '/');
+            await using (Stream stream = backupZip.CreateEntry(entryName).Open())
+            {
+                await stream.WriteAsync(certificate.Pkcs12);
+            }
+        }
+
         private static async Task CreateBackupEntryFromSharedFileAsync(ZipArchive backupZip, string sourceFileName, string entryName)
         {
             await using (FileStream fS = new FileStream(sourceFileName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
@@ -1398,10 +1231,7 @@ namespace DnsServerCore
 
                 await StartWebServiceAsync(false);
 
-                lock (_saveLock)
-                {
-                    SaveConfigFileInternal(); //save reverted changes
-                }
+                SaveSettingsSoon(); //save reverted changes
 
                 return;
             }
@@ -2341,9 +2171,13 @@ namespace DnsServerCore
                         {
                             FileInfo fileInfo = new FileInfo(webServiceTlsCertificatePath);
 
-                            if (fileInfo.Exists && (fileInfo.LastWriteTimeUtc != _webServiceCertificateLastModifiedOn))
+                            // A renewed file replaces the stored certificate; a missing one leaves it in use.
+                            if (fileInfo.Exists && !(_webServiceTlsCertificate?.CameFrom(fileInfo) ?? false))
                             {
-                                LoadWebServiceTlsCertificate(webServiceTlsCertificatePath, _webServiceTlsCertificatePassword);
+                                StoredCertificate certificate = StoredCertificate.ReadFile(webServiceTlsCertificatePath, WebServiceTlsCertificateName);
+                                LoadWebServiceTlsCertificate(certificate, _webServiceTlsCertificatePassword, webServiceTlsCertificatePath);
+                                _webServiceTlsCertificate = certificate;
+                                SaveSettingsSoon();
                             }
                         }
                         catch (Exception ex)
@@ -2364,37 +2198,10 @@ namespace DnsServerCore
             }
         }
 
-        private void LoadWebServiceTlsCertificate(string tlsCertificatePath, string tlsCertificatePassword)
+        /// <param name="source">Where the certificate came from, for the log.</param>
+        private void LoadWebServiceTlsCertificate(StoredCertificate certificate, string tlsCertificatePassword, string source)
         {
-            FileInfo fileInfo = new FileInfo(tlsCertificatePath);
-
-            if (!fileInfo.Exists)
-                throw new ArgumentException("Web Service TLS certificate file does not exists: " + tlsCertificatePath);
-
-            switch (Path.GetExtension(tlsCertificatePath).ToLowerInvariant())
-            {
-                case ".pfx":
-                case ".p12":
-                    break;
-
-                default:
-                    throw new ArgumentException("Web Service TLS certificate file must be PKCS #12 formatted with .pfx or .p12 extension: " + tlsCertificatePath);
-            }
-
-            X509Certificate2Collection certificateCollection = X509CertificateLoader.LoadPkcs12CollectionFromFile(tlsCertificatePath, tlsCertificatePassword, X509KeyStorageFlags.PersistKeySet);
-            X509Certificate2 serverCertificate = null;
-
-            foreach (X509Certificate2 certificate in certificateCollection)
-            {
-                if (certificate.HasPrivateKey)
-                {
-                    serverCertificate = certificate;
-                    break;
-                }
-            }
-
-            if (serverCertificate is null)
-                throw new ArgumentException("Web Service TLS certificate file must contain a certificate with private key.");
+            X509Certificate2Collection certificateCollection = certificate.Open(tlsCertificatePassword, WebServiceTlsCertificateName, out X509Certificate2 serverCertificate);
 
             List<SslApplicationProtocol> applicationProtocols = new List<SslApplicationProtocol>();
 
@@ -2412,9 +2219,7 @@ namespace DnsServerCore
                 ServerCertificateContext = SslStreamCertificateContext.Create(serverCertificate, certificateCollection, false)
             };
 
-            _webServiceCertificateLastModifiedOn = fileInfo.LastWriteTimeUtc;
-
-            _log.Write("Web Service TLS certificate was loaded: " + tlsCertificatePath);
+            _log.Write("Web Service TLS certificate was loaded: " + source);
         }
 
         private void RemoveWebServiceTlsCertificate()
@@ -2423,6 +2228,7 @@ namespace DnsServerCore
 
             _webServiceTlsCertificatePath = null;
             _webServiceTlsCertificatePassword = null;
+            _webServiceTlsCertificate = null;
 
             StopTlsCertificateUpdateTimer();
         }
@@ -2440,30 +2246,29 @@ namespace DnsServerCore
 
             webServiceTlsCertificatePath = _log.ConvertToAbsolutePath(webServiceTlsCertificatePath);
 
-            LoadWebServiceTlsCertificate(webServiceTlsCertificatePath, webServiceTlsCertificatePassword);
+            // The file is read once here; porter.db keeps what it held, and a start loads it from there.
+            StoredCertificate certificate = StoredCertificate.ReadFile(webServiceTlsCertificatePath, WebServiceTlsCertificateName);
+            LoadWebServiceTlsCertificate(certificate, webServiceTlsCertificatePassword, webServiceTlsCertificatePath);
 
+            _webServiceTlsCertificate = certificate;
             _webServiceTlsCertificatePath = _log.ConvertToRelativePath(webServiceTlsCertificatePath);
             _webServiceTlsCertificatePassword = webServiceTlsCertificatePassword;
 
             StartTlsCertificateUpdateTimer();
         }
 
-        private void CheckAndLoadSelfSignedCertificate(bool forceGenerateNew, bool throwException)
+        /// <returns>Whether a certificate was made, which porter.db doesn't hold yet.</returns>
+        private bool CheckAndLoadSelfSignedCertificate(bool forceGenerateNew, bool throwException)
         {
-            string selfSignedCertificateFilePath = Path.Combine(_configFolder, "self-signed-cert.pfx");
+            bool made = false;
 
             if (_webServiceUseSelfSignedTlsCertificate)
             {
-                // Making a key is skipped until HTTPS is on, so choosing the option alone writes no certificate.
+                // Making a key is skipped until HTTPS is on, so choosing the option alone makes no certificate.
                 if (!_webServiceEnableTls)
-                    return;
+                    return false;
 
-                string oldSelfSignedCertificateFilePath = Path.Combine(_configFolder, "cert.pfx");
-
-                if (!oldSelfSignedCertificateFilePath.Equals(_log.ConvertToAbsolutePath(_webServiceTlsCertificatePath), Environment.OSVersion.Platform == PlatformID.Win32NT ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) && File.Exists(oldSelfSignedCertificateFilePath) && !File.Exists(selfSignedCertificateFilePath))
-                    File.Move(oldSelfSignedCertificateFilePath, selfSignedCertificateFilePath);
-
-                if (forceGenerateNew || !File.Exists(selfSignedCertificateFilePath))
+                if (forceGenerateNew || (_selfSignedTlsCertificate is null))
                 {
                     RSA rsa = RSA.Create(2048);
                     CertificateRequest req = new CertificateRequest("cn=" + _dnsServer.ServerDomain, rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -2485,27 +2290,28 @@ namespace DnsServerCore
 
                     X509Certificate2 cert = req.CreateSelfSigned(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddYears(5));
 
-                    File.WriteAllBytes(selfSignedCertificateFilePath, cert.Export(X509ContentType.Pkcs12, null as string));
+                    _selfSignedTlsCertificate = new StoredCertificate(cert.Export(X509ContentType.Pkcs12, null as string), null);
+                    made = true;
                 }
 
                 if ((_webServiceSslServerAuthenticationOptions is null) || string.IsNullOrEmpty(_webServiceTlsCertificatePath))
                 {
                     try
                     {
-                        LoadWebServiceTlsCertificate(selfSignedCertificateFilePath, null);
+                        LoadWebServiceTlsCertificate(_selfSignedTlsCertificate, null, "self signed certificate");
 
                         if (!forceGenerateNew)
                         {
                             if (_webServiceSslServerAuthenticationOptions.ServerCertificateContext.TargetCertificate.NotAfter < DateTime.UtcNow.AddYears(1))
                             {
                                 _log.Write("Web Service TLS self signed certificate is nearing expiration and will be regenerated.");
-                                CheckAndLoadSelfSignedCertificate(true, throwException); //force generate new cert
+                                made |= CheckAndLoadSelfSignedCertificate(true, throwException); //force generate new cert
                             }
                         }
                     }
                     catch (Exception ex)
                     {
-                        _log.Write("DNS Server encountered an error while loading self signed Web Service TLS certificate: " + selfSignedCertificateFilePath, ex);
+                        _log.Write("DNS Server encountered an error while loading self signed Web Service TLS certificate.", ex);
 
                         if (throwException)
                             throw;
@@ -2514,8 +2320,10 @@ namespace DnsServerCore
             }
             else
             {
-                File.Delete(selfSignedCertificateFilePath);
+                _selfSignedTlsCertificate = null;
             }
+
+            return made;
         }
 
         #endregion
@@ -2535,9 +2343,6 @@ namespace DnsServerCore
                 // Migrates the databases before anything reads them, and fails the start when a migration fails.
                 DataStore data = await DataStore.OpenAsync(_configFolder, CancellationToken.None);
 
-                // Imports upstream's auth.config the first time, and fails the start on damaged auth data.
-                await _authManager.OpenAsync(data.Porter, CancellationToken.None);
-
                 //init dns server
                 _dnsServer = new DnsServer(_configFolder, Path.Combine(_appFolder, "dohwww"), _log);
 
@@ -2549,11 +2354,16 @@ namespace DnsServerCore
                 if (DhcpNetwork is not null)
                     _dhcpServer.Network = DhcpNetwork;
 
-                //load web service config file
-                LoadConfigFile();
+                // Loads the log, console, and DNS settings, importing upstream's files the first time, and fails the
+                // start on damaged settings. It goes first so everything after logs where the settings say.
+                _settings = new SettingsStorage(_configFolder, _log, _dnsServer, this);
+                await _settings.OpenAsync(data.Porter, CancellationToken.None);
 
-                //load dns config file
-                _dnsServer.LoadConfigFile();
+                // Imports upstream's auth.config the first time, and fails the start on damaged auth data.
+                await _authManager.OpenAsync(data.Porter, CancellationToken.None);
+
+                if (_settings.MadeDefaultConsoleSettings)
+                    CreateForwarderZoneToDisableDnssecForNTP();
 
                 //load all dns applications
                 await _dnsServer.DnsApplicationManager.LoadAllApplicationsAsync();
@@ -2585,6 +2395,11 @@ namespace DnsServerCore
             catch (Exception ex)
             {
                 _log.Write("Failed to start DNS Server (v" + _currentVersion.ToString() + ").", ex);
+
+                // Without its settings the log writes nowhere, so a start that failed before they loaded says why here.
+                if (!_log.SettingsLoaded)
+                    Console.WriteLine("Failed to start DNS Server (v" + _currentVersion.ToString() + "): " + ex);
+
                 throw;
             }
         }
@@ -2600,6 +2415,9 @@ namespace DnsServerCore
                 await StopWebServiceAsync();
 
                 await StopDeviceRegistriesAsync();
+
+                // Writes a change still waiting on the timer, such as a renewed certificate.
+                await DisposeSettingsAsync();
 
                 //stop dhcp
                 _dhcpServer?.Dispose();
