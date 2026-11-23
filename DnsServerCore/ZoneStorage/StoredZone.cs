@@ -63,37 +63,37 @@ internal sealed record StoredZone(
         }
 
         Dictionary<long, List<ZoneAccessRow>> access =
-            await ByZoneAsync(ZoneCommands.SelectZoneAccessAsync(c, ct), static row => row.ZoneId, ct);
+            await RowGroups.ReadAsync(ZoneCommands.SelectZoneAccessAsync(c, ct), static row => row.ZoneId, ct);
         Dictionary<long, List<ZoneTsigKeyRow>> tsigKeys =
-            await ByZoneAsync(ZoneCommands.SelectZoneTransferTsigKeysAsync(c, ct), static row => row.ZoneId, ct);
+            await RowGroups.ReadAsync(ZoneCommands.SelectZoneTransferTsigKeysAsync(c, ct), static row => row.ZoneId, ct);
         Dictionary<long, List<ZoneAddressRow>> notify =
-            await ByZoneAsync(ZoneCommands.SelectZoneNotifyNameServersAsync(c, ct), static row => row.ZoneId, ct);
+            await RowGroups.ReadAsync(ZoneCommands.SelectZoneNotifyNameServersAsync(c, ct), static row => row.ZoneId, ct);
         Dictionary<long, List<ZoneUpdatePolicyRow>> policies =
-            await ByZoneAsync(ZoneCommands.SelectZoneUpdatePoliciesAsync(c, ct), static row => row.ZoneId, ct);
+            await RowGroups.ReadAsync(ZoneCommands.SelectZoneUpdatePoliciesAsync(c, ct), static row => row.ZoneId, ct);
         Dictionary<long, List<ZoneNameServerRow>> primaries =
-            await ByZoneAsync(ZoneCommands.SelectZonePrimaryNameServersAsync(c, ct), static row => row.ZoneId, ct);
+            await RowGroups.ReadAsync(ZoneCommands.SelectZonePrimaryNameServersAsync(c, ct), static row => row.ZoneId, ct);
         Dictionary<long, List<ZoneDnssecKeyRow>> keys =
-            await ByZoneAsync(ZoneCommands.SelectZoneDnssecKeysAsync(c, ct), static row => row.ZoneId, ct);
+            await RowGroups.ReadAsync(ZoneCommands.SelectZoneDnssecKeysAsync(c, ct), static row => row.ZoneId, ct);
         Dictionary<long, List<ZoneRecordRow>> records =
-            await ByZoneAsync(ZoneCommands.SelectZoneRecordsAsync(c, ct), static row => row.ZoneId, ct);
+            await RowGroups.ReadAsync(ZoneCommands.SelectZoneRecordsAsync(c, ct), static row => row.ZoneId, ct);
         Dictionary<long, List<ZoneGlueRow>> glue =
-            await ByZoneAsync(ZoneCommands.SelectZoneRecordGlueAsync(c, ct), static row => row.ZoneId, ct);
+            await RowGroups.ReadAsync(ZoneCommands.SelectZoneRecordGlueAsync(c, ct), static row => row.ZoneId, ct);
         Dictionary<long, List<ZoneHistoryRow>> history =
-            await ByZoneAsync(ZoneCommands.SelectZoneHistoryAsync(c, ct), static row => row.ZoneId, ct);
+            await RowGroups.ReadAsync(ZoneCommands.SelectZoneHistoryAsync(c, ct), static row => row.ZoneId, ct);
 
         return
         [
             .. zones.Select(zone => new StoredZone(
                 zone,
-                Of(access, zone.Id),
-                Of(tsigKeys, zone.Id),
-                Of(notify, zone.Id),
-                Of(policies, zone.Id),
-                Of(primaries, zone.Id),
-                Of(keys, zone.Id),
-                Of(records, zone.Id),
-                Of(glue, zone.Id),
-                Of(history, zone.Id)
+                RowGroups.Of(access, zone.Id),
+                RowGroups.Of(tsigKeys, zone.Id),
+                RowGroups.Of(notify, zone.Id),
+                RowGroups.Of(policies, zone.Id),
+                RowGroups.Of(primaries, zone.Id),
+                RowGroups.Of(keys, zone.Id),
+                RowGroups.Of(records, zone.Id),
+                RowGroups.Of(glue, zone.Id),
+                RowGroups.Of(history, zone.Id)
             )),
         ];
     }
@@ -362,7 +362,7 @@ internal sealed record StoredZone(
 
     private DnsResourceRecord[] ToRecords()
     {
-        Dictionary<long, List<ZoneGlueRow>> glue = GroupedBy(Glue, static row => row.RecordPosition);
+        Dictionary<long, List<ZoneGlueRow>> glue = RowGroups.By(Glue, static row => row.RecordPosition);
         DnsResourceRecord[] records = new DnsResourceRecord[Records.Count];
 
         for (int i = 0; i < records.Length; i++)
@@ -376,7 +376,7 @@ internal sealed record StoredZone(
                 {
                     GlueRecords =
                     [
-                        .. Of(glue, row.Position).Select(
+                        .. RowGroups.Of(glue, row.Position).Select(
                             static g => ToRecord(g.Name, g.Type, g.Class, g.Ttl, g.Rdata)
                         ),
                     ],
@@ -724,32 +724,4 @@ internal sealed record StoredZone(
 
     private static T RequiredEnum<T>(long? value, string what) where T : struct, Enum =>
         StoredSettings.Enum<T>(Required(value, what), what);
-
-    private static Dictionary<long, List<T>> GroupedBy<T>(List<T> rows, Func<T, long> key)
-    {
-        Dictionary<long, List<T>> byKey = [];
-        foreach (T row in rows)
-        {
-            if (!byKey.TryGetValue(key(row), out List<T>? list))
-            {
-                list = [];
-                byKey.Add(key(row), list);
-            }
-
-            list.Add(row);
-        }
-
-        return byKey;
-    }
-
-    /// <summary>Reads every row of a command to a list first, then groups them by zone.</summary>
-    private static async Task<Dictionary<long, List<T>>> ByZoneAsync<T>(
-        IAsyncEnumerable<T> command,
-        Func<T, long> zoneId,
-        CancellationToken cancellationToken
-    ) =>
-        GroupedBy(await command.ToListAsync(cancellationToken), zoneId);
-
-    private static List<T> Of<T>(Dictionary<long, List<T>> rows, long key) =>
-        rows.TryGetValue(key, out List<T>? list) ? list : [];
 }

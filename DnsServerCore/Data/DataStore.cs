@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using JMW.Database.Sqlite.Abstractions;
@@ -45,6 +46,40 @@ internal static class CommandExtensions
         {
         }
     }
+}
+
+/// <summary>Rows grouped by the id of the row that owns them, such as a zone's records by zone.</summary>
+internal static class RowGroups
+{
+    public static Dictionary<long, List<T>> By<T>(List<T> rows, Func<T, long> ownerId)
+    {
+        Dictionary<long, List<T>> byOwner = [];
+        foreach (T row in rows)
+        {
+            long id = ownerId(row);
+            if (!byOwner.TryGetValue(id, out List<T>? list))
+            {
+                list = [];
+                byOwner.Add(id, list);
+            }
+
+            list.Add(row);
+        }
+
+        return byOwner;
+    }
+
+    /// <summary>Reads every row of a command to a list first, then groups them.</summary>
+    public static async Task<Dictionary<long, List<T>>> ReadAsync<T>(
+        IAsyncEnumerable<T> command,
+        Func<T, long> ownerId,
+        CancellationToken cancellationToken
+    ) =>
+        By(await command.ToListAsync(cancellationToken), ownerId);
+
+    /// <summary>The owner's rows, or none.</summary>
+    public static List<T> Of<T>(Dictionary<long, List<T>> groups, long ownerId) =>
+        groups.TryGetValue(ownerId, out List<T>? list) ? list : [];
 }
 
 /// <summary>Turns the server's UTC times into the <see cref="DateTimeOffset"/> the databases store.</summary>
