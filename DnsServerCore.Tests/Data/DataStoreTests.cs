@@ -28,9 +28,9 @@ public sealed class DataStoreTests
         using ConfigFolder folder = new();
         DataStore data = await DataStore.OpenAsync(folder.Path, CancellationToken);
 
-        for (int i = 0; i < 2; i++)
+        foreach (SqliteDataSource database in (SqliteDataSource[])[data.Porter, data.Porter, data.History])
         {
-            await using SqliteConnection connection = await data.Porter.OpenConnectionAsync(CancellationToken);
+            await using SqliteConnection connection = await database.OpenConnectionAsync(CancellationToken);
             Assert.Equal("wal", await ScalarAsync(connection, "PRAGMA journal_mode"));
             Assert.Equal(1L, await ScalarAsync(connection, "PRAGMA foreign_keys"));
             Assert.Equal(5000L, await ScalarAsync(connection, "PRAGMA busy_timeout"));
@@ -38,6 +38,28 @@ public sealed class DataStoreTests
         }
 
         Assert.True(File.Exists(folder.PathOf("porter.db")));
+        Assert.True(File.Exists(folder.PathOf("history.db")));
+    }
+
+    /// <summary>Each database gets its own migrations and none of the other's tables.</summary>
+    [Fact]
+    public async Task HistoryDb_HoldsTheStatistics_AndPorterDbDoesNot()
+    {
+        using ConfigFolder folder = new();
+        DataStore data = await DataStore.OpenAsync(folder.Path, CancellationToken);
+        const string Tables = "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name";
+
+        await using SqliteConnection history = await data.History.OpenConnectionAsync(CancellationToken);
+        string[] historyTables = await QueryNamesAsync(history, Tables);
+        Assert.Contains("stat_periods", historyTables);
+        Assert.DoesNotContain("devices", historyTables);
+        Assert.Equal(
+            ["0001_CreateStatistics.sql"],
+            (await QueryNamesAsync(history, "SELECT scriptname FROM schemaversions ORDER BY scriptname"))[..1]
+        );
+
+        await using SqliteConnection porter = await data.Porter.OpenConnectionAsync(CancellationToken);
+        Assert.DoesNotContain("stat_periods", await QueryNamesAsync(porter, Tables));
     }
 
     [Fact]

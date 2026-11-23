@@ -237,7 +237,7 @@ namespace DnsServerCore
                         break;
 
                     case DashboardStatsType.LastDay:
-                        dashboardStats = _dnsWebService._dnsServer.StatsManager.GetLastDayHourWiseStats(utcFormat);
+                        dashboardStats = await _dnsWebService._dnsServer.StatsManager.GetLastDayHourWiseStatsAsync(utcFormat);
 
                         if (isLanguageEnUs)
                             labelFormat = "MM/DD HH:00";
@@ -247,7 +247,7 @@ namespace DnsServerCore
                         break;
 
                     case DashboardStatsType.LastWeek:
-                        dashboardStats = _dnsWebService._dnsServer.StatsManager.GetLastWeekDayWiseStats(utcFormat);
+                        dashboardStats = await _dnsWebService._dnsServer.StatsManager.GetLastWeekDayWiseStatsAsync(utcFormat);
 
                         if (isLanguageEnUs)
                             labelFormat = "MM/DD";
@@ -257,7 +257,7 @@ namespace DnsServerCore
                         break;
 
                     case DashboardStatsType.LastMonth:
-                        dashboardStats = _dnsWebService._dnsServer.StatsManager.GetLastMonthDayWiseStats(utcFormat);
+                        dashboardStats = await _dnsWebService._dnsServer.StatsManager.GetLastMonthDayWiseStatsAsync(utcFormat);
 
                         if (isLanguageEnUs)
                             labelFormat = "MM/DD";
@@ -268,7 +268,7 @@ namespace DnsServerCore
 
                     case DashboardStatsType.LastYear:
                         labelFormat = "MM/YYYY";
-                        dashboardStats = _dnsWebService._dnsServer.StatsManager.GetLastYearMonthWiseStats(utcFormat);
+                        dashboardStats = await _dnsWebService._dnsServer.StatsManager.GetLastYearMonthWiseStatsAsync(utcFormat);
                         break;
 
                     case DashboardStatsType.Custom:
@@ -276,7 +276,7 @@ namespace DnsServerCore
 
                         if ((Convert.ToInt32(duration.TotalDays) + 1) > 7)
                         {
-                            dashboardStats = _dnsWebService._dnsServer.StatsManager.GetDayWiseStats(startDate, endDate, utcFormat);
+                            dashboardStats = await _dnsWebService._dnsServer.StatsManager.GetDayWiseStatsAsync(startDate, endDate, utcFormat);
 
                             if (isLanguageEnUs)
                                 labelFormat = "MM/DD";
@@ -285,7 +285,7 @@ namespace DnsServerCore
                         }
                         else if ((Convert.ToInt32(duration.TotalHours) + 1) > 3)
                         {
-                            dashboardStats = _dnsWebService._dnsServer.StatsManager.GetHourWiseStats(startDate, endDate, utcFormat);
+                            dashboardStats = await _dnsWebService._dnsServer.StatsManager.GetHourWiseStatsAsync(startDate, endDate, utcFormat);
 
                             if (isLanguageEnUs)
                                 labelFormat = "MM/DD HH:00";
@@ -294,7 +294,7 @@ namespace DnsServerCore
                         }
                         else
                         {
-                            dashboardStats = _dnsWebService._dnsServer.StatsManager.GetMinuteWiseStats(startDate, endDate, utcFormat);
+                            dashboardStats = await _dnsWebService._dnsServer.StatsManager.GetMinuteWiseStatsAsync(startDate, endDate, utcFormat);
 
                             if (isLanguageEnUs)
                                 labelFormat = "MM/DD HH:mm";
@@ -716,30 +716,30 @@ namespace DnsServerCore
                         break;
 
                     case DashboardStatsType.LastDay:
-                        topStatsData = _dnsWebService._dnsServer.StatsManager.GetLastDayTopStats(statsType, limit);
+                        topStatsData = await _dnsWebService._dnsServer.StatsManager.GetLastDayTopStatsAsync(statsType, limit);
                         break;
 
                     case DashboardStatsType.LastWeek:
-                        topStatsData = _dnsWebService._dnsServer.StatsManager.GetLastWeekTopStats(statsType, limit);
+                        topStatsData = await _dnsWebService._dnsServer.StatsManager.GetLastWeekTopStatsAsync(statsType, limit);
                         break;
 
                     case DashboardStatsType.LastMonth:
-                        topStatsData = _dnsWebService._dnsServer.StatsManager.GetLastMonthTopStats(statsType, limit);
+                        topStatsData = await _dnsWebService._dnsServer.StatsManager.GetLastMonthTopStatsAsync(statsType, limit);
                         break;
 
                     case DashboardStatsType.LastYear:
-                        topStatsData = _dnsWebService._dnsServer.StatsManager.GetLastYearTopStats(statsType, limit);
+                        topStatsData = await _dnsWebService._dnsServer.StatsManager.GetLastYearTopStatsAsync(statsType, limit);
                         break;
 
                     case DashboardStatsType.Custom:
                         TimeSpan duration = endDate - startDate;
 
                         if ((Convert.ToInt32(duration.TotalDays) + 1) > 7)
-                            topStatsData = _dnsWebService._dnsServer.StatsManager.GetDayWiseTopStats(startDate, endDate, statsType, limit);
+                            topStatsData = await _dnsWebService._dnsServer.StatsManager.GetDayWiseTopStatsAsync(startDate, endDate, statsType, limit);
                         else if ((Convert.ToInt32(duration.TotalHours) + 1) > 3)
-                            topStatsData = _dnsWebService._dnsServer.StatsManager.GetHourWiseTopStats(startDate, endDate, statsType, limit);
+                            topStatsData = await _dnsWebService._dnsServer.StatsManager.GetHourWiseTopStatsAsync(startDate, endDate, statsType, limit);
                         else
-                            topStatsData = _dnsWebService._dnsServer.StatsManager.GetMinuteWiseTopStats(startDate, endDate, statsType, limit);
+                            topStatsData = await _dnsWebService._dnsServer.StatsManager.GetMinuteWiseTopStatsAsync(startDate, endDate, statsType, limit);
 
                         break;
 

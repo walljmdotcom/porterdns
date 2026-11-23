@@ -15,7 +15,7 @@ PorterDNS is a personal hard fork of [Technitium DNS Server](https://github.com/
 - Only upstream's security fixes are ported, by hand. Nothing else is merged, so the code diverges wherever that helps.
 - The DNS engine stays: the recursive resolver, cache, authoritative zones (primary, secondary, stub, and forwarder), DNSSEC signing and validation, the encrypted DNS transports, and the DHCP server.
 - Removed: the Windows service, tray app, and installer, LDAP sign-in, clustering and catalog zones, secondary forwarder zones, the app store and app auto-update, the server update check, pre-v14 config migration, and 22 of the 27 DNS apps.
-- Data moves from upstream's config files into SQLite. `porter.db` in the config folder holds users, sessions, settings, certificates, zones, DHCP scopes and leases, devices, and the vendor registry. A first start on an upstream config folder imports its files once.
+- Data moves from upstream's config files into SQLite. `porter.db` in the config folder holds users, sessions, settings, certificates, zones, DHCP scopes and leases, devices, and the vendor registry, and `history.db` beside it holds the statistics. A first start on an upstream config folder imports its files once.
 - A new HTTP API under `/api/v1` and a new web console at `/console/` replace upstream's. The console is plain ES modules and hand-written CSS, with no build step and no packages.
 - The DNS protocol library is vendored under `TechnitiumLibrary/` and kept close to upstream, so one solution builds everything.
 - Namespaces, project names, and assembly names are still upstream's. "PorterDNS" is the repo and the branding.
@@ -26,7 +26,7 @@ Work in progress, and not in production yet. [PLAN.md](PLAN.md) has the decision
 
 Built so far: the `/api/v1` API for sign-in, users and permissions, tokens, metrics, zones and records, DNSSEC, DHCP, devices, lookup, and settings, and the console's Users, System, Look up, Settings, and Zones pages.
 
-Still to come: statistics in SQLite, the Clients and DHCP pages, blocking and query logging in the core (they are DNS apps today), per-forwarder settings, and then deleting the old API, the old console, and the DNS app system. Until that last step the old console and API still run beside the new ones.
+Still to come: the Clients and DHCP pages, blocking and query logging in the core (they are DNS apps today), per-forwarder settings, and then deleting the old API, the old console, and the DNS app system. Until that last step the old console and API still run beside the new ones.
 
 ## Build and run
 

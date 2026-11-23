@@ -367,7 +367,11 @@ namespace DnsServerCore.Dns
 
             _dnsApplicationManager?.Dispose();
 
-            _statsManager?.Dispose();
+            if (_statsManager is not null)
+            {
+                await _statsManager.StopAsync();
+                _statsManager.Dispose();
+            }
 
             _resolverWorkerPool?.Dispose();
 

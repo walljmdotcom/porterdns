@@ -92,15 +92,18 @@ internal static class StoredTime
     public static DateTimeOffset? From(DateTime? utc) => utc is DateTime at ? From(at) : null;
 }
 
-/// <summary>porter.db in the config folder, opened and migrated.</summary>
+/// <summary>porter.db and history.db in the config folder, opened and migrated.</summary>
 internal sealed class DataStore
 {
-    private DataStore(SqliteDataSource porter)
+    private DataStore(SqliteDataSource porter, SqliteDataSource history)
     {
         Porter = porter;
+        History = history;
     }
 
     public SqliteDataSource Porter { get; }
+
+    public SqliteDataSource History { get; }
 
     public static string FileName(DatabaseName database) =>
         database switch
@@ -120,7 +123,8 @@ internal sealed class DataStore
     public static async Task<DataStore> OpenAsync(string configFolder, CancellationToken cancellationToken)
     {
         SqliteDataSource porter = await OpenAsync(configFolder, DatabaseName.Porter, cancellationToken);
-        return new DataStore(porter);
+        SqliteDataSource history = await OpenAsync(configFolder, DatabaseName.History, cancellationToken);
+        return new DataStore(porter, history);
     }
 
     /// <summary>
@@ -144,16 +148,17 @@ internal sealed class DataStore
         DatabaseName database,
         CancellationToken cancellationToken
     ) =>
-        database switch
-        {
-            DatabaseName.Porter => DatabaseMigrator.MigrateAsync(
-                connection,
-                typeof(DataStore).Assembly,
-                "Data/Migrations/Porter",
-                cancellationToken
-            ),
-            _ => throw new NotSupportedException(FileName(database) + " has no migrations yet."),
-        };
+        DatabaseMigrator.MigrateAsync(
+            connection,
+            typeof(DataStore).Assembly,
+            database switch
+            {
+                DatabaseName.Porter => "Data/Migrations/Porter",
+                DatabaseName.History => "Data/Migrations/History",
+                _ => throw new ArgumentOutOfRangeException(nameof(database), database, null),
+            },
+            cancellationToken
+        );
 
     private static async Task<SqliteDataSource> OpenAsync(
         string configFolder,

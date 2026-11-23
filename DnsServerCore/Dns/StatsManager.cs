@@ -29,6 +29,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Channels;
+using System.Threading.Tasks;
 using TechnitiumLibrary.IO;
 using TechnitiumLibrary.Net;
 using TechnitiumLibrary.Net.Dns;
@@ -36,7 +37,7 @@ using TechnitiumLibrary.Net.Dns.ResourceRecords;
 
 namespace DnsServerCore.Dns
 {
-    public sealed class StatsManager : IDisposable
+    public sealed partial class StatsManager : IDisposable
     {
         #region variables
 
@@ -73,6 +74,7 @@ namespace DnsServerCore.Dns
         readonly Channel<StatsQueueItem> _channel;
         readonly ChannelWriter<StatsQueueItem> _channelWriter;
         readonly Thread _consumerThread;
+        long _countedUpdates;
 
         readonly Timer _statsCleanupTimer;
         const int STATS_CLEANUP_TIMER_INITIAL_INTERVAL = 60 * 1000;
@@ -90,39 +92,19 @@ namespace DnsServerCore.Dns
             _dnsServer = dnsServer;
             _statsFolder = Path.Combine(dnsServer.ConfigFolder, "stats");
 
-            if (!Directory.Exists(_statsFolder))
-                Directory.CreateDirectory(_statsFolder);
-
             UnboundedChannelOptions options = new UnboundedChannelOptions();
             options.SingleReader = true;
 
             _channel = Channel.CreateUnbounded<StatsQueueItem>(options);
             _channelWriter = _channel.Writer;
 
-            //load stats
-            LoadLastHourStats();
-
-            try
-            {
-                //do first maintenance
-                DoMaintenance();
-            }
-            catch (Exception ex)
-            {
-                _dnsServer.LogManager.Write(ex);
-            }
+            //counters for the minutes ahead; OpenAsync loads the stored stats
+            PrepareCounters(DateTime.UtcNow);
 
             //start periodic maintenance timer
             _maintenanceTimer = new Timer(delegate (object state)
             {
-                try
-                {
-                    DoMaintenance();
-                }
-                catch (Exception ex)
-                {
-                    _dnsServer.LogManager.Write(ex);
-                }
+                RunOnTimer(() => MaintainAsync(DateTime.UtcNow));
             }, null, MAINTENANCE_TIMER_INITIAL_INTERVAL, MAINTENANCE_TIMER_PERIODIC_INTERVAL);
 
             //stats consumer thread
@@ -161,6 +143,8 @@ namespace DnsServerCore.Dns
                             statCounter.Update(query, responseCode, responseType, item._remoteEP.Address, item._protocol, item._rateLimited);
                         }
 
+                        Interlocked.Increment(ref _countedUpdates);
+
                         if ((item._request is null) || (item._response is null))
                             continue; //skip dropped requests for apps to prevent DoS
 
@@ -189,69 +173,7 @@ namespace DnsServerCore.Dns
 
             _statsCleanupTimer = new Timer(delegate (object state)
             {
-                try
-                {
-                    if (_maxStatFileDays < 1)
-                        return;
-
-                    DateTime cutoffDate = DateTime.UtcNow.AddDays(_maxStatFileDays * -1).Date;
-
-                    //delete hourly logs
-                    {
-                        string[] hourlyStatsFiles = Directory.GetFiles(Path.Combine(_dnsServer.ConfigFolder, "stats"), "*.stat", SearchOption.TopDirectoryOnly);
-
-                        foreach (string hourlyStatsFile in hourlyStatsFiles)
-                        {
-                            string hourlyStatsFileName = Path.GetFileNameWithoutExtension(hourlyStatsFile);
-
-                            if (!DateTime.TryParseExact(hourlyStatsFileName, "yyyyMMddHH", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime hourlyStatsFileDate))
-                                continue;
-
-                            if (hourlyStatsFileDate < cutoffDate)
-                            {
-                                try
-                                {
-                                    File.Delete(hourlyStatsFile);
-                                    dnsServer.LogManager.Write("StatsManager cleanup deleted the hourly stats file: " + hourlyStatsFile);
-                                }
-                                catch (Exception ex)
-                                {
-                                    dnsServer.LogManager.Write(ex);
-                                }
-                            }
-                        }
-                    }
-
-                    //delete daily logs
-                    {
-                        string[] dailyStatsFiles = Directory.GetFiles(Path.Combine(_dnsServer.ConfigFolder, "stats"), "*.dstat", SearchOption.TopDirectoryOnly);
-
-                        foreach (string dailyStatsFile in dailyStatsFiles)
-                        {
-                            string dailyStatsFileName = Path.GetFileNameWithoutExtension(dailyStatsFile);
-
-                            if (!DateTime.TryParseExact(dailyStatsFileName, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime dailyStatsFileDate))
-                                continue;
-
-                            if (dailyStatsFileDate < cutoffDate)
-                            {
-                                try
-                                {
-                                    File.Delete(dailyStatsFile);
-                                    dnsServer.LogManager.Write("StatsManager cleanup deleted the daily stats file: " + dailyStatsFile);
-                                }
-                                catch (Exception ex)
-                                {
-                                    dnsServer.LogManager.Write(ex);
-                                }
-                            }
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _dnsServer.LogManager.Write(ex);
-                }
+                RunOnTimer(DeleteOldStatsAsync);
             });
 
             _statsCleanupTimer.Change(STATS_CLEANUP_TIMER_INITIAL_INTERVAL, STATS_CLEANUP_TIMER_PERIODIC_INTERVAL);
@@ -263,6 +185,7 @@ namespace DnsServerCore.Dns
 
         bool _disposed;
 
+        /// <summary>Frees the timers and the queue. <see cref="StopAsync"/> writes the last minutes first.</summary>
         public void Dispose()
         {
             if (_disposed)
@@ -272,8 +195,6 @@ namespace DnsServerCore.Dns
             _statsCleanupTimer?.Dispose();
 
             _channelWriter?.TryComplete();
-
-            DoMaintenance(); //do last maintenance
 
             _disposed = true;
             GC.SuppressFinalize(this);
@@ -348,278 +269,6 @@ namespace DnsServerCore.Dns
             }
         }
 
-        private void LoadLastHourStats()
-        {
-            try
-            {
-                DateTime currentDateTime = DateTime.UtcNow;
-                DateTime lastHourDateTime = currentDateTime.AddMinutes(-60);
-
-                HourlyStats lastHourlyStats = null;
-                DateTime lastHourlyStatsDateTime = new DateTime();
-
-                for (int i = 0; i < 60; i++)
-                {
-                    DateTime lastDateTime = lastHourDateTime.AddMinutes(i);
-
-                    if ((lastHourlyStats == null) || (lastDateTime.Hour != lastHourlyStatsDateTime.Hour))
-                    {
-                        lastHourlyStats = LoadHourlyStats(lastDateTime);
-                        lastHourlyStatsDateTime = lastDateTime;
-                    }
-
-                    _lastHourStatCounters[lastDateTime.Minute] = lastHourlyStats.MinuteStats[lastDateTime.Minute];
-                    _lastHourStatCountersCopy[lastDateTime.Minute] = _lastHourStatCounters[lastDateTime.Minute];
-                }
-            }
-            catch (Exception ex)
-            {
-                _dnsServer.LogManager.Write(ex);
-            }
-        }
-
-        private void DoMaintenance()
-        {
-            //load new stats counter 5 min ahead of current time
-            DateTime currentDateTime = DateTime.UtcNow;
-
-            for (int i = 0; i < 5; i++)
-            {
-                int minute = currentDateTime.AddMinutes(i).Minute;
-
-                StatCounter statCounter = _lastHourStatCounters[minute];
-                if ((statCounter == null) || statCounter.IsLocked)
-                    _lastHourStatCounters[minute] = new StatCounter();
-            }
-
-            //save data upto last 5 mins
-            DateTime last5MinDateTime = currentDateTime.AddMinutes(-5);
-
-            for (int i = 0; i < 5; i++)
-            {
-                DateTime lastDateTime = last5MinDateTime.AddMinutes(i);
-
-                StatCounter lastStatCounter = _lastHourStatCounters[lastDateTime.Minute];
-                if ((lastStatCounter != null) && !lastStatCounter.IsLocked)
-                {
-                    lastStatCounter.Lock();
-
-                    if (!_enableInMemoryStats)
-                    {
-                        //load hourly stats data
-                        HourlyStats hourlyStats = LoadHourlyStats(lastDateTime, truncate: false);
-
-                        //update hourly stats file
-                        hourlyStats.UpdateStat(lastDateTime, lastStatCounter);
-
-                        //save hourly stats
-                        SaveHourlyStats(lastDateTime, hourlyStats);
-                    }
-
-                    //keep copy for api
-                    _lastHourStatCountersCopy[lastDateTime.Minute] = lastStatCounter;
-                }
-            }
-
-            //load previous day stats to auto create daily stats file
-            LoadDailyStats(currentDateTime.AddDays(-1));
-
-            //remove old data from hourly stats cache
-            {
-                DateTime threshold = currentDateTime.AddHours(-24);
-                threshold = new DateTime(threshold.Year, threshold.Month, threshold.Day, threshold.Hour, 0, 0, DateTimeKind.Utc);
-
-                List<DateTime> _keysToRemove = new List<DateTime>();
-
-                foreach (KeyValuePair<DateTime, HourlyStats> item in _hourlyStatsCache)
-                {
-                    if (item.Key < threshold)
-                        _keysToRemove.Add(item.Key);
-                }
-
-                foreach (DateTime key in _keysToRemove)
-                    _hourlyStatsCache.TryRemove(key, out _);
-            }
-
-            //unload minute stats and truncate data from hourly stats cache for data older than last hour
-            {
-                DateTime lastHourThreshold = currentDateTime.AddHours(-1);
-                lastHourThreshold = new DateTime(lastHourThreshold.Year, lastHourThreshold.Month, lastHourThreshold.Day, lastHourThreshold.Hour, 0, 0, DateTimeKind.Utc);
-
-                foreach (KeyValuePair<DateTime, HourlyStats> item in _hourlyStatsCache)
-                {
-                    if (item.Key < lastHourThreshold)
-                    {
-                        item.Value.UnloadMinuteStats();
-                        item.Value.Truncate(STATS_TOP_LIMIT);
-                    }
-                }
-            }
-
-            //remove old data from daily stats cache
-            {
-                DateTime threshold = currentDateTime.AddMonths(-12);
-                threshold = new DateTime(threshold.Year, threshold.Month, 1, 0, 0, 0, DateTimeKind.Utc);
-
-                List<DateTime> _keysToRemove = new List<DateTime>();
-
-                foreach (KeyValuePair<DateTime, StatCounter> item in _dailyStatsCache)
-                {
-                    if (item.Key < threshold)
-                        _keysToRemove.Add(item.Key);
-                }
-
-                foreach (DateTime key in _keysToRemove)
-                    _dailyStatsCache.TryRemove(key, out _);
-            }
-        }
-
-        private HourlyStats LoadHourlyStats(DateTime dateTime, bool forceReload = false, bool ifNotExistsReturnEmptyHourlyStats = false, bool truncate = true)
-        {
-            if (_enableInMemoryStats)
-                return HourlyStats.Empty;
-
-            DateTime hourlyDateTime = new DateTime(dateTime.Year, dateTime.Month, dateTime.Day, dateTime.Hour, 0, 0, 0, DateTimeKind.Utc);
-
-            if (forceReload || !_hourlyStatsCache.TryGetValue(hourlyDateTime, out HourlyStats hourlyStats) || (hourlyStats.Truncated && !truncate) || ReferenceEquals(hourlyStats, HourlyStats.Empty))
-            {
-                string hourlyStatsFile = Path.Combine(_statsFolder, dateTime.ToString("yyyyMMddHH", CultureInfo.InvariantCulture) + ".stat");
-
-                if (File.Exists(hourlyStatsFile))
-                {
-                    try
-                    {
-                        using (FileStream fS = new FileStream(hourlyStatsFile, FileMode.Open, FileAccess.Read))
-                        {
-                            hourlyStats = new HourlyStats(new BinaryReader(fS));
-                        }
-
-                        if (truncate)
-                            hourlyStats.Truncate(STATS_TOP_LIMIT);
-                    }
-                    catch (Exception ex)
-                    {
-                        _dnsServer.LogManager.Write(ex);
-
-                        if (ifNotExistsReturnEmptyHourlyStats)
-                            hourlyStats = HourlyStats.Empty;
-                        else
-                            hourlyStats = new HourlyStats();
-                    }
-                }
-                else
-                {
-                    if (ifNotExistsReturnEmptyHourlyStats)
-                        hourlyStats = HourlyStats.Empty;
-                    else
-                        hourlyStats = new HourlyStats();
-                }
-
-                _hourlyStatsCache[hourlyDateTime] = hourlyStats;
-            }
-
-            return hourlyStats;
-        }
-
-        private StatCounter LoadDailyStats(DateTime dateTime)
-        {
-            if (_enableInMemoryStats)
-                return StatCounter.Empty;
-
-            DateTime dailyDateTime = new DateTime(dateTime.Year, dateTime.Month, dateTime.Day, 0, 0, 0, 0, DateTimeKind.Utc);
-
-            if (!_dailyStatsCache.TryGetValue(dailyDateTime, out StatCounter dailyStats))
-            {
-                string dailyStatsFile = Path.Combine(_statsFolder, dateTime.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".dstat");
-
-                if (File.Exists(dailyStatsFile))
-                {
-                    try
-                    {
-                        using (FileStream fS = new FileStream(dailyStatsFile, FileMode.Open, FileAccess.Read))
-                        {
-                            dailyStats = new StatCounter(new BinaryReader(fS));
-                        }
-
-                        //check if existing file could be truncated to avoid loading unnecessary data in memory
-                        if (dailyStats.Truncate(STATS_TOP_LIMIT))
-                        {
-                            SaveDailyStats(dailyDateTime, dailyStats); //save truncated file
-                            GC.Collect(2, GCCollectionMode.Optimized, true); //do GC collection to remove truncated data from memory, which can be huge
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _dnsServer.LogManager.Write(ex);
-                    }
-                }
-
-                if (dailyStats is null)
-                {
-                    dailyStats = new StatCounter();
-                    dailyStats.Lock();
-
-                    for (int hour = 0; hour < 24; hour++) //hours
-                    {
-                        HourlyStats hourlyStats = LoadHourlyStats(dailyDateTime.AddHours(hour), ifNotExistsReturnEmptyHourlyStats: true, truncate: false);
-                        dailyStats.Merge(hourlyStats.HourStat);
-                    }
-
-                    if (dailyStats.TotalQueries > 0)
-                    {
-                        _ = dailyStats.Truncate(STATS_TOP_LIMIT);
-                        SaveDailyStats(dailyDateTime, dailyStats);
-                        GC.Collect(2, GCCollectionMode.Optimized, true); //do GC collection to remove hourly data from memory, which can be huge
-                    }
-                }
-
-                if (!_dailyStatsCache.TryAdd(dailyDateTime, dailyStats))
-                {
-                    if (!_dailyStatsCache.TryGetValue(dailyDateTime, out dailyStats))
-                        throw new DnsServerException("Unable to load daily stats.");
-                }
-            }
-
-            return dailyStats;
-        }
-
-        private void SaveHourlyStats(DateTime dateTime, HourlyStats hourlyStats)
-        {
-            if (hourlyStats.Truncated)
-                throw new InvalidOperationException();
-
-            string hourlyStatsFile = Path.Combine(_statsFolder, dateTime.ToString("yyyyMMddHH", CultureInfo.InvariantCulture) + ".stat");
-
-            try
-            {
-                using (FileStream fS = new FileStream(hourlyStatsFile, FileMode.Create, FileAccess.Write))
-                {
-                    hourlyStats.WriteTo(new BinaryWriter(fS));
-                }
-            }
-            catch (Exception ex)
-            {
-                _dnsServer.LogManager.Write(ex);
-            }
-        }
-
-        private void SaveDailyStats(DateTime dateTime, StatCounter dailyStats)
-        {
-            string dailyStatsFile = Path.Combine(_statsFolder, dateTime.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".dstat");
-
-            try
-            {
-                using (FileStream fS = new FileStream(dailyStatsFile, FileMode.Create, FileAccess.Write))
-                {
-                    dailyStats.WriteTo(new BinaryWriter(fS));
-                }
-            }
-            catch (Exception ex)
-            {
-                _dnsServer.LogManager.Write(ex);
-            }
-        }
-
         private void Flush()
         {
             //clear in memory stats
@@ -633,27 +282,6 @@ namespace DnsServerCore.Dns
         #endregion
 
         #region public
-
-        public void ReloadStats()
-        {
-            Flush();
-            LoadLastHourStats();
-        }
-
-        public void DeleteAllStats()
-        {
-            foreach (string hourlyStatsFile in Directory.GetFiles(Path.Combine(_dnsServer.ConfigFolder, "stats"), "*.stat", SearchOption.TopDirectoryOnly))
-            {
-                File.Delete(hourlyStatsFile);
-            }
-
-            foreach (string dailyStatsFile in Directory.GetFiles(Path.Combine(_dnsServer.ConfigFolder, "stats"), "*.dstat", SearchOption.TopDirectoryOnly))
-            {
-                File.Delete(dailyStatsFile);
-            }
-
-            Flush();
-        }
 
         public void QueueUpdate(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, DnsDatagram response, bool rateLimited)
         {
@@ -794,22 +422,7 @@ namespace DnsServerCore.Dns
             };
         }
 
-        public DashboardStats GetLastDayHourWiseStats(bool utcFormat)
-        {
-            return GetHourWiseStats(DateTime.UtcNow.AddHours(-24), 24, utcFormat);
-        }
-
-        public DashboardStats GetLastWeekDayWiseStats(bool utcFormat)
-        {
-            return GetDayWiseStats(DateTime.UtcNow.AddDays(-7).Date, 7, utcFormat);
-        }
-
-        public DashboardStats GetLastMonthDayWiseStats(bool utcFormat)
-        {
-            return GetDayWiseStats(DateTime.UtcNow.AddDays(-31).Date, 31, utcFormat);
-        }
-
-        public DashboardStats GetLastYearMonthWiseStats(bool utcFormat)
+        private async Task<DashboardStats> LastYearMonthWiseStatsAsync(bool utcFormat)
         {
             StatCounter totalStatCounter = new StatCounter();
             totalStatCounter.Lock();
@@ -852,7 +465,7 @@ namespace DnsServerCore.Dns
 
                 for (int day = 0; day < days; day++) //days
                 {
-                    StatCounter dailyStatCounter = LoadDailyStats(lastMonthDateTime.AddDays(day));
+                    StatCounter dailyStatCounter = await LoadDailyStatsAsync(lastMonthDateTime.AddDays(day));
                     monthlyStatCounter.Merge(dailyStatCounter, true);
                 }
 
@@ -950,12 +563,7 @@ namespace DnsServerCore.Dns
             };
         }
 
-        public DashboardStats GetMinuteWiseStats(DateTime startDate, DateTime endDate, bool utcFormat)
-        {
-            return GetMinuteWiseStats(startDate, Convert.ToInt32((endDate - startDate).TotalMinutes) + 1, utcFormat);
-        }
-
-        public DashboardStats GetMinuteWiseStats(DateTime startDate, int minutes, bool utcFormat)
+        private async Task<DashboardStats> MinuteWiseStatsAsync(DateTime startDate, int minutes, bool utcFormat)
         {
             startDate = startDate.AddMinutes(-1);
 
@@ -982,9 +590,9 @@ namespace DnsServerCore.Dns
             {
                 DateTime lastDateTime = startDate.AddMinutes(minute);
 
-                HourlyStats hourlyStats = LoadHourlyStats(lastDateTime, ifNotExistsReturnEmptyHourlyStats: true);
+                HourlyStats hourlyStats = await LoadHourlyStatsAsync(lastDateTime, ifNotExistsReturnEmptyHourlyStats: true);
                 if (hourlyStats.MinuteStats is null)
-                    hourlyStats = LoadHourlyStats(lastDateTime, forceReload: true);
+                    hourlyStats = await LoadHourlyStatsAsync(lastDateTime, forceReload: true);
 
                 StatCounter minuteStatCounter = hourlyStats.MinuteStats[lastDateTime.Minute];
 
@@ -1091,12 +699,7 @@ namespace DnsServerCore.Dns
             };
         }
 
-        public DashboardStats GetHourWiseStats(DateTime startDate, DateTime endDate, bool utcFormat)
-        {
-            return GetHourWiseStats(startDate, Convert.ToInt32((endDate - startDate).TotalHours) + 1, utcFormat);
-        }
-
-        public DashboardStats GetHourWiseStats(DateTime startDate, int hours, bool utcFormat)
+        private async Task<DashboardStats> HourWiseStatsAsync(DateTime startDate, int hours, bool utcFormat)
         {
             startDate = new DateTime(startDate.Year, startDate.Month, startDate.Day, startDate.Hour, 0, 0, 0, DateTimeKind.Utc);
 
@@ -1131,7 +734,7 @@ namespace DnsServerCore.Dns
 
                 labels[hour] = label;
 
-                HourlyStats hourlyStats = LoadHourlyStats(lastDateTime, ifNotExistsReturnEmptyHourlyStats: true);
+                HourlyStats hourlyStats = await LoadHourlyStatsAsync(lastDateTime, ifNotExistsReturnEmptyHourlyStats: true);
                 StatCounter hourlyStatCounter = hourlyStats.HourStat;
 
                 totalStatCounter.Merge(hourlyStatCounter);
@@ -1228,12 +831,7 @@ namespace DnsServerCore.Dns
             };
         }
 
-        public DashboardStats GetDayWiseStats(DateTime startDate, DateTime endDate, bool utcFormat)
-        {
-            return GetDayWiseStats(startDate, Convert.ToInt32((endDate - startDate).TotalDays) + 1, utcFormat);
-        }
-
-        public DashboardStats GetDayWiseStats(DateTime startDate, int days, bool utcFormat)
+        private async Task<DashboardStats> DayWiseStatsAsync(DateTime startDate, int days, bool utcFormat)
         {
             StatCounter totalStatCounter = new StatCounter();
             totalStatCounter.Lock();
@@ -1266,7 +864,7 @@ namespace DnsServerCore.Dns
 
                 labels[day] = label;
 
-                StatCounter dailyStatCounter = LoadDailyStats(lastDayDateTime);
+                StatCounter dailyStatCounter = await LoadDailyStatsAsync(lastDayDateTime);
                 totalStatCounter.Merge(dailyStatCounter, true);
 
                 totalQueriesPerInterval[day] = dailyStatCounter.TotalQueries;
@@ -1403,22 +1001,7 @@ namespace DnsServerCore.Dns
             }
         }
 
-        public DashboardStats GetLastDayTopStats(DashboardTopStatsType type, int limit)
-        {
-            return GetHourWiseTopStats(DateTime.UtcNow.AddHours(-24), 24, type, limit);
-        }
-
-        public DashboardStats GetLastWeekTopStats(DashboardTopStatsType type, int limit)
-        {
-            return GetDayWiseTopStats(DateTime.UtcNow.AddDays(-7).Date, 7, type, limit);
-        }
-
-        public DashboardStats GetLastMonthTopStats(DashboardTopStatsType type, int limit)
-        {
-            return GetDayWiseTopStats(DateTime.UtcNow.AddDays(-31).Date, 31, type, limit);
-        }
-
-        public DashboardStats GetLastYearTopStats(DashboardTopStatsType type, int limit)
+        private async Task<DashboardStats> LastYearTopStatsAsync(DashboardTopStatsType type, int limit)
         {
             StatCounter totalStatCounter = new StatCounter();
             totalStatCounter.Lock();
@@ -1437,7 +1020,7 @@ namespace DnsServerCore.Dns
 
                 for (int day = 0; day < days; day++) //days
                 {
-                    StatCounter dailyStatCounter = LoadDailyStats(lastMonthDateTime.AddDays(day));
+                    StatCounter dailyStatCounter = await LoadDailyStatsAsync(lastMonthDateTime.AddDays(day));
                     monthlyStatCounter.Merge(dailyStatCounter, true);
                 }
 
@@ -1469,12 +1052,7 @@ namespace DnsServerCore.Dns
             }
         }
 
-        public DashboardStats GetMinuteWiseTopStats(DateTime startDate, DateTime endDate, DashboardTopStatsType type, int limit)
-        {
-            return GetMinuteWiseTopStats(startDate, Convert.ToInt32((endDate - startDate).TotalMinutes) + 1, type, limit);
-        }
-
-        public DashboardStats GetMinuteWiseTopStats(DateTime startDate, int minutes, DashboardTopStatsType type, int limit)
+        private async Task<DashboardStats> MinuteWiseTopStatsAsync(DateTime startDate, int minutes, DashboardTopStatsType type, int limit)
         {
             startDate = startDate.AddMinutes(-1);
 
@@ -1485,9 +1063,9 @@ namespace DnsServerCore.Dns
             {
                 DateTime lastDateTime = startDate.AddMinutes(minute);
 
-                HourlyStats hourlyStats = LoadHourlyStats(lastDateTime, ifNotExistsReturnEmptyHourlyStats: true);
+                HourlyStats hourlyStats = await LoadHourlyStatsAsync(lastDateTime, ifNotExistsReturnEmptyHourlyStats: true);
                 if (hourlyStats.MinuteStats is null)
-                    hourlyStats = LoadHourlyStats(lastDateTime, forceReload: true);
+                    hourlyStats = await LoadHourlyStatsAsync(lastDateTime, forceReload: true);
 
                 StatCounter minuteStatCounter = hourlyStats.MinuteStats[lastDateTime.Minute];
 
@@ -1519,12 +1097,7 @@ namespace DnsServerCore.Dns
             }
         }
 
-        public DashboardStats GetHourWiseTopStats(DateTime startDate, DateTime endDate, DashboardTopStatsType type, int limit)
-        {
-            return GetHourWiseTopStats(startDate, Convert.ToInt32((endDate - startDate).TotalHours) + 1, type, limit);
-        }
-
-        public DashboardStats GetHourWiseTopStats(DateTime startDate, int hours, DashboardTopStatsType type, int limit)
+        private async Task<DashboardStats> HourWiseTopStatsAsync(DateTime startDate, int hours, DashboardTopStatsType type, int limit)
         {
             startDate = new DateTime(startDate.Year, startDate.Month, startDate.Day, startDate.Hour, 0, 0, 0, DateTimeKind.Utc);
 
@@ -1535,7 +1108,7 @@ namespace DnsServerCore.Dns
             {
                 DateTime lastDateTime = startDate.AddHours(hour);
 
-                HourlyStats hourlyStats = LoadHourlyStats(lastDateTime, ifNotExistsReturnEmptyHourlyStats: true);
+                HourlyStats hourlyStats = await LoadHourlyStatsAsync(lastDateTime, ifNotExistsReturnEmptyHourlyStats: true);
                 StatCounter hourlyStatCounter = hourlyStats.HourStat;
 
                 totalStatCounter.Merge(hourlyStatCounter);
@@ -1566,12 +1139,7 @@ namespace DnsServerCore.Dns
             }
         }
 
-        public DashboardStats GetDayWiseTopStats(DateTime startDate, DateTime endDate, DashboardTopStatsType type, int limit)
-        {
-            return GetDayWiseTopStats(startDate, Convert.ToInt32((endDate - startDate).TotalDays) + 1, type, limit);
-        }
-
-        public DashboardStats GetDayWiseTopStats(DateTime startDate, int days, DashboardTopStatsType type, int limit)
+        private async Task<DashboardStats> DayWiseTopStatsAsync(DateTime startDate, int days, DashboardTopStatsType type, int limit)
         {
             StatCounter totalStatCounter = new StatCounter();
             totalStatCounter.Lock();
@@ -1580,7 +1148,7 @@ namespace DnsServerCore.Dns
             {
                 DateTime lastDayDateTime = startDate.AddDays(day);
 
-                StatCounter dailyStatCounter = LoadDailyStats(lastDayDateTime);
+                StatCounter dailyStatCounter = await LoadDailyStatsAsync(lastDayDateTime);
                 totalStatCounter.Merge(dailyStatCounter, true);
             }
 
@@ -1707,7 +1275,7 @@ namespace DnsServerCore.Dns
 
         #endregion
 
-        class HourlyStats
+        partial class HourlyStats
         {
             #region variables
 
@@ -1839,7 +1407,7 @@ namespace DnsServerCore.Dns
             #endregion
         }
 
-        class StatCounter
+        partial class StatCounter
         {
             #region variables
 

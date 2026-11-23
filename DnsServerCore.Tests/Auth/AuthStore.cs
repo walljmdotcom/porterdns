@@ -23,12 +23,19 @@ internal static class AuthStore
         return auth;
     }
 
-    /// <summary>Runs <paramref name="sql"/> against porter.db on its own connection and returns every row.</summary>
-    public static async Task<List<object?[]>> RowsAsync(string configFolder, string sql)
+    /// <summary>
+    /// Runs <paramref name="sql"/> against porter.db, or the database named, on its own connection and returns every
+    /// row.
+    /// </summary>
+    public static async Task<List<object?[]>> RowsAsync(
+        string configFolder,
+        string sql,
+        DatabaseName file = DatabaseName.Porter
+    )
     {
         SqliteConnectionStringBuilder connectionString = new()
         {
-            DataSource = Path.Combine(configFolder, DataStore.FileName(DatabaseName.Porter)),
+            DataSource = Path.Combine(configFolder, DataStore.FileName(file)),
             Mode = SqliteOpenMode.ReadWrite,
             Pooling = false,
         };

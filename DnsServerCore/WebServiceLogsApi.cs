@@ -128,16 +128,16 @@ namespace DnsServerCore
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] All log files were deleted.");
             }
 
-            public void DeleteAllStats(HttpContext context)
+            public async Task DeleteAllStatsAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
                 if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Dashboard, sessionUser, PermissionFlag.Delete))
                     throw new DnsWebServiceException("Access was denied.");
 
-                _dnsWebService._dnsServer.StatsManager.DeleteAllStats();
+                await _dnsWebService._dnsServer.StatsManager.DeleteAllStatsAsync();
 
-                _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] All stats files were deleted.");
+                _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] All statistics were deleted.");
             }
 
             public async Task QueryLogsAsync(HttpContext context)

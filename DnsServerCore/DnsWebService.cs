@@ -609,18 +609,13 @@ namespace DnsServerCore
 
                 if (stats)
                 {
-                    string[] hourlyStatsFiles = Directory.GetFiles(Path.Combine(_configFolder, "stats"), "*.stat", SearchOption.TopDirectoryOnly);
-                    foreach (string hourlyStatsFile in hourlyStatsFiles)
+                    //history.db holds the statistics, so the stat files are made from it
+                    await foreach ((string name, byte[] bytes) in _dnsServer.StatsManager.BackupStatFilesAsync(CancellationToken.None))
                     {
-                        string entryName = "stats/" + Path.GetFileName(hourlyStatsFile);
-                        backupZip.CreateEntryFromFile(hourlyStatsFile, entryName);
-                    }
-
-                    string[] dailyStatsFiles = Directory.GetFiles(Path.Combine(_configFolder, "stats"), "*.dstat", SearchOption.TopDirectoryOnly);
-                    foreach (string dailyStatsFile in dailyStatsFiles)
-                    {
-                        string entryName = "stats/" + Path.GetFileName(dailyStatsFile);
-                        backupZip.CreateEntryFromFile(dailyStatsFile, entryName);
+                        await using (Stream stream = backupZip.CreateEntry("stats/" + name).Open())
+                        {
+                            await stream.WriteAsync(bytes);
+                        }
                     }
                 }
 
@@ -944,56 +939,16 @@ namespace DnsServerCore
 
                     if (stats)
                     {
-                        if (deleteExistingFiles)
-                        {
-                            //delete existing stats files
-                            string[] hourlyStatsFiles = Directory.GetFiles(Path.Combine(_configFolder, "stats"), "*.stat", SearchOption.TopDirectoryOnly);
+                        //history.db holds the statistics, so the backup's stat files are read one at a time and written there
+                        List<(string Name, Func<Stream> Open)> statFiles = new List<(string Name, Func<Stream> Open)>();
 
-                            foreach (string hourlyStatsFile in hourlyStatsFiles)
-                            {
-                                try
-                                {
-                                    File.Delete(hourlyStatsFile);
-                                }
-                                catch (Exception ex)
-                                {
-                                    _log.Write(ex);
-                                }
-                            }
-
-                            string[] dailyStatsFiles = Directory.GetFiles(Path.Combine(_configFolder, "stats"), "*.dstat", SearchOption.TopDirectoryOnly);
-
-                            foreach (string dailyStatsFile in dailyStatsFiles)
-                            {
-                                try
-                                {
-                                    File.Delete(dailyStatsFile);
-                                }
-                                catch (Exception ex)
-                                {
-                                    _log.Write(ex);
-                                }
-                            }
-                        }
-
-                        //extract stats files from backup
                         foreach (ZipArchiveEntry entry in backupZip.Entries)
                         {
                             if (entry.FullName.StartsWith("stats/", StringComparison.Ordinal))
-                            {
-                                try
-                                {
-                                    await entry.ExtractToFileAsync(Path.Combine(_configFolder, "stats", entry.Name), true);
-                                }
-                                catch (Exception ex)
-                                {
-                                    _log.Write(ex);
-                                }
-                            }
+                                statFiles.Add((entry.Name, entry.Open));
                         }
 
-                        //reload stats
-                        _dnsServer.StatsManager.ReloadStats();
+                        await _dnsServer.StatsManager.RestoreStatsAsync(statFiles, deleteExistingFiles);
                     }
                 }
             }
@@ -1700,7 +1655,7 @@ namespace DnsServerCore
             app.MapGetAndPost("/api/dashboard/metrics/text", _dashboardApi.GetMetricsText);
             app.MapGetAndPost("/api/dashboard/stats/get", _dashboardApi.GetStatsAsync);
             app.MapGetAndPost("/api/dashboard/stats/getTop", _dashboardApi.GetTopStatsAsync);
-            app.MapGetAndPost("/api/dashboard/stats/deleteAll", _logsApi.DeleteAllStats);
+            app.MapGetAndPost("/api/dashboard/stats/deleteAll", _logsApi.DeleteAllStatsAsync);
 
             //zones
             app.MapGetAndPost("/api/zones/list", _zonesApi.ListZones);
@@ -2342,6 +2297,10 @@ namespace DnsServerCore
 
                 // Imports upstream's scope files the first time, and fails the start on a scope file it can't import.
                 await _dhcpServer.OpenAsync(data.Porter, CancellationToken.None);
+
+                // Loads the last hour's statistics, importing upstream's stat files the first time. A stat file it
+                // can't read is logged and skipped.
+                await _dnsServer.StatsManager.OpenAsync(data.History, CancellationToken.None);
 
                 //load allowed zone and blocked zone files
                 _dnsServer.AllowedZoneManager.LoadAllowedZoneFile();

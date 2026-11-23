@@ -48,6 +48,8 @@ Zones are kept in `porter.db` too, not in the files under `zones/`. A fix to how
 
 DHCP scopes are kept in `porter.db` too, not in the files under `scopes/`. A fix to how upstream reads a scope file goes into the scope file reader (the `Stream` constructor of `Scope` and the `BinaryReader` constructor of `Lease`), which still reads the files once at import and from backups. A fix to how upstream saves a scope, or to what a scope or lease holds, goes into `DnsServerCore/Dhcp/Scope.Storage.cs` and the `dhcp_*` tables, with a new migration when the schema changes. A fix that adds a scope save goes through `DhcpServer.SaveScopeAsync` where an API call waits on it; a lease change DHCP makes itself is saved by the server's upkeep.
 
+Statistics are kept in `history.db`, not in the files under `stats/`. A fix to how upstream reads a stat file goes into the stat file reader (the `BinaryReader` constructors of `HourlyStats` and `StatCounter` in `DnsServerCore/Dns/StatsManager.cs`), which still reads the files once at import and from backups. A fix to how upstream saves or loads statistics, or to what a counter holds, goes into `DnsServerCore/Dns/StatsManager.Storage.cs` and the `stat_*` tables, with a new migration when the schema changes. A fix to how queries are counted ports as any other server fix.
+
 **TechnitiumLibrary.** The vendored copy is kept close to upstream, so a library fix usually applies as its own commit's diff:
 
 ```
