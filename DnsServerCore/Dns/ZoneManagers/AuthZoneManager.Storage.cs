@@ -40,7 +40,8 @@ public sealed partial class AuthZoneManager
     /// <summary>
     /// Loads every zone from porter.db, replacing any in memory. When porter.db doesn't hold the zones yet, imports
     /// upstream's zone files from the config folder's zones folder and from the config folder itself, where older
-    /// releases kept them, and writes them in one transaction. The files are left where they are and never read again.
+    /// releases kept them, and writes them in one transaction. The web service's start moves the files aside, and
+    /// they are never read again.
     /// </summary>
     /// <exception cref="InvalidDataException">
     /// A zone file can't be read, or porter.db holds a zone the server can't take. No zone is loaded, nothing is

@@ -34,8 +34,9 @@ sealed partial class AuthManager
     /// <summary>
     /// Loads everything from porter.db. When porter.db holds no auth data yet, imports upstream's auth.config, with
     /// the signin.config earlier PorterDNS builds wrote, from the config folder in one transaction, or makes the
-    /// default admin when there is no auth.config. The files are left where they are and never read again. A
-    /// resetadmin.config in the config folder gives the admin user the password "admin" and is then deleted.
+    /// default admin when there is no auth.config. The web service's start moves the files aside, and they are never
+    /// read again. A resetadmin.config in the config folder gives the admin user the password "admin" and is then
+    /// deleted.
     /// </summary>
     /// <exception cref="InvalidDataException">
     /// porter.db holds only part of the auth data, or no users, or an upstream file can't be read. The caller fails

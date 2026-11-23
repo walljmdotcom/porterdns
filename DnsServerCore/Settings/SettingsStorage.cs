@@ -50,8 +50,8 @@ internal sealed class SettingsStorage : IAsyncDisposable
     /// <summary>
     /// Loads every setting from porter.db. When porter.db holds none yet, imports upstream's log.config,
     /// webservice.config, and dns.config from the config folder, taking the defaults and DNS_SERVER_* variables for
-    /// any that's missing, and writes the result in one transaction. The files are left where they are and never
-    /// read again.
+    /// any that's missing, and writes the result in one transaction. The web service's start moves the files aside,
+    /// and they are never read again.
     /// </summary>
     /// <exception cref="InvalidDataException">
     /// porter.db holds only part of the settings or a value the server can't take, or an upstream file can't be

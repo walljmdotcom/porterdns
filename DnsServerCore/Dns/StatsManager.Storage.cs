@@ -51,8 +51,8 @@ namespace DnsServerCore.Dns
 
         /// <summary>
         /// Opens the statistics on history.db and loads the last hour's minutes from it. When history.db doesn't hold
-        /// the statistics yet, imports upstream's stat files from the stats folder in one transaction. The files are
-        /// left where they are and never read again.
+        /// the statistics yet, imports upstream's stat files from the stats folder in one transaction. The web
+        /// service's start moves the files aside, and they are never read again.
         /// </summary>
         /// <remarks>
         /// A stat file that can't be read is logged and skipped, and the rest are imported. Upstream rewrote the

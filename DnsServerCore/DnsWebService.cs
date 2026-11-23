@@ -2302,6 +2302,9 @@ namespace DnsServerCore
                 // can't read is logged and skipped.
                 await _dnsServer.StatsManager.OpenAsync(data.History, CancellationToken.None);
 
+                // Every import has run by now, so upstream's files move out of the way.
+                ImportedFiles.MoveAside(_configFolder, _log);
+
                 //load allowed zone and blocked zone files
                 _dnsServer.AllowedZoneManager.LoadAllowedZoneFile();
                 _dnsServer.BlockedZoneManager.LoadBlockedZoneFile();

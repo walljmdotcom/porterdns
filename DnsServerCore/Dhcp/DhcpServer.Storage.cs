@@ -34,8 +34,8 @@ public sealed partial class DhcpServer
     /// <summary>
     /// Opens the server on porter.db. When porter.db doesn't hold the scopes yet, imports upstream's scope files from
     /// the scopes folder and writes them in one transaction, or writes the default scope when there is no such folder,
-    /// as on a first start. The files are left where they are and never read again. <see cref="StartAsync"/> loads the
-    /// scopes.
+    /// as on a first start. The web service's start moves the files aside, and they are never read again.
+    /// <see cref="StartAsync"/> loads the scopes.
     /// </summary>
     /// <exception cref="InvalidDataException">
     /// A scope file can't be read, or porter.db holds scopes with no record of their import. Nothing is written, and
