@@ -189,7 +189,8 @@ internal static partial class BlockingCommands
     /// Adds a rule. <see cref="SelectLastBlockingRuleIdAsync"/> on the same connection gives its id: the insert can't
     /// return it, because the command validator can't run a returning insert whose row points at other tables.
     /// </summary>
-    /// <exception cref="SqliteException">The same rule exists at that scope, or the group or device doesn't.</exception>
+    /// <exception cref="SqliteException">The same rule exists at that scope, or its group or device doesn't.
+    /// </exception>
     [DatabaseCommand("Sql/InsertBlockingRule.sql")]
     public static partial IAsyncEnumerable<NoRows> InsertBlockingRuleAsync(
         SqliteConnection connection,
