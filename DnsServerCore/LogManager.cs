@@ -72,7 +72,7 @@ namespace DnsServerCore
 
         Channel<LogQueueItem> _channel;
         ChannelWriter<LogQueueItem> _channelWriter;
-        Thread _consumerThread;
+        Task _consumer;
 
         readonly Timer _logCleanupTimer;
         const int LOG_CLEANUP_TIMER_INITIAL_INTERVAL = 60 * 1000;
@@ -352,8 +352,7 @@ namespace DnsServerCore
 
             _isRunning = true;
 
-            //start consumer thread
-            _consumerThread = new Thread(async delegate ()
+            _consumer = Task.Run(async delegate ()
             {
                 try
                 {
@@ -385,10 +384,6 @@ namespace DnsServerCore
                     Console.WriteLine(ex.ToString());
                 }
             });
-
-            _consumerThread.Name = "Log";
-            _consumerThread.IsBackground = true;
-            _consumerThread.Start();
         }
 
         private async Task StopLoggingAsync()
@@ -398,7 +393,8 @@ namespace DnsServerCore
 
             _channelWriter?.TryComplete();
 
-            await _channel.Reader.Completion;
+            // The reader completes once the last entry is taken, which can be before it is written.
+            await _consumer;
 
             lock (_logFileLock)
             {
