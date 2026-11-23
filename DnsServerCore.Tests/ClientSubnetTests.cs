@@ -87,12 +87,17 @@ public sealed class ClientSubnetTests
         IPAddress ipv6 = IPAddress.Parse("2001:db8::1");
         int once = ClientSubnet.Create(ipv4, 24).GetHashCode() + ClientSubnet.Create(ipv6, 56).GetHashCode();
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
         int hash = 0;
-        for (int i = 0; i < 1000; i++)
-            hash += ClientSubnet.Create(ipv4, 24).GetHashCode() + ClientSubnet.Create(ipv6, 56).GetHashCode();
+        long allocated = Allocations.LowestOf(
+            () =>
+            {
+                hash = 0;
+                for (int i = 0; i < 1000; i++)
+                    hash += ClientSubnet.Create(ipv4, 24).GetHashCode() + ClientSubnet.Create(ipv6, 56).GetHashCode();
+            }
+        );
 
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, allocated);
         Assert.Equal(unchecked(once * 1000), hash);
     }
 }

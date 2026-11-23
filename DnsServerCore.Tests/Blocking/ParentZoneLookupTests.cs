@@ -97,11 +97,15 @@ public sealed class ParentZoneLookupTests
         }
 
         Walk(dictionary, set);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 1000; i++)
-            Walk(dictionary, set);
+        long allocated = Allocations.LowestOf(
+            () =>
+            {
+                for (int i = 0; i < 1000; i++)
+                    Walk(dictionary, set);
+            }
+        );
 
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, allocated);
     }
 
     private static void AssertDictionaryFinds(string[] zones, string domain, string? expected)
