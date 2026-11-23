@@ -301,7 +301,7 @@ internal sealed class ZoneOptionsEndpoints
             zone.PrimaryNameServerAddresses = primaryServers;
         }
 
-        _host.DnsServer.AuthZoneManager.SaveZoneFile(zone.Name);
+        await _host.DnsServer.AuthZoneManager.SaveZoneAsync(zone.Name);
         _host.Log.Write(
             _host.GetClientEndPoint(context),
             "[" + ApiCaller.Require(context).User.Username + "] " + zone.TypeName + " zone options were updated: "

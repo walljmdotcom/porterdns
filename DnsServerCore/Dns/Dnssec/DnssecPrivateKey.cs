@@ -385,6 +385,73 @@ namespace DnsServerCore.Dns.Dnssec
             return (_rolloverDays > 0) && (DateTime.UtcNow > _stateChangedOn.AddDays(_rolloverDays));
         }
 
+        /// <summary>The key material, unencrypted, as <see cref="WriteTo"/> writes it after the key's state.</summary>
+        internal byte[] ExportPrivateKey()
+        {
+            using MemoryStream mS = new MemoryStream();
+            using (BinaryWriter bW = new BinaryWriter(mS, Encoding.UTF8, true))
+            {
+                WritePrivateKeyTo(bW);
+            }
+
+            return mS.ToArray();
+        }
+
+        /// <summary>
+        /// A key as porter.db stores it: its state and the material <see cref="ExportPrivateKey"/> gave. The zone
+        /// file's reader reads the material, and the two times keep the milliseconds the file rounds away.
+        /// </summary>
+        /// <exception cref="InvalidDataException">The material isn't a key of the algorithm.</exception>
+        /// <exception cref="NotSupportedException">The algorithm isn't one the server signs with.</exception>
+        internal static DnssecPrivateKey Load(
+            DnssecAlgorithm algorithm,
+            DnssecPrivateKeyType keyType,
+            DnssecPrivateKeyState state,
+            DateTime stateChangedOn,
+            DateTime stateTransitionBy,
+            bool isRetiring,
+            ushort rolloverDays,
+            byte[] privateKey
+        )
+        {
+            using MemoryStream mS = new MemoryStream();
+            using (BinaryWriter bW = new BinaryWriter(mS, Encoding.UTF8, true))
+            {
+                bW.Write(Encoding.ASCII.GetBytes("DK"));
+                bW.Write((byte)2);
+                bW.Write((byte)algorithm);
+                bW.Write((byte)keyType);
+                bW.Write((byte)state);
+                bW.Write(0L);
+                bW.Write(0L);
+                bW.Write(isRetiring);
+                bW.Write(rolloverDays);
+                bW.Write(privateKey);
+            }
+
+            mS.Position = 0;
+
+            DnssecPrivateKey key;
+            using (BinaryReader bR = new BinaryReader(mS))
+            {
+                try
+                {
+                    key = ReadFrom(bR);
+                }
+                catch (EndOfStreamException ex)
+                {
+                    throw new InvalidDataException("The DNSSEC private key is cut short.", ex);
+                }
+
+                if (mS.Position != mS.Length)
+                    throw new InvalidDataException("The DNSSEC private key has bytes after its end.");
+            }
+
+            key._stateChangedOn = stateChangedOn;
+            key._stateTransitionBy = stateTransitionBy;
+            return key;
+        }
+
         internal void WriteTo(BinaryWriter bW)
         {
             bW.Write(Encoding.ASCII.GetBytes("DK")); //format

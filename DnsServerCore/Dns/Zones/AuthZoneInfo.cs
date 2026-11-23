@@ -572,6 +572,60 @@ namespace DnsServerCore.Dns.Zones
             }
         }
 
+        /// <summary>
+        /// A zone's options as porter.db holds them, for loading the zone. Each list is null or empty for none, as
+        /// <see cref="AuthZoneInfo(BinaryReader, DateTime)"/> reads them from a zone file.
+        /// </summary>
+        internal AuthZoneInfo(
+            string name,
+            AuthZoneType type,
+            DateTime lastModified,
+            bool disabled,
+            AuthZoneQueryAccess queryAccess,
+            IReadOnlyCollection<NetworkAccessControl> queryAccessNetworkACL,
+            AuthZoneTransfer zoneTransfer,
+            IReadOnlyCollection<NetworkAccessControl> zoneTransferNetworkACL,
+            IReadOnlySet<string> zoneTransferTsigKeyNames,
+            IReadOnlyList<DnsResourceRecord> zoneHistory,
+            AuthZoneNotify notify,
+            IReadOnlyCollection<IPAddress> notifyNameServers,
+            AuthZoneUpdate update,
+            IReadOnlyCollection<NetworkAccessControl> updateNetworkACL,
+            IReadOnlyDictionary<string, IReadOnlyDictionary<string, IReadOnlyList<DnsResourceRecordType>>>
+                updateSecurityPolicies,
+            IReadOnlyCollection<DnssecPrivateKey> dnssecPrivateKeys,
+            IReadOnlyList<NameServerAddress> primaryNameServerAddresses,
+            DnsTransportProtocol primaryZoneTransferProtocol,
+            string primaryZoneTransferTsigKeyName,
+            DateTime expiry,
+            bool validateZone,
+            bool validationFailed
+        )
+        {
+            _name = name;
+            _type = type;
+            _lastModified = lastModified;
+            _disabled = disabled;
+            _queryAccess = queryAccess;
+            _queryAccessNetworkACL = queryAccessNetworkACL;
+            _zoneTransfer = zoneTransfer;
+            _zoneTransferNetworkACL = zoneTransferNetworkACL;
+            _zoneTransferTsigKeyNames = zoneTransferTsigKeyNames;
+            _zoneHistory = zoneHistory;
+            _notify = notify;
+            _notifyNameServers = notifyNameServers;
+            _update = update;
+            _updateNetworkACL = updateNetworkACL;
+            _updateSecurityPolicies = updateSecurityPolicies;
+            _dnssecPrivateKeys = dnssecPrivateKeys;
+            _primaryNameServerAddresses = primaryNameServerAddresses;
+            _primaryZoneTransferProtocol = primaryZoneTransferProtocol;
+            _primaryZoneTransferTsigKeyName = primaryZoneTransferTsigKeyName;
+            _expiry = expiry;
+            _validateZone = validateZone;
+            _validationFailed = validationFailed;
+        }
+
         internal AuthZoneInfo(ApexZone apexZone, bool loadHistory = false)
         {
             _apexZone = apexZone;

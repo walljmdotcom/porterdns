@@ -40,7 +40,7 @@ using TechnitiumLibrary.Net.Dns.ResourceRecords;
 
 namespace DnsServerCore.Dns.ZoneManagers
 {
-    public sealed class AuthZoneManager : IDisposable
+    public sealed partial class AuthZoneManager : IDisposable
     {
         #region variables
 
@@ -60,9 +60,8 @@ namespace DnsServerCore.Dns.ZoneManagers
         readonly ReaderWriterLockSlim _zoneIndexLock = new ReaderWriterLockSlim();
 
         readonly Lock _saveLock = new Lock();
-        readonly Dictionary<string, object> _pendingSaveZones = new Dictionary<string, object>();
+        readonly HashSet<string> _pendingSaveZones = new HashSet<string>();
         readonly Timer _saveTimer;
-        const int SAVE_TIMER_INITIAL_INTERVAL = 5000;
 
         volatile int _updateServerDomainId;
 
@@ -78,7 +77,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             _saveTimer = new Timer(delegate (object state)
             {
-                SavePendingZoneFiles();
+                _ = SaveFromTimerAsync();
             });
         }
 
@@ -95,28 +94,12 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             if (disposing)
             {
+                //a zone still waiting on the timer is written by FlushAsync, which the DNS server's stop runs first
                 lock (_saveLock)
                 {
+                    _disposed = true;
                     _saveTimer?.Dispose();
-
-                    try
-                    {
-                        foreach (KeyValuePair<string, object> pendingSaveZone in _pendingSaveZones)
-                        {
-                            try
-                            {
-                                SaveZoneFileInternal(pendingSaveZone.Key);
-                            }
-                            catch (Exception ex)
-                            {
-                                _dnsServer.LogManager.Write(ex);
-                            }
-                        }
-                    }
-                    finally
-                    {
-                        _pendingSaveZones.Clear();
-                    }
+                    _pendingSaveZones.Clear();
                 }
 
                 foreach (AuthZoneNode zoneNode in _root)
@@ -136,158 +119,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
         #endregion
 
-        #region zone file serialization and loading
-
-        public void LoadAllZoneFiles()
-        {
-            string zonesFolder = Path.Combine(_dnsServer.ConfigFolder, "zones");
-            if (!Directory.Exists(zonesFolder))
-                Directory.CreateDirectory(zonesFolder);
-
-            //move zone files to new folder
-            {
-                string[] oldZoneFiles = Directory.GetFiles(_dnsServer.ConfigFolder, "*.zone", SearchOption.TopDirectoryOnly);
-
-                foreach (string oldZoneFile in oldZoneFiles)
-                    File.Move(oldZoneFile, Path.Combine(zonesFolder, Path.GetFileName(oldZoneFile)));
-            }
-
-            //remove old internal zones files
-            {
-                string[] oldZoneFiles = ["localhost.zone", "1.0.0.127.in-addr.arpa.zone", "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa.zone"];
-
-                foreach (string oldZoneFile in oldZoneFiles)
-                {
-                    string filePath = Path.Combine(zonesFolder, oldZoneFile);
-
-                    if (File.Exists(filePath))
-                    {
-                        try
-                        {
-                            File.Delete(filePath);
-                        }
-                        catch
-                        { }
-                    }
-                }
-            }
-
-            //flush existing zones
-            Flush();
-
-            //load zone files
-            _zoneIndexLock.EnterWriteLock();
-            try
-            {
-                string[] zoneFiles = Directory.GetFiles(zonesFolder, "*.zone", SearchOption.TopDirectoryOnly);
-
-                foreach (string zoneFile in zoneFiles)
-                {
-                    try
-                    {
-                        using (FileStream fS = new FileStream(zoneFile, FileMode.Open, FileAccess.Read))
-                        {
-                            AuthZoneInfo zoneInfo = LoadZoneFrom(fS, File.GetLastWriteTimeUtc(fS.SafeFileHandle));
-                            _zoneIndex.Add(zoneInfo);
-                        }
-
-                        _dnsServer.LogManager.Write("DNS Server successfully loaded zone file: " + zoneFile);
-                    }
-                    catch (Exception ex)
-                    {
-                        _dnsServer.LogManager.Write("DNS Server failed to load zone file: " + zoneFile, ex);
-                    }
-                }
-
-                _zoneIndex.Sort();
-            }
-            finally
-            {
-                _zoneIndexLock.ExitWriteLock();
-            }
-        }
-
-        private void SaveZoneFileInternal(string zoneName)
-        {
-            zoneName = zoneName.ToLowerInvariant();
-
-            string tmpZoneFile = Path.Combine(_dnsServer.ConfigFolder, "zones", zoneName + ".tmp");
-            string zoneFile = Path.Combine(_dnsServer.ConfigFolder, "zones", zoneName + ".zone");
-
-            using (FileStream fS = new FileStream(tmpZoneFile, FileMode.Create, FileAccess.Write))
-            {
-                WriteZoneTo(zoneName, fS);
-
-                if (fS.Position == 0)
-                {
-                    //zone was not found
-                    fS.Dispose();
-
-                    try
-                    {
-                        File.Delete(tmpZoneFile);
-                    }
-                    catch (Exception ex)
-                    {
-                        _dnsServer.LogManager.Write(ex);
-                    }
-
-                    return;
-                }
-            }
-
-            File.Move(tmpZoneFile, zoneFile, true);
-
-            _dnsServer.LogManager.Write("Saved zone file for domain: " + (zoneName == "" ? "<root>" : zoneName));
-        }
-
-        public void SaveZoneFile(string zoneName)
-        {
-            zoneName = zoneName.ToLowerInvariant();
-
-            lock (_saveLock)
-            {
-                if (!_pendingSaveZones.TryAdd(zoneName, null))
-                    return;
-
-                if (_pendingSaveZones.Count == 1)
-                    _saveTimer.Change(SAVE_TIMER_INITIAL_INTERVAL, Timeout.Infinite);
-            }
-        }
-
-        /// <summary>
-        /// Writes the zone files waiting for the save timer now, so a backup taken right after a change holds it. A
-        /// file that fails to save waits for the timer again.
-        /// </summary>
-        public void SavePendingZoneFiles()
-        {
-            lock (_saveLock)
-            {
-                List<string> failedZones = new List<string>();
-
-                foreach (KeyValuePair<string, object> pendingSaveZone in _pendingSaveZones)
-                {
-                    try
-                    {
-                        SaveZoneFileInternal(pendingSaveZone.Key);
-                    }
-                    catch (Exception ex)
-                    {
-                        _dnsServer.LogManager.Write(ex);
-
-                        failedZones.Add(pendingSaveZone.Key);
-                    }
-                }
-
-                _pendingSaveZones.Clear();
-
-                foreach (string zoneName in failedZones)
-                    _pendingSaveZones.TryAdd(zoneName, null);
-
-                if (_pendingSaveZones.Count > 0)
-                    _saveTimer.Change(SAVE_TIMER_INITIAL_INTERVAL, Timeout.Infinite);
-            }
-        }
+        #region zone loading and the zone file format
 
         private static uint GetMinExpiryTtlFor(IReadOnlyList<DnsResourceRecord> records)
         {
@@ -514,38 +346,45 @@ namespace DnsServerCore.Dns.ZoneManagers
                         //read zone info
                         AuthZoneInfo zoneInfo = new AuthZoneInfo(bR, lastModified);
 
-                        //create zone
-                        ApexZone apexZone = CreateEmptyApexZone(zoneInfo);
-                        zoneInfo = new AuthZoneInfo(apexZone);
+                        //read all zone records
+                        DnsResourceRecord[] records = new DnsResourceRecord[bR.ReadInt32()];
+                        if (records.Length < 1)
+                            throw new InvalidDataException("Failed to load DNS zone file: the zone file does not contain any records.");
 
-                        try
+                        for (int i = 0; i < records.Length; i++)
                         {
-                            //read all zone records
-                            DnsResourceRecord[] records = new DnsResourceRecord[bR.ReadInt32()];
-                            if (records.Length < 1)
-                                throw new InvalidDataException("Failed to load DNS zone file: the zone file does not contain any records.");
-
-                            for (int i = 0; i < records.Length; i++)
-                            {
-                                records[i] = new DnsResourceRecord(s);
-                                records[i].Tag = AuthRecordInfo.ReadGenericRecordInfoFrom(bR, records[i].Type);
-                            }
-
-                            //load and init zone
-                            LoadAndInitZone(zoneInfo, records);
-                        }
-                        catch
-                        {
-                            DeleteZone(zoneInfo);
-                            throw;
+                            records[i] = new DnsResourceRecord(s);
+                            records[i].Tag = AuthRecordInfo.ReadGenericRecordInfoFrom(bR, records[i].Type);
                         }
 
-                        return zoneInfo;
+                        return LoadZone(zoneInfo, records);
                     }
 
                 default:
                     throw new InvalidDataException("DNS Zone file version not supported.");
             }
+        }
+
+        /// <summary>
+        /// Makes the zone from options read from a zone file or porter.db, loads its records, and starts its timers, as
+        /// a zone file's load does. A zone that refuses its records is removed again and the error thrown.
+        /// </summary>
+        private AuthZoneInfo LoadZone(AuthZoneInfo storedZoneInfo, IReadOnlyList<DnsResourceRecord> records)
+        {
+            ApexZone apexZone = CreateEmptyApexZone(storedZoneInfo);
+            AuthZoneInfo zoneInfo = new AuthZoneInfo(apexZone);
+
+            try
+            {
+                LoadAndInitZone(zoneInfo, records);
+            }
+            catch
+            {
+                DeleteZone(zoneInfo);
+                throw;
+            }
+
+            return zoneInfo;
         }
 
         public void WriteZoneTo(string zoneName, Stream s)
@@ -635,8 +474,8 @@ namespace DnsServerCore.Dns.ZoneManagers
                                 }
                             }
 
-                            //save zone file
-                            SaveZoneFile(zone.Name);
+                            //save zone
+                            SaveZoneSoon(zone.Name);
                         }
                     }
                 }
@@ -961,7 +800,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                     _zoneIndex.Add(zoneInfo);
                     _zoneIndex.Sort();
 
-                    SaveZoneFile(zoneInfo.Name);
+                    SaveZoneSoon(zoneInfo.Name);
 
                     return zoneInfo;
                 }
@@ -1003,7 +842,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                     _zoneIndex.Add(zoneInfo);
                     _zoneIndex.Sort();
 
-                    SaveZoneFile(zoneInfo.Name);
+                    SaveZoneSoon(zoneInfo.Name);
 
                     return zoneInfo;
                 }
@@ -1045,7 +884,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                     _zoneIndex.Add(zoneInfo);
                     _zoneIndex.Sort();
 
-                    SaveZoneFile(zoneInfo.Name);
+                    SaveZoneSoon(zoneInfo.Name);
 
                     return zoneInfo;
                 }
@@ -1073,7 +912,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                     _zoneIndex.Add(zoneInfo);
                     _zoneIndex.Sort();
 
-                    SaveZoneFile(zoneInfo.Name);
+                    SaveZoneSoon(zoneInfo.Name);
 
                     return zoneInfo;
                 }
@@ -1101,7 +940,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                     _zoneIndex.Add(zoneInfo);
                     _zoneIndex.Sort();
 
-                    SaveZoneFile(zoneInfo.Name);
+                    SaveZoneSoon(zoneInfo.Name);
 
                     return zoneInfo;
                 }
@@ -1114,16 +953,20 @@ namespace DnsServerCore.Dns.ZoneManagers
             return null;
         }
 
-        public bool DeleteZone(string zoneName, bool deleteZoneFile = false)
+        /// <summary>
+        /// Removes the zone from memory. porter.db keeps it until the zone's name is saved, which deletes its rows.
+        /// </summary>
+        public bool DeleteZone(string zoneName)
         {
             AuthZoneInfo zoneInfo = GetAuthZoneInfo(zoneName);
             if (zoneInfo is null)
                 return false;
 
-            return DeleteZone(zoneInfo, deleteZoneFile);
+            return DeleteZone(zoneInfo);
         }
 
-        public bool DeleteZone(AuthZoneInfo zoneInfo, bool deleteZoneFile = false)
+        /// <inheritdoc cref="DeleteZone(string)"/>
+        public bool DeleteZone(AuthZoneInfo zoneInfo)
         {
             _zoneIndexLock.EnterWriteLock();
             try
@@ -1133,13 +976,6 @@ namespace DnsServerCore.Dns.ZoneManagers
                     removedApexZone.Dispose();
 
                     _zoneIndex.Remove(zoneInfo);
-
-                    if (deleteZoneFile)
-                    {
-                        File.Delete(Path.Combine(_dnsServer.ConfigFolder, "zones", zoneInfo.Name + ".zone"));
-
-                        _dnsServer.LogManager.Write("Deleted zone file for domain: " + zoneInfo.DisplayName);
-                    }
 
                     return true;
                 }
@@ -1269,8 +1105,8 @@ namespace DnsServerCore.Dns.ZoneManagers
             //load and init zone
             LoadAndInitZone(zoneInfo, newRecords);
 
-            //save zone file
-            SaveZoneFile(zoneInfo.Name);
+            //save zone
+            SaveZoneSoon(zoneInfo.Name);
 
             return zoneInfo;
         }
@@ -1340,10 +1176,15 @@ namespace DnsServerCore.Dns.ZoneManagers
             List<DnsResourceRecord> allRecords = new List<DnsResourceRecord>();
             ListAllZoneRecords(currentZoneInfo.Name, allRecords);
 
+            //keep the zone as it is, to put back if the conversion fails
+            using MemoryStream snapshot = new MemoryStream();
+            WriteZoneTo(currentZoneInfo.Name, snapshot);
+            DateTime lastModified = currentZoneInfo.LastModified;
+
             try
             {
                 //delete current zone from auth tree
-                DeleteZone(currentZoneInfo, false);
+                DeleteZone(currentZoneInfo);
 
                 //create new zone
                 AuthZoneInfo newZoneInfo;
@@ -1473,8 +1314,8 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                 CopyZoneOptions(currentZoneInfo, newZoneInfo);
 
-                //save zone file
-                SaveZoneFile(newZoneInfo.Name);
+                //save zone
+                SaveZoneSoon(newZoneInfo.Name);
 
                 return newZoneInfo;
             }
@@ -1483,30 +1324,23 @@ namespace DnsServerCore.Dns.ZoneManagers
                 _dnsServer.LogManager.Write("DNS Server failed to convert the zone '" + currentZoneInfo.DisplayName + "' from " + currentZoneInfo.TypeName + " to " + newType.ToString() + " zone.", ex);
 
                 //delete the zone if it was created
-                DeleteZone(currentZoneInfo);
+                if (GetAuthZoneInfo(currentZoneInfo.Name) is AuthZoneInfo created)
+                    DeleteZone(created);
 
-                //reload old zone file
-                string zoneFile = Path.Combine(_dnsServer.ConfigFolder, "zones", currentZoneInfo.Name + ".zone");
-
-                _zoneIndexLock.EnterWriteLock();
+                //put the zone back as it was
                 try
                 {
-                    using (FileStream fS = new FileStream(zoneFile, FileMode.Open, FileAccess.Read))
-                    {
-                        AuthZoneInfo zoneInfo = LoadZoneFrom(fS, File.GetLastWriteTimeUtc(fS.SafeFileHandle));
-                        _zoneIndex.Add(zoneInfo);
-                        _zoneIndex.Sort();
-                    }
-
-                    _dnsServer.LogManager.Write("DNS Server successfully loaded zone file: " + zoneFile);
+                    snapshot.Position = 0;
+                    AddLoaded(LoadZoneFrom(snapshot, lastModified));
+                    SortIndex();
                 }
                 catch (Exception ex2)
                 {
-                    _dnsServer.LogManager.Write("DNS Server failed to load zone file: " + zoneFile, ex2);
-                }
-                finally
-                {
-                    _zoneIndexLock.ExitWriteLock();
+                    _dnsServer.LogManager.Write(
+                        "DNS Server failed to put back the zone '" + currentZoneInfo.DisplayName
+                        + "' after its conversion failed.",
+                        ex2
+                    );
                 }
 
                 throw;
@@ -1620,7 +1454,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             primaryZone.SignZone(kskPrivateKey, zskPrivateKey, dnsKeyTtl, useNSec3, iterations, saltLength);
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
         }
 
         public void UnsignPrimaryZone(string zoneName)
@@ -1630,7 +1464,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             primaryZone.UnsignZone();
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
         }
 
         public void ConvertPrimaryZoneToNSEC(string zoneName)
@@ -1640,7 +1474,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             primaryZone.ConvertToNSec();
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
         }
 
         public void ConvertPrimaryZoneToNSEC3(string zoneName, ushort iterations, byte saltLength)
@@ -1650,7 +1484,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             primaryZone.ConvertToNSec3(iterations, saltLength);
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
         }
 
         public void UpdatePrimaryZoneNSEC3Parameters(string zoneName, ushort iterations, byte saltLength)
@@ -1660,7 +1494,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             primaryZone.UpdateNSec3Parameters(iterations, saltLength);
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
         }
 
         public void UpdatePrimaryZoneDnsKeyTtl(string zoneName, uint dnsKeyTtl)
@@ -1670,7 +1504,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             primaryZone.UpdateDnsKeyTtl(dnsKeyTtl);
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
         }
 
         public DnssecPrivateKey GenerateAndAddPrimaryZoneDnssecPrivateKey(string zoneName, DnssecPrivateKeyType keyType, DnssecAlgorithm algorithm, ushort rolloverDays, int keySize = -1)
@@ -1680,7 +1514,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             DnssecPrivateKey privateKey = primaryZone.GenerateAndAddPrivateKey(keyType, algorithm, rolloverDays, keySize);
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
 
             return privateKey;
         }
@@ -1692,7 +1526,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             primaryZone.AddPrivateKey(privateKey);
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
         }
 
         public DnssecPrivateKey UpdatePrimaryZoneDnssecPrivateKey(string zoneName, ushort keyTag, ushort rolloverDays)
@@ -1702,7 +1536,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             DnssecPrivateKey privateKey = primaryZone.UpdatePrivateKey(keyTag, rolloverDays);
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
 
             return privateKey;
         }
@@ -1714,7 +1548,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             primaryZone.DeletePrivateKey(keyTag);
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
         }
 
         public void PublishAllGeneratedPrimaryZoneDnssecPrivateKeys(string zoneName)
@@ -1724,7 +1558,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             primaryZone.PublishAllGeneratedKeys();
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
         }
 
         public void ActivatePrimaryZoneKskDnsKey(string zoneName, ushort keyTag)
@@ -1734,7 +1568,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             primaryZone.ActivateKskDnsKey(keyTag);
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
         }
 
         public void RolloverPrimaryZoneDnsKey(string zoneName, ushort keyTag)
@@ -1744,7 +1578,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             primaryZone.RolloverDnsKey(keyTag);
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
         }
 
         public async Task RetirePrimaryZoneDnsKeyAsync(string zoneName, ushort keyTag)
@@ -1754,7 +1588,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             await primaryZone.RetireDnsKeyAsync(keyTag);
 
-            SaveZoneFile(primaryZone.Name);
+            SaveZoneSoon(primaryZone.Name);
         }
 
         public void LoadTrustAnchorsTo(DnsClient dnsClient, string domain, DnsResourceRecordType type)
@@ -2325,7 +2159,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             apexZone.UpdateDnssecStatus();
 
-            SaveZoneFile(apexZone.Name);
+            SaveZoneSoon(apexZone.Name);
         }
 
         public IReadOnlyList<DnsResourceRecord> SyncIncrementalZoneTransferRecords(string zoneName, IReadOnlyList<DnsResourceRecord> xfrRecords)
@@ -2527,7 +2361,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             apexZone.UpdateDnssecStatus();
 
-            SaveZoneFile(apexZone.Name);
+            SaveZoneSoon(apexZone.Name);
 
             //return history
             List<DnsResourceRecord> historyRecords = new List<DnsResourceRecord>(xfrRecords.Count - 2);
@@ -2819,7 +2653,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             if (overwriteSoaSerial && (soaRRSet is not null) && ((apexZone is PrimaryZone) || (apexZone is ForwarderZone)))
                 apexZone.SetSoaSerial((soaRRSet[0].RDATA as DnsSOARecordData).Serial);
 
-            SaveZoneFile(apexZone.Name);
+            SaveZoneSoon(apexZone.Name);
         }
 
         /// <summary>

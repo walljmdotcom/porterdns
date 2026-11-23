@@ -985,11 +985,11 @@ namespace DnsServerCore.Dhcp
 
                 //save auth zone file
                 if (zoneName is not null)
-                    _dnsServer?.AuthZoneManager.SaveZoneFile(zoneName);
+                    _dnsServer?.AuthZoneManager.SaveZoneSoon(zoneName);
 
                 //save reverse auth zone file
                 if (reverseZoneName is not null)
-                    _dnsServer?.AuthZoneManager.SaveZoneFile(reverseZoneName);
+                    _dnsServer?.AuthZoneManager.SaveZoneSoon(reverseZoneName);
             }
             catch (Exception ex)
             {
@@ -1042,11 +1042,11 @@ namespace DnsServerCore.Dhcp
 
                 //save auth zone file
                 if (zoneName is not null)
-                    _dnsServer?.AuthZoneManager.SaveZoneFile(zoneName);
+                    _dnsServer?.AuthZoneManager.SaveZoneSoon(zoneName);
 
                 //save reverse auth zone file
                 if (reverseZoneName is not null)
-                    _dnsServer?.AuthZoneManager.SaveZoneFile(reverseZoneName);
+                    _dnsServer?.AuthZoneManager.SaveZoneSoon(reverseZoneName);
             }
             catch (Exception ex)
             {

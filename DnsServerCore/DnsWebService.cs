@@ -168,7 +168,6 @@ namespace DnsServerCore
 
             Directory.CreateDirectory(_configFolder);
             Directory.CreateDirectory(Path.Combine(_configFolder, "blocklists"));
-            Directory.CreateDirectory(Path.Combine(_configFolder, "zones"));
 
             _log = new LogManager(isPortableApp, _configFolder);
             _authManager = new AuthManager(_configFolder, _log);
@@ -534,13 +533,12 @@ namespace DnsServerCore
 
                 if (zones)
                 {
+                    //porter.db holds the zones, so the backup gets each in upstream's zone file format from memory
+                    foreach ((string name, byte[] bytes) in _dnsServer.AuthZoneManager.BackupZoneFiles())
                     {
-                        //backup zone files
-                        string[] zoneFiles = Directory.GetFiles(Path.Combine(_configFolder, "zones"), "*.zone", SearchOption.TopDirectoryOnly);
-                        foreach (string zoneFile in zoneFiles)
+                        await using (Stream stream = backupZip.CreateEntry("zones/" + name).Open())
                         {
-                            string entryName = "zones/" + Path.GetFileName(zoneFile);
-                            backupZip.CreateEntryFromFile(zoneFile, entryName);
+                            await stream.WriteAsync(bytes);
                         }
                     }
                 }
@@ -785,46 +783,37 @@ namespace DnsServerCore
 
                     if (zones)
                     {
+                        //porter.db holds the zones, so the backup's zone files are read into memory and written there
+                        List<(string Name, byte[] Bytes)> zoneFiles = new List<(string Name, byte[] Bytes)>();
+
+                        foreach (ZipArchiveEntry entry in backupZip.Entries)
                         {
-                            //restore zones
-                            if (deleteExistingFiles)
-                            {
-                                //delete existing zone files
-                                string[] zoneFiles = Directory.GetFiles(Path.Combine(_configFolder, "zones"), "*.zone", SearchOption.TopDirectoryOnly);
+                            bool zoneFile = entry.FullName.StartsWith("zones/", StringComparison.Ordinal)
+                                && entry.Name.EndsWith(".zone", StringComparison.OrdinalIgnoreCase);
 
-                                foreach (string zoneFile in zoneFiles)
+                            if (zoneFile)
+                            {
+                                try
                                 {
-                                    try
+                                    using (MemoryStream mS = new MemoryStream())
                                     {
-                                        File.Delete(zoneFile);
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        _log.Write(ex);
+                                        await using (Stream stream = entry.Open())
+                                        {
+                                            await stream.CopyToAsync(mS);
+                                        }
+
+                                        zoneFiles.Add((entry.FullName, mS.ToArray()));
                                     }
                                 }
-                            }
-
-                            //extract zone files from backup
-                            foreach (ZipArchiveEntry entry in backupZip.Entries)
-                            {
-                                if (entry.FullName.StartsWith("zones/", StringComparison.Ordinal))
+                                catch (Exception ex)
                                 {
-                                    try
-                                    {
-                                        await entry.ExtractToFileAsync(Path.Combine(_configFolder, "zones", entry.Name), true);
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        _log.Write(ex);
-                                    }
+                                    _log.Write(ex);
                                 }
                             }
-
-                            //reload zones
-                            _dnsServer.AuthZoneManager.LoadAllZoneFiles();
-                            await InspectAndFixZonePermissionsAsync();
                         }
+
+                        await _dnsServer.AuthZoneManager.RestoreZonesAsync(zoneFiles, deleteExistingFiles);
+                        await InspectAndFixZonePermissionsAsync();
                     }
 
                     if (allowedZones)
@@ -1983,6 +1972,11 @@ namespace DnsServerCore
 
                     await next(context);
 
+                    // The old API's zone calls leave their zones to the save timer, so the change reaches porter.db
+                    // here, before the response is written.
+                    if (request.Path.StartsWithSegments("/api/zones", StringComparison.OrdinalIgnoreCase))
+                        await _dnsServer.AuthZoneManager.SavePendingZonesAsync();
+
                     jsonWriter.WriteEndObject();
                 }
                 else
@@ -2368,8 +2362,9 @@ namespace DnsServerCore
                 //load all dns applications
                 await _dnsServer.DnsApplicationManager.LoadAllApplicationsAsync();
 
-                //load all zones files
-                _dnsServer.AuthZoneManager.LoadAllZoneFiles();
+                // Loads the zones, importing upstream's zone files the first time, and fails the start on a zone file
+                // it can't import or damaged zone data.
+                await _dnsServer.AuthZoneManager.OpenAsync(data.Porter, CancellationToken.None);
                 await InspectAndFixZonePermissionsAsync();
 
                 //load allowed zone and blocked zone files

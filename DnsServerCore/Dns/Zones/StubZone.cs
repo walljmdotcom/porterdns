@@ -216,7 +216,7 @@ namespace DnsServerCore.Dns.Zones
                         _expiry = DateTime.UtcNow.AddSeconds(latestSoa.Expire);
                         _isExpired = false;
                         _resync = false;
-                        _dnsServer.AuthZoneManager.SaveZoneFile(_name);
+                        _dnsServer.AuthZoneManager.SaveZoneSoon(_name);
                         return;
                     }
 

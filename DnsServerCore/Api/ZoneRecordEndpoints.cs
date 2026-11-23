@@ -91,7 +91,7 @@ internal sealed class ZoneRecordEndpoints
         zones.MapPost("/{name}/records", endpoints.CreateAsync);
         zones.MapPut("/{name}/records/{id}", endpoints.ReplaceAsync);
         zones.MapPatch("/{name}/records/{id}", endpoints.PatchAsync);
-        zones.MapDelete("/{name}/records/{id}", endpoints.Delete);
+        zones.MapDelete("/{name}/records/{id}", endpoints.DeleteAsync);
     }
 
     /// <summary>
@@ -203,7 +203,7 @@ internal sealed class ZoneRecordEndpoints
         if (!added)
             return ApiProblem.Conflict("This record exists.");
 
-        Changed(context, zone, record.Name, record.Type, "added to", record);
+        await ChangedAsync(context, zone, record.Name, record.Type, "added to", record);
         if (ptr is not null)
             await ApplyPtrAsync(context, ptr, record);
 
@@ -250,7 +250,7 @@ internal sealed class ZoneRecordEndpoints
             UpdateServiceHints(zone, existing.Name, existing.Type);
 
         DnsResourceRecord stored = record.Type == DnsResourceRecordType.SOA ? SoaOf(zone) : record;
-        Changed(context, zone, stored.Name, stored.Type, "changed in", stored);
+        await ChangedAsync(context, zone, stored.Name, stored.Type, "changed in", stored);
         if (ptr is not null)
             await ApplyPtrAsync(context, ptr, record);
 
@@ -312,11 +312,11 @@ internal sealed class ZoneRecordEndpoints
         });
 
         DnsResourceRecord stored = record.Type == DnsResourceRecordType.SOA ? SoaOf(zone) : record;
-        Changed(context, zone, stored.Name, stored.Type, "changed in", stored);
+        await ChangedAsync(context, zone, stored.Name, stored.Type, "changed in", stored);
         return ApiJson.Ok(Describe(zone.Name, stored, RecordKey.Of(stored)));
     }
 
-    private IResult Delete(HttpContext context, string name, string id)
+    private async Task<IResult> DeleteAsync(HttpContext context, string name, string id)
     {
         AuthZoneInfo zone = ZoneAccess.Require(_host, context, name, PermissionFlag.Delete);
         DnsResourceRecord existing = Find(zone, id) ?? throw new ApiProblemException(ApiProblem.NotFound());
@@ -337,8 +337,8 @@ internal sealed class ZoneRecordEndpoints
         if (!deleted)
             return ApiProblem.NotFound();
 
-        Changed(context, zone, existing.Name, existing.Type, "deleted from", existing);
-        DeleteMatchingPtr(context, existing);
+        await ChangedAsync(context, zone, existing.Name, existing.Type, "deleted from", existing);
+        await DeleteMatchingPtrAsync(context, existing);
         return TypedResults.NoContent();
     }
 
@@ -408,6 +408,7 @@ internal sealed class ZoneRecordEndpoints
                 ReversePtr.DeleteAll(Zones, oldZone, oldAddress);
                 return true;
             });
+            await Zones.SaveZoneAsync(oldZone.Name);
         }
 
         UserSession caller = ApiCaller.Require(context);
@@ -430,6 +431,7 @@ internal sealed class ZoneRecordEndpoints
             ReversePtr.Set(Zones, reverse, plan.Address, record.Name, record.OriginalTtlValue, expiry);
             return true;
         });
+        await Zones.SaveZoneAsync(reverse.Name);
 
         _host.Log.Write(
             _host.GetClientEndPoint(context),
@@ -442,7 +444,7 @@ internal sealed class ZoneRecordEndpoints
     /// After an A or AAAA record is deleted, deletes the PTR record pointing back at its name, as the old API does:
     /// only when the reverse zone takes changes and the caller holds delete on it, and otherwise leaves it.
     /// </summary>
-    private void DeleteMatchingPtr(HttpContext context, DnsResourceRecord deleted)
+    private async Task DeleteMatchingPtrAsync(HttpContext context, DnsResourceRecord deleted)
     {
         if ((AddressOf(deleted) is not IPAddress address) || (ReversePtr.FindZone(Zones, address) is not { } reverse))
             return;
@@ -456,6 +458,7 @@ internal sealed class ZoneRecordEndpoints
         bool removed = Apply(context, reverse, () => ReversePtr.DeleteMatching(Zones, reverse, address, deleted.Name));
         if (removed)
         {
+            await Zones.SaveZoneAsync(reverse.Name);
             _host.Log.Write(
                 _host.GetClientEndPoint(context),
                 "[" + ApiCaller.Require(context).User.Username + "] PTR record for " + address
@@ -765,8 +768,8 @@ internal sealed class ZoneRecordEndpoints
         }
     }
 
-    /// <summary>Saves the zone, refreshes automatic service hints, and logs the change.</summary>
-    private void Changed(
+    /// <summary>Refreshes automatic service hints, writes the zone to porter.db, and logs the change.</summary>
+    private async Task ChangedAsync(
         HttpContext context,
         AuthZoneInfo zone,
         string recordName,
@@ -776,7 +779,7 @@ internal sealed class ZoneRecordEndpoints
     )
     {
         UpdateServiceHints(zone, recordName, type);
-        Zones.SaveZoneFile(zone.Name);
+        await Zones.SaveZoneAsync(zone.Name);
 
         _host.Log.Write(
             _host.GetClientEndPoint(context),

@@ -354,7 +354,11 @@ namespace DnsServerCore.Dns
 
             StopTlsCertificateUpdateTimer();
 
-            _authZoneManager?.Dispose();
+            if (_authZoneManager is not null)
+            {
+                await _authZoneManager.FlushAsync();
+                _authZoneManager.Dispose();
+            }
             _cacheZoneManager?.Dispose();
 
             _allowedZoneManager?.Dispose();
@@ -3264,7 +3268,7 @@ namespace DnsServerCore.Dns
                             }
                         }
 
-                        _authZoneManager.SaveZoneFile(zoneInfo.Name);
+                        _authZoneManager.SaveZoneSoon(zoneInfo.Name);
 
                         _log.Write(remoteEP, protocol, "DNS Server successfully processed a zone UPDATE request for zone: " + zoneInfo.DisplayName);
 

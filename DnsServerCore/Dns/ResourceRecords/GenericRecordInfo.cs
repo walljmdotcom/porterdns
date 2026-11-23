@@ -108,6 +108,18 @@ namespace DnsServerCore.Dns.ResourceRecords
 
         #region public
 
+        /// <summary>
+        /// Sets the fields as stored, past the property setters, as reading a zone file does: an SOA record keeps a
+        /// disabled flag or expiry it was stored with, and a comment is taken whatever its length.
+        /// </summary>
+        internal void Restore(bool disabled, string comments, DateTime lastModified, uint expiryTtl)
+        {
+            _disabled = disabled;
+            _comments = comments;
+            _lastModified = lastModified;
+            _expiryTtl = expiryTtl;
+        }
+
         public uint GetPendingExpiryTtl()
         {
             uint elapsedSeconds = Convert.ToUInt32((DateTime.UtcNow - _lastModified).TotalSeconds);

@@ -423,7 +423,7 @@ namespace DnsServerCore.Dns.Zones
                 }
 
                 if (saveZone)
-                    _dnsServer.AuthZoneManager.SaveZoneFile(_name);
+                    _dnsServer.AuthZoneManager.SaveZoneSoon(_name);
             }
             catch (Exception ex)
             {

@@ -125,14 +125,14 @@ internal sealed class ZoneDnssecEndpoints
         zones.MapGet("/{name}/dnssec", endpoints.Get);
         zones.MapPut("/{name}/dnssec", endpoints.ReplaceAsync);
         zones.MapPost("/{name}/dnssec/sign", endpoints.SignAsync);
-        zones.MapPost("/{name}/dnssec/unsign", endpoints.Unsign);
+        zones.MapPost("/{name}/dnssec/unsign", endpoints.UnsignAsync);
         zones.MapGet("/{name}/dnssec/ds", endpoints.DelegationSigners);
         zones.MapPost("/{name}/dnssec/keys", endpoints.AddKeyAsync);
-        zones.MapPost("/{name}/dnssec/keys/publish", endpoints.Publish);
+        zones.MapPost("/{name}/dnssec/keys/publish", endpoints.PublishAsync);
         zones.MapPatch("/{name}/dnssec/keys/{keyTag}", endpoints.UpdateKeyAsync);
-        zones.MapDelete("/{name}/dnssec/keys/{keyTag}", endpoints.DeleteKey);
-        zones.MapPost("/{name}/dnssec/keys/{keyTag}/activate", endpoints.Activate);
-        zones.MapPost("/{name}/dnssec/keys/{keyTag}/rollover", endpoints.Rollover);
+        zones.MapDelete("/{name}/dnssec/keys/{keyTag}", endpoints.DeleteKeyAsync);
+        zones.MapPost("/{name}/dnssec/keys/{keyTag}/activate", endpoints.ActivateAsync);
+        zones.MapPost("/{name}/dnssec/keys/{keyTag}/rollover", endpoints.RolloverAsync);
         zones.MapPost("/{name}/dnssec/keys/{keyTag}/retire", endpoints.RetireAsync);
     }
 
@@ -193,14 +193,18 @@ internal sealed class ZoneDnssecEndpoints
             () => Zones.SignPrimaryZone(zone.Name, ksk, zsk, dnskeyTtl, nsec3, iterations, saltLength)
         );
 
-        return Done(context, zone, "signed with " + RecordDataCodec.EnumName(algorithm) + (nsec3 ? " and NSEC3" : ""));
+        return await DoneAsync(
+            context,
+            zone,
+            "signed with " + RecordDataCodec.EnumName(algorithm) + (nsec3 ? " and NSEC3" : "")
+        );
     }
 
-    private IResult Unsign(HttpContext context, string name)
+    private async Task<IResult> UnsignAsync(HttpContext context, string name)
     {
         AuthZoneInfo zone = RequireSigned(context, name);
         Apply(context, zone, () => Zones.UnsignPrimaryZone(zone.Name));
-        return Done(context, zone, "unsigned");
+        return await DoneAsync(context, zone, "unsigned");
     }
 
     /// <summary>Changes the proof of non-existence, its NSEC3 parameters, and the DNSKEY TTL.</summary>
@@ -261,7 +265,7 @@ internal sealed class ZoneDnssecEndpoints
                 Zones.UpdatePrimaryZoneDnsKeyTtl(zone.Name, dnskeyTtl);
         });
 
-        return Done(context, zone, "DNSSEC properties were changed");
+        return await DoneAsync(context, zone, "DNSSEC properties were changed");
     }
 
     private IResult DelegationSigners(HttpContext context, string name)
@@ -347,7 +351,7 @@ internal sealed class ZoneDnssecEndpoints
             added = key;
         }
 
-        Logged(context, zone, "DNSSEC key " + added.KeyTag + " was added");
+        await SavedAsync(context, zone, "DNSSEC key " + added.KeyTag + " was added");
         return ApiJson.Created(DescribeKey(added));
     }
 
@@ -386,11 +390,11 @@ internal sealed class ZoneDnssecEndpoints
             () => Zones.UpdatePrimaryZoneDnssecPrivateKey(zone.Name, key.KeyTag, rolloverDays)
         );
 
-        Logged(context, zone, "DNSSEC key " + key.KeyTag + " now rolls over after " + rolloverDays + " days");
+        await SavedAsync(context, zone, "DNSSEC key " + key.KeyTag + " now rolls over after " + rolloverDays + " days");
         return ApiJson.Ok(DescribeKey(updated));
     }
 
-    private IResult DeleteKey(HttpContext context, string name, string keyTag)
+    private async Task<IResult> DeleteKeyAsync(HttpContext context, string name, string keyTag)
     {
         AuthZoneInfo zone = RequireSigned(context, name);
         DnssecPrivateKey key = RequireKey(zone, keyTag);
@@ -399,22 +403,22 @@ internal sealed class ZoneDnssecEndpoints
             return ApiProblem.Conflict("Only a key that isn't published yet can be deleted. Retire it instead.");
 
         Apply(context, zone, () => Zones.DeletePrimaryZoneDnssecPrivateKey(zone.Name, key.KeyTag));
-        Logged(context, zone, "DNSSEC key " + key.KeyTag + " was deleted");
+        await SavedAsync(context, zone, "DNSSEC key " + key.KeyTag + " was deleted");
         return TypedResults.NoContent();
     }
 
-    private IResult Publish(HttpContext context, string name)
+    private async Task<IResult> PublishAsync(HttpContext context, string name)
     {
         AuthZoneInfo zone = RequireSigned(context, name);
         if (!KeysOf(zone).Any(static key => key.State == DnssecPrivateKeyState.Generated))
             return ApiProblem.Conflict("No key is waiting to be published.");
 
         Apply(context, zone, () => Zones.PublishAllGeneratedPrimaryZoneDnssecPrivateKeys(zone.Name));
-        return Done(context, zone, "had its generated DNSSEC keys published");
+        return await DoneAsync(context, zone, "had its generated DNSSEC keys published");
     }
 
     /// <summary>Activates a ready KSK by hand, once the parent zone serves its DS.</summary>
-    private IResult Activate(HttpContext context, string name, string keyTag)
+    private async Task<IResult> ActivateAsync(HttpContext context, string name, string keyTag)
     {
         AuthZoneInfo zone = RequireSigned(context, name);
         DnssecPrivateKey key = RequireKey(zone, keyTag);
@@ -426,11 +430,11 @@ internal sealed class ZoneDnssecEndpoints
         }
 
         Apply(context, zone, () => Zones.ActivatePrimaryZoneKskDnsKey(zone.Name, key.KeyTag));
-        return Done(context, zone, "had DNSSEC key " + key.KeyTag + " activated");
+        return await DoneAsync(context, zone, "had DNSSEC key " + key.KeyTag + " activated");
     }
 
     /// <summary>Makes a successor for the key and sets the key to retire once the successor takes over.</summary>
-    private IResult Rollover(HttpContext context, string name, string keyTag)
+    private async Task<IResult> RolloverAsync(HttpContext context, string name, string keyTag)
     {
         AuthZoneInfo zone = RequireSigned(context, name);
         DnssecPrivateKey key = RequireKey(zone, keyTag);
@@ -439,7 +443,7 @@ internal sealed class ZoneDnssecEndpoints
             return ApiProblem.Conflict("Only a ready or active key that isn't retiring can be rolled over.");
 
         Apply(context, zone, () => Zones.RolloverPrimaryZoneDnsKey(zone.Name, key.KeyTag));
-        return Done(context, zone, "had DNSSEC key " + key.KeyTag + " rolled over");
+        return await DoneAsync(context, zone, "had DNSSEC key " + key.KeyTag + " rolled over");
     }
 
     private async Task<IResult> RetireAsync(HttpContext context, string name, string keyTag)
@@ -459,7 +463,7 @@ internal sealed class ZoneDnssecEndpoints
             );
         }
 
-        return Done(context, zone, "had DNSSEC key " + key.KeyTag + " retired");
+        return await DoneAsync(context, zone, "had DNSSEC key " + key.KeyTag + " retired");
     }
 
     private AuthZoneInfo RequirePrimary(HttpContext context, string name)
@@ -520,10 +524,17 @@ internal sealed class ZoneDnssecEndpoints
         }
     }
 
-    private IResult Done(HttpContext context, AuthZoneInfo zone, string what)
+    private async Task<IResult> DoneAsync(HttpContext context, AuthZoneInfo zone, string what)
     {
-        Logged(context, zone, what);
+        await SavedAsync(context, zone, what);
         return ApiJson.Ok(Describe(zone));
+    }
+
+    /// <summary>Writes the changed zone, keys included, to porter.db and logs the change.</summary>
+    private async Task SavedAsync(HttpContext context, AuthZoneInfo zone, string what)
+    {
+        await Zones.SaveZoneAsync(zone.Name);
+        Logged(context, zone, what);
     }
 
     private void Logged(HttpContext context, AuthZoneInfo zone, string what) =>

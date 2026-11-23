@@ -272,7 +272,7 @@ namespace DnsServerCore.Dns.Zones
                             _expiry = DateTime.UtcNow.AddSeconds(result.Item2);
                             _isExpired = false;
                             _resync = false;
-                            _dnsServer.AuthZoneManager.SaveZoneFile(_name);
+                            _dnsServer.AuthZoneManager.SaveZoneSoon(_name);
 
                             if (_validationFailed)
                                 ResetRefreshTimer(Math.Max(latestSoa.Retry, _dnsServer.AuthZoneManager.MinSoaRetry) * 1000); //zone validation failed, set timer for retry

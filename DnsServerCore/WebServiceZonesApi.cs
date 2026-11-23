@@ -2349,8 +2349,10 @@ namespace DnsServerCore
                     if (!_dnsWebService._authManager.IsPermitted(PermissionSection.Zones, zoneInfo.Name, sessionUser, PermissionFlag.Delete))
                         throw new DnsWebServiceException("Access was denied.");
 
-                    if (!_dnsWebService._dnsServer.AuthZoneManager.DeleteZone(zoneInfo, true))
+                    if (!_dnsWebService._dnsServer.AuthZoneManager.DeleteZone(zoneInfo))
                         throw new DnsWebServiceException("Failed to delete the zone '" + zoneInfo.DisplayName + "': no such zone exists.");
+
+                    _dnsWebService._dnsServer.AuthZoneManager.SaveZoneSoon(zoneInfo.Name);
 
                     _dnsWebService._authManager.RemoveAllPermissions(PermissionSection.Zones, zoneInfo.Name);
                     await _dnsWebService._authManager.SaveAsync();
@@ -2382,7 +2384,7 @@ namespace DnsServerCore
                     throw new DnsWebServiceException("Access was denied.");
 
                 zoneInfo.Disabled = false;
-                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(zoneInfo.Name);
+                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneSoon(zoneInfo.Name);
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] " + zoneInfo.TypeName + " zone was enabled: " + zoneInfo.DisplayName);
 
@@ -2410,7 +2412,7 @@ namespace DnsServerCore
                     throw new DnsWebServiceException("Access was denied.");
 
                 zoneInfo.Disabled = true;
-                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(zoneInfo.Name);
+                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneSoon(zoneInfo.Name);
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] " + zoneInfo.TypeName + " zone was disabled: " + zoneInfo.DisplayName);
 
@@ -2918,7 +2920,7 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] " + zoneInfo.TypeName + " zone options were updated successfully: " + zoneInfo.DisplayName);
 
-                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(zoneInfo.Name);
+                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneSoon(zoneInfo.Name);
             }
 
             public void ResyncZone(HttpContext context)
@@ -3386,7 +3388,7 @@ namespace DnsServerCore
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] New record was added to " + zoneInfo.TypeName + " zone '" + zoneInfo.DisplayName + "' successfully {record: " + newRecord.ToString() + "}");
 
                 //save zone
-                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(zoneInfo.Name);
+                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneSoon(zoneInfo.Name);
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
 
@@ -3727,7 +3729,7 @@ namespace DnsServerCore
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Record was deleted from " + zoneInfo.TypeName + " zone '" + zoneInfo.DisplayName + "' successfully {domain: " + domain + "; type: " + type + ";}");
 
-                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(zoneInfo.Name);
+                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneSoon(zoneInfo.Name);
             }
 
             public async Task UpdateRecordAsync(HttpContext context)
@@ -4319,7 +4321,7 @@ namespace DnsServerCore
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] Record was updated for " + zoneInfo.TypeName + " zone '" + zoneInfo.DisplayName + "' successfully {" + (oldRecord is null ? "" : "oldRecord: " + oldRecord.ToString() + "; ") + "newRecord: " + newRecord.ToString() + "}");
 
                 //save zone
-                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneFile(zoneInfo.Name);
+                _dnsWebService._dnsServer.AuthZoneManager.SaveZoneSoon(zoneInfo.Name);
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
 

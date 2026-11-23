@@ -29,9 +29,10 @@ public sealed class BackupRestoreTests
         zones.CreatePrimaryZone("kept.test", false);
         byte[] zip = await BackupCalls.TakeAsync(web, "zones");
 
-        zones.DeleteZone("kept.test", true);
+        zones.DeleteZone("kept.test");
+        await zones.SaveZoneAsync("kept.test");
         zones.CreatePrimaryZone("added.test", false);
-        zones.SavePendingZoneFiles();
+        await zones.SaveZoneAsync("added.test");
 
         V1Reply reply = (await BackupCalls.RestoreAsync(web, zip, "zones")).Expect(HttpStatusCode.OK);
 
@@ -39,6 +40,7 @@ public sealed class BackupRestoreTests
         Assert.False(reply.Json.GetProperty("restarting").GetBoolean());
         Assert.NotNull(zones.GetAuthZoneInfo("kept.test"));
         Assert.Null(zones.GetAuthZoneInfo("added.test"));
+        Assert.Equal(["kept.test"], await Zones.ZoneStore.NamesAsync(web.WebService.ConfigFolder));
     }
 
     [Fact]

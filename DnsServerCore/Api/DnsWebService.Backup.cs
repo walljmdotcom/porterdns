@@ -17,10 +17,6 @@ public sealed partial class DnsWebService
 
         bool settings = parts.HasFlag(BackupParts.Settings);
 
-        // The engine backs up the zone files, and a change waits a few seconds before it reaches its file.
-        if (parts.HasFlag(BackupParts.Zones))
-            _dnsServer.AuthZoneManager.SavePendingZoneFiles();
-
         return BackupConfigAsync(
             zip,
             authConfig: parts.HasFlag(BackupParts.SignIn),
@@ -78,7 +74,7 @@ public sealed partial class DnsWebService
     /// </summary>
     private void CreatePartFolders()
     {
-        foreach (string folder in (string[])["zones", "scopes", "apps"])
+        foreach (string folder in (string[])["scopes", "apps"])
             Directory.CreateDirectory(Path.Combine(_configFolder, folder));
     }
 }
