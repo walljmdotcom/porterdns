@@ -48,7 +48,7 @@ namespace DnsServerCore.Dhcp
     //Client Fully Qualified Domain Name(FQDN) Option
     //https://datatracker.ietf.org/doc/html/rfc4702
 
-    public sealed class DhcpServer : IDisposable
+    public sealed partial class DhcpServer : IDisposable
     {
         #region enum
 
@@ -89,27 +89,12 @@ namespace DnsServerCore.Dhcp
 
         #region constructor
 
+        /// <param name="scopesFolder">Where upstream kept its scope files, read once when they are imported.</param>
         public DhcpServer(string scopesFolder, LogManager log)
         {
             _scopesFolder = scopesFolder;
             _log = log;
             _network = new SocketNetwork(this);
-
-            if (!Directory.Exists(_scopesFolder))
-            {
-                Directory.CreateDirectory(_scopesFolder);
-
-                //create default scope
-                Scope scope = new Scope("Default", false, IPAddress.Parse("192.168.1.1"), IPAddress.Parse("192.168.1.254"), IPAddress.Parse("255.255.255.0"), _log, this);
-                scope.Exclusions = new Exclusion[] { new Exclusion(IPAddress.Parse("192.168.1.1"), IPAddress.Parse("192.168.1.10")) };
-                scope.RouterAddress = IPAddress.Parse("192.168.1.1");
-                scope.UseThisDnsServer = true;
-                scope.DomainName = "home";
-                scope.LeaseTimeDays = 1;
-                scope.IgnoreClientIdentifierOption = true;
-
-                SaveScopeFile(scope);
-            }
         }
 
         #endregion
@@ -118,6 +103,7 @@ namespace DnsServerCore.Dhcp
 
         bool _disposed;
 
+        /// <summary>Stops listening and drops every scope without saving. <see cref="StopAsync"/> saves first.</summary>
         public void Dispose()
         {
             if (_disposed)
@@ -125,7 +111,12 @@ namespace DnsServerCore.Dhcp
 
             _maintenanceTimer?.Dispose();
 
-            Stop();
+            if (_state == ServiceState.Running)
+            {
+                _state = ServiceState.Stopping;
+                UnloadAllScopes();
+                _state = ServiceState.Stopped;
+            }
 
             if (_scopes is not null)
             {
@@ -1265,7 +1256,7 @@ namespace DnsServerCore.Dhcp
             return false;
         }
 
-        private async Task LoadScopeAsync(Scope scope, bool waitForInterface)
+        private void RegisterScope(Scope scope)
         {
             foreach (KeyValuePair<string, Scope> entry in _scopes)
             {
@@ -1277,6 +1268,11 @@ namespace DnsServerCore.Dhcp
 
             if (!_scopes.TryAdd(scope.Name, scope))
                 throw new DhcpServerException("Scope with same name already exists.");
+        }
+
+        private async Task LoadScopeAsync(Scope scope, bool waitForInterface)
+        {
+            RegisterScope(scope);
 
             if (scope.Enabled)
             {
@@ -1300,118 +1296,50 @@ namespace DnsServerCore.Dhcp
             }
         }
 
-        private void LoadAllScopeFiles()
+        private void UnloadAllScopes()
         {
-            string[] scopeFiles = Directory.GetFiles(_scopesFolder, "*.scope", SearchOption.TopDirectoryOnly);
-
-            foreach (string scopeFile in scopeFiles)
-                _ = LoadScopeFileAsync(scopeFile);
-
-            _lastModifiedScopesSavedOn = DateTime.UtcNow;
-        }
-
-        private async Task LoadScopeFileAsync(string scopeFile)
-        {
-            //load scope file async to allow waiting for interface to come up
-            try
-            {
-                using (FileStream fS = new FileStream(scopeFile, FileMode.Open, FileAccess.Read))
-                {
-                    await LoadScopeAsync(new Scope(fS, _log, this), true);
-                }
-            }
-            catch (Exception ex)
-            {
-                _log.Write("DHCP Server failed to load scope file: " + scopeFile, ex);
-            }
-        }
-
-        private void SaveScopeFile(Scope scope)
-        {
-            string tmpScopeFile = Path.Combine(_scopesFolder, scope.Name + ".tmp");
-            string scopeFile = Path.Combine(_scopesFolder, scope.Name + ".scope");
-
-            try
-            {
-                using (FileStream fS = new FileStream(tmpScopeFile, FileMode.Create, FileAccess.Write))
-                {
-                    scope.WriteTo(fS);
-                }
-
-                File.Move(tmpScopeFile, scopeFile, true);
-
-                _log.Write("DHCP Server successfully saved scope file: " + scopeFile);
-            }
-            catch (Exception ex)
-            {
-                _log.Write("DHCP Server failed to save scope file: " + scopeFile, ex);
-            }
-        }
-
-        private void DeleteScopeFile(string scopeName)
-        {
-            string scopeFile = Path.Combine(_scopesFolder, scopeName + ".scope");
-
-            try
-            {
-                File.Delete(scopeFile);
-
-                _log.Write("DHCP Server successfully deleted scope file: " + scopeFile);
-            }
-            catch (Exception ex)
-            {
-                _log.Write("DHCP Server failed to delete scope file: " + scopeFile, ex);
-            }
-        }
-
-        private void SaveModifiedScopes()
-        {
-            DateTime currentDateTime = DateTime.UtcNow;
-
             foreach (KeyValuePair<string, Scope> scope in _scopes)
-            {
-                if (scope.Value.LastModified > _lastModifiedScopesSavedOn)
-                    SaveScopeFile(scope.Value);
-            }
+                UnloadScope(scope.Value, false);
 
-            _lastModifiedScopesSavedOn = currentDateTime;
+            _udpListeners.Clear();
+        }
+
+        private async Task MaintainAsync()
+        {
+            try
+            {
+                foreach (KeyValuePair<string, Scope> scope in _scopes)
+                {
+                    scope.Value.RemoveExpiredOffers();
+                    scope.Value.RemoveExpiredDeclines();
+
+                    int expiredLeases = scope.Value.RemoveExpiredLeases();
+                    if (expiredLeases > 0)
+                        _log.Write("DHCP Server removed " + expiredLeases + " expired lease(s) from scope: " + scope.Value.Name);
+                }
+
+                await SaveModifiedScopesAsync();
+            }
+            catch (Exception ex)
+            {
+                _log.Write(ex);
+            }
+            finally
+            {
+                try
+                {
+                    if (_state == ServiceState.Running)
+                        _maintenanceTimer?.Change(MAINTENANCE_TIMER_INTERVAL, Timeout.Infinite);
+                }
+                catch (ObjectDisposedException)
+                { }
+            }
         }
 
         private void StartMaintenanceTimer()
         {
             if (_maintenanceTimer == null)
-            {
-                _maintenanceTimer = new Timer(delegate (object state)
-                {
-                    try
-                    {
-                        foreach (KeyValuePair<string, Scope> scope in _scopes)
-                        {
-                            scope.Value.RemoveExpiredOffers();
-                            scope.Value.RemoveExpiredDeclines();
-
-                            int expiredLeases = scope.Value.RemoveExpiredLeases();
-                            if (expiredLeases > 0)
-                                _log.Write("DHCP Server removed " + expiredLeases + " expired lease(s) from scope: " + scope.Value.Name);
-                        }
-
-                        SaveModifiedScopes();
-                    }
-                    catch (Exception ex)
-                    {
-                        _log.Write(ex);
-                    }
-                    finally
-                    {
-                        try
-                        {
-                            _maintenanceTimer?.Change(MAINTENANCE_TIMER_INTERVAL, Timeout.Infinite);
-                        }
-                        catch (ObjectDisposedException)
-                        { }
-                    }
-                }, null, Timeout.Infinite, Timeout.Infinite);
-            }
+                _maintenanceTimer = new Timer(delegate (object state) { _ = MaintainAsync(); }, null, Timeout.Infinite, Timeout.Infinite);
 
             _maintenanceTimer.Change(MAINTENANCE_TIMER_INTERVAL, Timeout.Infinite);
         }
@@ -1425,7 +1353,9 @@ namespace DnsServerCore.Dhcp
 
         #region public
 
-        public void Start()
+        /// <summary>Loads the scopes porter.db holds, turns on those that were on, and starts lease upkeep.</summary>
+        /// <exception cref="InvalidDataException">porter.db holds a scope the server can't take. Nothing is loaded.</exception>
+        public async Task StartAsync()
         {
             if (_disposed)
                 ObjectDisposedException.ThrowIf(_disposed, this);
@@ -1435,13 +1365,23 @@ namespace DnsServerCore.Dhcp
 
             _state = ServiceState.Starting;
 
-            LoadAllScopeFiles();
+            try
+            {
+                await LoadStoredScopesAsync();
+            }
+            catch
+            {
+                _state = ServiceState.Stopped;
+                throw;
+            }
+
             StartMaintenanceTimer();
 
             _state = ServiceState.Running;
         }
 
-        public void Stop()
+        /// <summary>Saves the scopes changed since the last save, then stops listening and drops every scope.</summary>
+        public async Task StopAsync()
         {
             if (_state != ServiceState.Running)
                 return;
@@ -1450,20 +1390,16 @@ namespace DnsServerCore.Dhcp
 
             StopMaintenanceTimer();
 
-            SaveModifiedScopes();
-
-            foreach (KeyValuePair<string, Scope> scope in _scopes)
-                UnloadScope(scope.Value, false);
-
-            _udpListeners.Clear();
+            await CloseStoredScopesAsync();
 
             _state = ServiceState.Stopped;
         }
 
+        /// <summary>Adds the scope, turning it on when it is enabled, and saves it before returning.</summary>
         public async Task AddScopeAsync(Scope scope)
         {
             await LoadScopeAsync(scope, false);
-            SaveScopeFile(scope);
+            await SaveScopeAsync(scope.Name);
         }
 
         public Scope GetScope(string name)
@@ -1476,7 +1412,8 @@ namespace DnsServerCore.Dhcp
             return null;
         }
 
-        public void RenameScope(string oldName, string newName)
+        /// <summary>Renames the scope and saves it under its new name before returning.</summary>
+        public async Task RenameScopeAsync(string oldName, string newName)
         {
             Scope.ValidateScopeName(newName);
 
@@ -1489,16 +1426,16 @@ namespace DnsServerCore.Dhcp
             scope.Name = newName;
             _scopes.TryRemove(oldName, out _);
 
-            SaveScopeFile(scope);
-            DeleteScopeFile(oldName);
+            await SaveScopesAsync([oldName, newName]);
         }
 
-        public void DeleteScope(string name)
+        /// <summary>Drops the scope, releasing its leases, and deletes it from porter.db before returning.</summary>
+        public async Task DeleteScopeAsync(string name)
         {
             if (_scopes.TryGetValue(name, out Scope scope))
             {
                 UnloadScope(scope, true);
-                DeleteScopeFile(scope.Name);
+                await SaveScopeAsync(scope.Name);
             }
         }
 
@@ -1509,7 +1446,7 @@ namespace DnsServerCore.Dhcp
                 if (!scope.Enabled && await ActivateScopeAsync(scope, false, throwException))
                 {
                     scope.SetEnabled(true);
-                    SaveScopeFile(scope);
+                    await SaveScopeAsync(name);
 
                     return true;
                 }
@@ -1518,26 +1455,20 @@ namespace DnsServerCore.Dhcp
             return false;
         }
 
-        public bool DisableScope(string name, bool throwException = false)
+        public async Task<bool> DisableScopeAsync(string name, bool throwException = false)
         {
             if (_scopes.TryGetValue(name, out Scope scope))
             {
                 if (scope.Enabled && DeactivateScope(scope, true, throwException))
                 {
                     scope.SetEnabled(false);
-                    SaveScopeFile(scope);
+                    await SaveScopeAsync(name);
 
                     return true;
                 }
             }
 
             return false;
-        }
-
-        public void SaveScope(string name)
-        {
-            if (_scopes.TryGetValue(name, out Scope scope))
-                SaveScopeFile(scope);
         }
 
         public IDictionary<string, string> GetAddressHostNameMap()

@@ -38,7 +38,7 @@ using TechnitiumLibrary.Net.Dns.ResourceRecords;
 
 namespace DnsServerCore.Dhcp
 {
-    public sealed class Scope : IComparable<Scope>, IDisposable
+    public sealed partial class Scope : IComparable<Scope>, IDisposable
     {
         #region variables
 
@@ -1365,6 +1365,7 @@ namespace DnsServerCore.Dhcp
                 ReleaseLease(lease);
 
             _declinedAddresses[lease.Address] = DateTime.UtcNow + DeclineProbation;
+            _lastModified = DateTime.UtcNow;
         }
 
         internal void ReleaseLease(Lease lease)
@@ -1393,15 +1394,19 @@ namespace DnsServerCore.Dhcp
 
             foreach (KeyValuePair<IPAddress, DateTime> declined in _declinedAddresses)
             {
-                if (utcNow >= declined.Value)
-                    _declinedAddresses.TryRemove(declined);
+                if ((utcNow >= declined.Value) && _declinedAddresses.TryRemove(declined))
+                    _lastModified = utcNow;
             }
         }
 
         /// <summary>Returns a declined address to the pool before its probation ends.</summary>
         internal bool TryRemoveDeclinedAddress(IPAddress address)
         {
-            return _declinedAddresses.TryRemove(address, out _);
+            if (!_declinedAddresses.TryRemove(address, out _))
+                return false;
+
+            _lastModified = DateTime.UtcNow;
+            return true;
         }
 
         /// <summary>The lease a client with this hardware address holds, expired or not, or null.</summary>
@@ -2325,7 +2330,7 @@ namespace DnsServerCore.Dhcp
 
         /// <summary>
         /// Addresses clients declined because another host was using them, each with the time it
-        /// returns to the pool. Kept in memory only, so a restart returns them all.
+        /// returns to the pool.
         /// </summary>
         internal IReadOnlyDictionary<IPAddress, DateTime> DeclinedAddresses
         { get { return _declinedAddresses; } }

@@ -46,6 +46,8 @@ The server's settings are kept in `porter.db` too, not in `dns.config`, `webserv
 
 Zones are kept in `porter.db` too, not in the files under `zones/`. A fix to how upstream reads a zone file goes into the zone file reader (`AuthZoneManager.LoadZoneFrom`, the `AuthZoneInfo` and record info `BinaryReader` constructors, and `DnssecPrivateKey.ReadFrom`), which still reads the files once at import, backups, and the snapshot a failed conversion or zone file upload puts back. A fix to how upstream saves a zone, or to what a zone, record, or DNSSEC key holds, goes into `DnsServerCore/ZoneStorage/StoredZone.cs` and the `zone*` tables, with a new migration when the schema changes. A fix that adds a zone save goes through `AuthZoneManager.SaveZoneSoon`, or `SaveZoneAsync` where an API call waits on it.
 
+DHCP scopes are kept in `porter.db` too, not in the files under `scopes/`. A fix to how upstream reads a scope file goes into the scope file reader (the `Stream` constructor of `Scope` and the `BinaryReader` constructor of `Lease`), which still reads the files once at import and from backups. A fix to how upstream saves a scope, or to what a scope or lease holds, goes into `DnsServerCore/Dhcp/Scope.Storage.cs` and the `dhcp_*` tables, with a new migration when the schema changes. A fix that adds a scope save goes through `DhcpServer.SaveScopeAsync` where an API call waits on it; a lease change DHCP makes itself is saved by the server's upkeep.
+
 **TechnitiumLibrary.** The vendored copy is kept close to upstream, so a library fix usually applies as its own commit's diff:
 
 ```

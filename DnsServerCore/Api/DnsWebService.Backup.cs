@@ -69,12 +69,11 @@ public sealed partial class DnsWebService
     }
 
     /// <summary>
-    /// The engine lists each part's folder when it backs up or restores it, and a server that never used the part
-    /// may not have made it yet.
+    /// The engine lists the apps folder when it backs up or restores apps, and a server that never installed one may
+    /// not have made it yet.
     /// </summary>
     private void CreatePartFolders()
     {
-        foreach (string folder in (string[])["scopes", "apps"])
-            Directory.CreateDirectory(Path.Combine(_configFolder, folder));
+        Directory.CreateDirectory(Path.Combine(_configFolder, "apps"));
     }
 }

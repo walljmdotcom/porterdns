@@ -74,6 +74,19 @@ namespace DnsServerCore.Dhcp
             : this(type, hostName, hardwareAddressType, ParseHardwareAddress(hardwareAddress), address, comments)
         { }
 
+        /// <summary>A lease as it was stored, with the times it was obtained and expires.</summary>
+        internal Lease(LeaseType type, ClientIdentifierOption clientIdentifier, string hostName, byte[] hardwareAddress, IPAddress address, string comments, DateTime leaseObtained, DateTime leaseExpires)
+        {
+            _type = type;
+            _clientIdentifier = clientIdentifier;
+            _hostName = hostName;
+            _hardwareAddress = hardwareAddress;
+            _address = address;
+            _comments = comments;
+            _leaseObtained = leaseObtained;
+            _leaseExpires = leaseExpires;
+        }
+
         internal Lease(BinaryReader bR)
         {
             byte version = bR.ReadByte();

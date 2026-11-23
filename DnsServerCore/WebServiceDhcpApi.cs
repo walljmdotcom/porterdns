@@ -667,7 +667,7 @@ namespace DnsServerCore
 
                 if (scopeExists)
                 {
-                    _dnsWebService._dhcpServer.SaveScope(scopeName);
+                    await _dnsWebService._dhcpServer.SaveScopeAsync(scopeName);
 
                     _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DHCP scope was updated successfully: " + scopeName);
                 }
@@ -680,13 +680,13 @@ namespace DnsServerCore
 
                 if (request.TryGetQueryOrForm("newName", out string newName) && !newName.Equals(scopeName, StringComparison.Ordinal))
                 {
-                    _dnsWebService._dhcpServer.RenameScope(scopeName, newName);
+                    await _dnsWebService._dhcpServer.RenameScopeAsync(scopeName, newName);
 
                     _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DHCP scope was renamed successfully: '" + scopeName + "' to '" + newName + "'");
                 }
             }
 
-            public void AddReservedLease(HttpContext context)
+            public async Task AddReservedLeaseAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -711,12 +711,12 @@ namespace DnsServerCore
                 if (!scope.TryAddReservedLease(reservedLease))
                     throw new DnsWebServiceException("A reserved lease with same hardware address already exists in scope: " + scopeName);
 
-                _dnsWebService._dhcpServer.SaveScope(scopeName);
+                await _dnsWebService._dhcpServer.SaveScopeAsync(scopeName);
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DHCP scope reserved lease was added successfully: " + scopeName);
             }
 
-            public void RemoveReservedLease(HttpContext context)
+            public async Task RemoveReservedLeaseAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -736,7 +736,7 @@ namespace DnsServerCore
                 if (!scope.TryRemoveReservedLease(hardwareAddress))
                     throw new DnsWebServiceException("No such reserved lease was found in scope: " + scopeName);
 
-                _dnsWebService._dhcpServer.SaveScope(scopeName);
+                await _dnsWebService._dhcpServer.SaveScopeAsync(scopeName);
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DHCP scope reserved lease was removed successfully: " + scopeName);
             }
@@ -755,7 +755,7 @@ namespace DnsServerCore
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DHCP scope was enabled successfully: " + scopeName);
             }
 
-            public void DisableDhcpScope(HttpContext context)
+            public async Task DisableDhcpScopeAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -764,12 +764,12 @@ namespace DnsServerCore
 
                 string scopeName = context.Request.GetQueryOrForm("name");
 
-                _dnsWebService._dhcpServer.DisableScope(scopeName, true);
+                await _dnsWebService._dhcpServer.DisableScopeAsync(scopeName, true);
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DHCP scope was disabled successfully: " + scopeName);
             }
 
-            public void DeleteDhcpScope(HttpContext context)
+            public async Task DeleteDhcpScopeAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -778,12 +778,12 @@ namespace DnsServerCore
 
                 string scopeName = context.Request.GetQueryOrForm("name");
 
-                _dnsWebService._dhcpServer.DeleteScope(scopeName);
+                await _dnsWebService._dhcpServer.DeleteScopeAsync(scopeName);
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DHCP scope was deleted successfully: " + scopeName);
             }
 
-            public void RemoveDhcpLease(HttpContext context)
+            public async Task RemoveDhcpLeaseAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -808,12 +808,12 @@ namespace DnsServerCore
                 else
                     throw new DnsWebServiceException("Parameter 'hardwareAddress' or 'clientIdentifier' missing. At least one of them must be specified.");
 
-                _dnsWebService._dhcpServer.SaveScope(scopeName);
+                await _dnsWebService._dhcpServer.SaveScopeAsync(scopeName);
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DHCP scope's lease was removed successfully: " + scopeName);
             }
 
-            public void ConvertToReservedLease(HttpContext context)
+            public async Task ConvertToReservedLeaseAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -838,12 +838,12 @@ namespace DnsServerCore
                 else
                     throw new DnsWebServiceException("Parameter 'hardwareAddress' or 'clientIdentifier' missing. At least one of them must be specified.");
 
-                _dnsWebService._dhcpServer.SaveScope(scopeName);
+                await _dnsWebService._dhcpServer.SaveScopeAsync(scopeName);
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DHCP scope's lease was reserved successfully: " + scopeName);
             }
 
-            public void ConvertToDynamicLease(HttpContext context)
+            public async Task ConvertToDynamicLeaseAsync(HttpContext context)
             {
                 User sessionUser = _dnsWebService.GetSessionUser(context);
 
@@ -868,7 +868,7 @@ namespace DnsServerCore
                 else
                     throw new DnsWebServiceException("Parameter 'hardwareAddress' or 'clientIdentifier' missing. At least one of them must be specified.");
 
-                _dnsWebService._dhcpServer.SaveScope(scopeName);
+                await _dnsWebService._dhcpServer.SaveScopeAsync(scopeName);
 
                 _dnsWebService._log.Write(_dnsWebService.GetRemoteEndPoint(context), "[" + sessionUser.Username + "] DHCP scope's lease was unreserved successfully: " + scopeName);
             }

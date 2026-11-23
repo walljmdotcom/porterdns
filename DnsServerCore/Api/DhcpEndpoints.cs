@@ -154,9 +154,9 @@ internal sealed class DhcpEndpoints
 
             DhcpScopes.Apply(scope, settings);
             if (renamed)
-                Dhcp.RenameScope(name, settings.Name);
+                await Dhcp.RenameScopeAsync(name, settings.Name);
             else
-                Dhcp.SaveScope(name);
+                await Dhcp.SaveScopeAsync(name);
 
             Logged(
                 context,
@@ -211,7 +211,7 @@ internal sealed class DhcpEndpoints
             }
             else if (hasEnabled && !enabled && scope.Enabled)
             {
-                Dhcp.DisableScope(name, throwException: true);
+                await Dhcp.DisableScopeAsync(name, throwException: true);
                 Logged(context, "DHCP scope was disabled: " + name);
             }
 
@@ -223,7 +223,7 @@ internal sealed class DhcpEndpoints
         }
     }
 
-    /// <summary>Deletes a scope and its file, releasing its leases.</summary>
+    /// <summary>Deletes a scope, releasing its leases.</summary>
     private async Task<IResult> DeleteScopeAsync(HttpContext context, string name, CancellationToken cancellationToken)
     {
         await _writeGate.WaitAsync(cancellationToken);
@@ -232,7 +232,7 @@ internal sealed class DhcpEndpoints
             if (Find(name) is null)
                 return ApiProblem.NotFound();
 
-            Dhcp.DeleteScope(name);
+            await Dhcp.DeleteScopeAsync(name);
             Logged(context, "DHCP scope was deleted: " + name);
             return TypedResults.NoContent();
         }
@@ -277,7 +277,7 @@ internal sealed class DhcpEndpoints
             }
 
             scope.ReleaseLease(lease);
-            Dhcp.SaveScope(name);
+            await Dhcp.SaveScopeAsync(name);
 
             Logged(context, "DHCP lease " + lease.Address + " for " + parsed + " was released in scope: " + name);
             return TypedResults.NoContent();
@@ -341,7 +341,7 @@ internal sealed class DhcpEndpoints
             if (!scope.TryReserve(reservation.ToLease()))
                 return ApiProblem.Conflict("This MAC has a reservation in this scope.");
 
-            Dhcp.SaveScope(name);
+            await Dhcp.SaveScopeAsync(name);
             Logged(
                 context,
                 "DHCP reservation " + reservation.Address + " for " + reservation.Mac + " was added in scope: " + name
@@ -389,7 +389,7 @@ internal sealed class DhcpEndpoints
 
             scope.Unreserve(parsed.ToBytes());
             scope.TryReserve(reservation.ToLease());
-            Dhcp.SaveScope(name);
+            await Dhcp.SaveScopeAsync(name);
 
             Logged(
                 context,
@@ -420,7 +420,7 @@ internal sealed class DhcpEndpoints
                 return ApiProblem.NotFound();
             }
 
-            Dhcp.SaveScope(name);
+            await Dhcp.SaveScopeAsync(name);
             Logged(context, "DHCP reservation for " + parsed + " was removed from scope: " + name);
             return TypedResults.NoContent();
         }
@@ -432,7 +432,7 @@ internal sealed class DhcpEndpoints
 
     /// <summary>
     /// Addresses clients declined because another host answered on them, held out of the pool until
-    /// <c>returnsAt</c>. Held in memory only, so a restart returns them all.
+    /// <c>returnsAt</c>.
     /// </summary>
     private IResult ListDeclined(string name)
     {
@@ -466,6 +466,7 @@ internal sealed class DhcpEndpoints
                 return ApiProblem.NotFound();
             }
 
+            await Dhcp.SaveScopeAsync(name);
             Logged(context, "Declined DHCP address " + parsed + " was returned to the pool of scope: " + name);
             return TypedResults.NoContent();
         }

@@ -52,7 +52,7 @@ public sealed class DhcpWebService : IAsyncLifetime
 
 /// <summary>
 /// /api/v1/dhcp: scopes, leases, reservations, and declined addresses; the checks on what a scope holds; that every
-/// write leaves a scope file that loads to the same scope; and the dhcp section's flags for a session and a token.
+/// write leaves rows in porter.db that load to the same scope; and the dhcp section's flags for a session and a token.
 /// Every test uses its own subnet, except that scopes on the fake interface's subnet are deleted when the test ends.
 /// </summary>
 public sealed class DhcpApiTests : IClassFixture<DhcpWebService>
@@ -74,7 +74,7 @@ public sealed class DhcpApiTests : IClassFixture<DhcpWebService>
     private IApiHost Host => _web.WebService;
 
     [Fact]
-    public async Task AFullScope_RoundTripsThroughCreateAndRead_AndItsFile()
+    public async Task AFullScope_RoundTripsThroughCreateAndRead_AndPorterDb()
     {
         Dictionary<string, object?> body = FullBody();
 
@@ -259,7 +259,10 @@ public sealed class DhcpApiTests : IClassFixture<DhcpWebService>
 
         Assert.Equal([errorField], ZoneCalls.RefusedFields(reply));
         Assert.DoesNotContain(Host.Dhcp.Scopes.Keys, static name => name.StartsWith("Bad", StringComparison.Ordinal));
-        Assert.Empty(Directory.GetFiles(ScopesFolder, "Bad*"));
+        Assert.DoesNotContain(
+            await ScopeStore.NamesAsync(Host.ConfigFolder),
+            static name => name.StartsWith("Bad", StringComparison.Ordinal)
+        );
     }
 
     [Fact]
@@ -318,7 +321,7 @@ public sealed class DhcpApiTests : IClassFixture<DhcpWebService>
     }
 
     [Fact]
-    public async Task NamesAndRanges_CantClash_AndARenameMovesTheFile()
+    public async Task NamesAndRanges_CantClash_AndARenameMovesTheStoredScope()
     {
         (await PostAsync("dhcp/scopes", Body("Old", "10.47.0.10", "10.47.0.20"))).Expect(HttpStatusCode.Created);
 
@@ -341,11 +344,11 @@ public sealed class DhcpApiTests : IClassFixture<DhcpWebService>
         Assert.Equal("New", renamed.GetProperty("name").GetString());
         Assert.Equal("10.47.0.25", renamed.GetProperty("lastAddress").GetString());
         AssertNotFound(await GetAsync("dhcp/scopes/Old"));
-        Assert.False(File.Exists(ScopeFile("Old")));
+        Assert.DoesNotContain("Old", await ScopeStore.NamesAsync(Host.ConfigFolder));
         await AssertSavedAsync("New");
 
         (await DeleteAsync("dhcp/scopes/New")).Expect(HttpStatusCode.NoContent);
-        Assert.False(File.Exists(ScopeFile("New")));
+        Assert.DoesNotContain("New", await ScopeStore.NamesAsync(Host.ConfigFolder));
         AssertNotFound(await GetAsync("dhcp/scopes/New"));
         AssertNotFound(await DeleteAsync("dhcp/scopes/New"));
         AssertNotFound(await PutAsync("dhcp/scopes/New", Body("New", "10.47.0.10", "10.47.0.25")));
@@ -905,25 +908,21 @@ public sealed class DhcpApiTests : IClassFixture<DhcpWebService>
             .Expect(HttpStatusCode.NoContent);
     }
 
-    private string ScopesFolder => Path.Combine(Host.ConfigFolder, "scopes");
-
-    private string ScopeFile(string name) => Path.Combine(ScopesFolder, name + ".scope");
-
     /// <summary>
-    /// Asserts the scope's file loads, as the server loads it at start, to the scope the API describes. Where the
-    /// scope listens isn't in the file.
+    /// Asserts porter.db's rows for the scope load, as the server loads them at start, to the scope the API describes.
+    /// Where the scope listens isn't stored.
     /// </summary>
     private async Task AssertSavedAsync(string name)
     {
         JsonObject served = JsonNode.Parse((await AdminAsync(HttpMethod.Get, "dhcp/scopes/" + name))
             .Expect(HttpStatusCode.OK).Json.GetRawText())?.AsObject() ?? throw new InvalidOperationException();
 
+        StoredScope? stored = await ScopeStore.ReadAsync(Host.ConfigFolder, name);
+        Assert.NotNull(stored);
+
         DhcpScopeResponse loaded;
-        await using (FileStream stream = File.OpenRead(ScopeFile(name)))
-        {
-            using Scope scope = new(stream, Host.Log, Host.Dhcp);
+        using (Scope scope = new(stored, Host.Log, Host.Dhcp))
             loaded = DhcpScopes.Describe(scope);
-        }
 
         JsonObject saved = JsonSerializer.SerializeToNode(loaded, ApiJson.Options)?.AsObject()
             ?? throw new InvalidOperationException();

@@ -80,7 +80,7 @@ public sealed class ScopeInterfaceTests
         Assert.Equal(DhcpHarness.ServerAddress, scope.InterfaceAddress);
         Assert.Equal(["0.0.0.0:67", "192.0.2.1:67"], harness.Network.Bound);
 
-        Assert.True(harness.Server.DisableScope("Test", throwException: true));
+        Assert.True(await harness.Server.DisableScopeAsync("Test", throwException: true));
         Assert.False(scope.Enabled);
         Assert.Empty(harness.Network.Bound);
 
@@ -93,7 +93,7 @@ public sealed class ScopeInterfaceTests
     {
         await using DhcpHarness harness = await DhcpHarness.CreateAsync();
         await harness.NewScopeAsync("192.0.2.10", "192.0.2.20");
-        harness.Server.DisableScope("Test", throwException: true);
+        await harness.Server.DisableScopeAsync("Test", throwException: true);
         harness.Network.RefuseBinds = true;
 
         await Assert.ThrowsAsync<SocketException>(() => harness.Server.EnableScopeAsync("Test", throwException: true));

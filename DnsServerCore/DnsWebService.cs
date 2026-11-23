@@ -598,11 +598,12 @@ namespace DnsServerCore
 
                 if (scopes)
                 {
-                    string[] scopeFiles = Directory.GetFiles(Path.Combine(_configFolder, "scopes"), "*.scope", SearchOption.TopDirectoryOnly);
-                    foreach (string scopeFile in scopeFiles)
+                    foreach ((string name, byte[] bytes) in _dhcpServer.BackupScopeFiles())
                     {
-                        string entryName = "scopes/" + Path.GetFileName(scopeFile);
-                        backupZip.CreateEntryFromFile(scopeFile, entryName);
+                        await using (Stream stream = backupZip.CreateEntry("scopes/" + name).Open())
+                        {
+                            await stream.WriteAsync(bytes);
+                        }
                     }
                 }
 
@@ -786,33 +787,7 @@ namespace DnsServerCore
                     if (zones)
                     {
                         //porter.db holds the zones, so the backup's zone files are read into memory and written there
-                        List<(string Name, byte[] Bytes)> zoneFiles = new List<(string Name, byte[] Bytes)>();
-
-                        foreach (ZipArchiveEntry entry in backupZip.Entries)
-                        {
-                            bool zoneFile = entry.FullName.StartsWith("zones/", StringComparison.Ordinal)
-                                && entry.Name.EndsWith(".zone", StringComparison.OrdinalIgnoreCase);
-
-                            if (zoneFile)
-                            {
-                                try
-                                {
-                                    using (MemoryStream mS = new MemoryStream())
-                                    {
-                                        await using (Stream stream = entry.Open())
-                                        {
-                                            await stream.CopyToAsync(mS);
-                                        }
-
-                                        zoneFiles.Add((entry.FullName, mS.ToArray()));
-                                    }
-                                }
-                                catch (Exception ex)
-                                {
-                                    _log.Write(ex);
-                                }
-                            }
-                        }
+                        List<(string Name, byte[] Bytes)> zoneFiles = await ReadBackupFilesAsync(backupZip, "zones/", ".zone");
 
                         await _dnsServer.AuthZoneManager.RestoreZonesAsync(zoneFiles, deleteExistingFiles);
                         await InspectAndFixZonePermissionsAsync();
@@ -961,50 +936,10 @@ namespace DnsServerCore
 
                     if (scopes)
                     {
-                        //stop dhcp server
-                        _dhcpServer.Stop();
+                        //porter.db holds the scopes, so the backup's scope files are read into memory and written there
+                        List<(string Name, byte[] Bytes)> scopeFiles = await ReadBackupFilesAsync(backupZip, "scopes/", ".scope");
 
-                        try
-                        {
-                            if (deleteExistingFiles)
-                            {
-                                //delete existing scope files
-                                string[] scopeFiles = Directory.GetFiles(Path.Combine(_configFolder, "scopes"), "*.scope", SearchOption.TopDirectoryOnly);
-
-                                foreach (string scopeFile in scopeFiles)
-                                {
-                                    try
-                                    {
-                                        File.Delete(scopeFile);
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        _log.Write(ex);
-                                    }
-                                }
-                            }
-
-                            //extract scope files from backup
-                            foreach (ZipArchiveEntry entry in backupZip.Entries)
-                            {
-                                if (entry.FullName.StartsWith("scopes/", StringComparison.Ordinal))
-                                {
-                                    try
-                                    {
-                                        await entry.ExtractToFileAsync(Path.Combine(_configFolder, "scopes", entry.Name), true);
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        _log.Write(ex);
-                                    }
-                                }
-                            }
-                        }
-                        finally
-                        {
-                            //start dhcp server
-                            _dhcpServer.Start();
-                        }
+                        await _dhcpServer.RestoreScopesAsync(scopeFiles, deleteExistingFiles);
                     }
 
                     if (stats)
@@ -1084,6 +1019,40 @@ namespace DnsServerCore
             {
                 await stream.WriteAsync(certificate.Pkcs12);
             }
+        }
+
+        /// <summary>
+        /// The backup's files under a folder that end with the extension, each with its name in the backup and its
+        /// bytes. A file that can't be read is logged and left out.
+        /// </summary>
+        private async Task<List<(string Name, byte[] Bytes)>> ReadBackupFilesAsync(ZipArchive backupZip, string folder, string extension)
+        {
+            List<(string Name, byte[] Bytes)> files = new List<(string Name, byte[] Bytes)>();
+
+            foreach (ZipArchiveEntry entry in backupZip.Entries)
+            {
+                if (!entry.FullName.StartsWith(folder, StringComparison.Ordinal) || !entry.Name.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                try
+                {
+                    using (MemoryStream mS = new MemoryStream())
+                    {
+                        await using (Stream stream = entry.Open())
+                        {
+                            await stream.CopyToAsync(mS);
+                        }
+
+                        files.Add((entry.FullName, mS.ToArray()));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _log.Write(ex);
+                }
+            }
+
+            return files;
         }
 
         private static async Task CreateBackupEntryFromSharedFileAsync(ZipArchive backupZip, string sourceFileName, string entryName)
@@ -1813,17 +1782,17 @@ namespace DnsServerCore
 
             //dhcp
             app.MapGetAndPost("/api/dhcp/leases/list", _dhcpApi.ListDhcpLeases);
-            app.MapGetAndPost("/api/dhcp/leases/remove", _dhcpApi.RemoveDhcpLease);
-            app.MapGetAndPost("/api/dhcp/leases/convertToReserved", _dhcpApi.ConvertToReservedLease);
-            app.MapGetAndPost("/api/dhcp/leases/convertToDynamic", _dhcpApi.ConvertToDynamicLease);
+            app.MapGetAndPost("/api/dhcp/leases/remove", _dhcpApi.RemoveDhcpLeaseAsync);
+            app.MapGetAndPost("/api/dhcp/leases/convertToReserved", _dhcpApi.ConvertToReservedLeaseAsync);
+            app.MapGetAndPost("/api/dhcp/leases/convertToDynamic", _dhcpApi.ConvertToDynamicLeaseAsync);
             app.MapGetAndPost("/api/dhcp/scopes/list", _dhcpApi.ListDhcpScopes);
             app.MapGetAndPost("/api/dhcp/scopes/get", _dhcpApi.GetDhcpScope);
             app.MapGetAndPost("/api/dhcp/scopes/set", _dhcpApi.SetDhcpScopeAsync);
-            app.MapGetAndPost("/api/dhcp/scopes/addReservedLease", _dhcpApi.AddReservedLease);
-            app.MapGetAndPost("/api/dhcp/scopes/removeReservedLease", _dhcpApi.RemoveReservedLease);
+            app.MapGetAndPost("/api/dhcp/scopes/addReservedLease", _dhcpApi.AddReservedLeaseAsync);
+            app.MapGetAndPost("/api/dhcp/scopes/removeReservedLease", _dhcpApi.RemoveReservedLeaseAsync);
             app.MapGetAndPost("/api/dhcp/scopes/enable", _dhcpApi.EnableDhcpScopeAsync);
-            app.MapGetAndPost("/api/dhcp/scopes/disable", _dhcpApi.DisableDhcpScope);
-            app.MapGetAndPost("/api/dhcp/scopes/delete", _dhcpApi.DeleteDhcpScope);
+            app.MapGetAndPost("/api/dhcp/scopes/disable", _dhcpApi.DisableDhcpScopeAsync);
+            app.MapGetAndPost("/api/dhcp/scopes/delete", _dhcpApi.DeleteDhcpScopeAsync);
 
             //administration
             app.MapGetAndPost("/api/admin/sessions/list", _authApi.ListSessions);
@@ -2371,6 +2340,9 @@ namespace DnsServerCore
 
                 await InspectAndFixZonePermissionsAsync();
 
+                // Imports upstream's scope files the first time, and fails the start on a scope file it can't import.
+                await _dhcpServer.OpenAsync(data.Porter, CancellationToken.None);
+
                 //load allowed zone and blocked zone files
                 _dnsServer.AllowedZoneManager.LoadAllowedZoneFile();
                 _dnsServer.BlockedZoneManager.LoadBlockedZoneFile();
@@ -2384,7 +2356,7 @@ namespace DnsServerCore
 
                 //start dns and dhcp
                 await _dnsServer.StartAsync(throwIfBindFails);
-                _dhcpServer.Start();
+                await _dhcpServer.StartAsync();
 
                 await StartDeviceRegistriesAsync(data);
 
@@ -2418,8 +2390,12 @@ namespace DnsServerCore
                 // Writes a change still waiting on the timer, such as a renewed certificate.
                 await DisposeSettingsAsync();
 
-                //stop dhcp
-                _dhcpServer?.Dispose();
+                //stop dhcp, writing the lease changes still waiting on its timer
+                if (_dhcpServer is not null)
+                {
+                    await _dhcpServer.StopAsync();
+                    _dhcpServer.Dispose();
+                }
 
                 //stop dns & save cache to disk
                 if (_dnsServer is not null)
