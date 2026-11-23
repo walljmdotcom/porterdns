@@ -6,6 +6,7 @@ using System.IO;
 using System.Net;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
+using DnsServerCore.Blocking;
 using DnsServerCore.Devices;
 using DnsServerCore.Dhcp;
 using DnsServerCore.Dns;
@@ -37,6 +38,9 @@ internal interface IApiHost
     DhcpServer Dhcp { get; }
 
     /// <summary>The devices seen on the network.</summary>
+    /// <summary>The core blocking: lists, groups, rules, and pauses.</summary>
+    BlockingManager Blocking { get; }
+
     DeviceRegistry Devices { get; }
 
     /// <summary>The IEEE registries device vendors come from.</summary>

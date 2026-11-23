@@ -197,7 +197,8 @@ internal sealed class BlockingManager : IAsyncDisposable
     /// the client's device. Called for every query that isn't answered from a zone.
     /// </summary>
     /// <param name="name">The name asked for, in lower case with no trailing dot.</param>
-    public BlockingVerdict Decide(ReadOnlySpan<char> name, IPAddress client)
+    /// <param name="countHit">False for a caller asking again about a query already counted.</param>
+    public BlockingVerdict Decide(ReadOnlySpan<char> name, IPAddress client, bool countHit = true)
     {
         Pauses pauses = _pauses;
         DateTime now = pauses.Any ? _time.GetUtcNow().UtcDateTime : default;
@@ -216,6 +217,9 @@ internal sealed class BlockingManager : IAsyncDisposable
         }
 
         BlockingVerdict verdict = _snapshot.Decide(name, groupId, deviceId);
+        if (!countHit)
+            return verdict;
+
         if (verdict.RuleId is long ruleId)
             Count(_ruleHits, ruleId);
         else if (verdict.ListId is long listId)

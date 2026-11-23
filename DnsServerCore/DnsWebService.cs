@@ -199,8 +199,9 @@ namespace DnsServerCore
 
             await StopAsync();
 
-            // A start that failed after the settings opened leaves them open.
+            // A start that failed after the settings or blocking opened leaves them open.
             await DisposeSettingsAsync();
+            await StopBlockingAsync();
 
             if (_authManager is not null)
                 await _authManager.DisposeAsync();
@@ -2316,6 +2317,9 @@ namespace DnsServerCore
                 else
                     await TryStartWebServiceAsync([IPAddress.Any, IPAddress.IPv6Any], 5380, 53443);
 
+                // Before DNS answers, so no query slips past a block.
+                await StartBlockingAsync(data);
+
                 //start dns and dhcp
                 await _dnsServer.StartAsync(throwIfBindFails);
                 await _dhcpServer.StartAsync();
@@ -2358,6 +2362,8 @@ namespace DnsServerCore
                     await _dhcpServer.StopAsync();
                     _dhcpServer.Dispose();
                 }
+
+                await StopBlockingAsync();
 
                 //stop dns & save cache to disk
                 if (_dnsServer is not null)

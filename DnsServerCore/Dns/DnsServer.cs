@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 using DnsServerCore.ApplicationCommon;
+using DnsServerCore.Blocking;
 using DnsServerCore.Dns.Applications;
 using DnsServerCore.Dns.ResourceRecords;
 using DnsServerCore.Dns.Trees;
@@ -4285,6 +4286,11 @@ namespace DnsServerCore.Dns
             if (LookupBypassesBlocking)
                 return true;
 
+            //the core blocking decides first; a name it has nothing on goes to the built-in lists and the apps
+            BlockingVerdict coreVerdict = DecideCoreBlocking(request, remoteEP, countHit: true);
+            if (coreVerdict.Source is not null)
+                return !coreVerdict.Blocked;
+
             if (request.Question.Count > 0)
             {
                 DnsQuestionRecord question = request.Question[0];
@@ -4331,6 +4337,10 @@ namespace DnsServerCore.Dns
 
         private async Task<DnsDatagram> ProcessBlockedQueryAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol)
         {
+            BlockingVerdict coreVerdict = DecideCoreBlocking(request, remoteEP, countHit: false);
+            if (coreVerdict.Blocked)
+                return CoreBlockedResponse(request, coreVerdict);
+
             if (_enableBlocking)
             {
                 DnsDatagram response = _blockedZoneManager.Query(request);

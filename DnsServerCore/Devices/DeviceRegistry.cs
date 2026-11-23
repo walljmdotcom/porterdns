@@ -201,6 +201,19 @@ internal sealed class DeviceRegistry : IAsyncDisposable
             return _byMac.TryGetValue(mac, out Device? device) ? device.Id : null;
     }
 
+    /// <summary>
+    /// The ID of the device that holds this address, or null when none does. Called for every query blocking decides,
+    /// so it does no more than one lookup.
+    /// </summary>
+    public string? IdOfAddress(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6)
+            address = address.MapToIPv4();
+
+        lock (_lock)
+            return _byAddress.TryGetValue(address, out Device? device) ? device.Id : null;
+    }
+
     /// <summary>Sets the name the console gave a device, or with null goes back to the automatic name.</summary>
     /// <returns>The device, or null when no device has that ID.</returns>
     public async Task<DeviceView?> RenameAsync(string id, string? name, CancellationToken cancellationToken)
