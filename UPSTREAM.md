@@ -76,9 +76,13 @@ Upstream fixes to these are skipped, because PorterDNS removed them or doesn't b
 - The server update check.
 - Pre-v14 config migration.
 - The 22 apps PorterDNS deleted: every upstream app except AdvancedBlockingApp, AdvancedForwardingApp, AutoPtrApp, DnsRebindingProtectionApp, and QueryLogsSqliteApp.
+- Six TechnitiumLibrary projects the server never referenced: `TechnitiumLibrary.Net.BitTorrent`, `TechnitiumLibrary.Net.Firewall`, `TechnitiumLibrary.Net.Mail`, `TechnitiumLibrary.Net.Tor`, `TechnitiumLibrary.Net.UPnP`, and `TechnitiumLibrary.Security.Cryptography`.
 
 Add each feature here as its removal lands. A feature that moves into PorterDNS's own code, such as AdvancedBlockingApp moving into the core, doesn't go here: its upstream security fixes still apply and get ported by hand into the new code.
 
 ## Local changes to TechnitiumLibrary
 
-None. List each change PorterDNS makes inside `TechnitiumLibrary/` here, with the file and the reason, since a later `git apply -3` will conflict with it.
+List each change PorterDNS makes inside `TechnitiumLibrary/` here, with the file and the reason, since a later `git apply -3` will conflict with it.
+
+- The six project folders on the skip list are deleted, since nothing referenced them. A library commit that also touches one of them fails to apply as a whole, so limit the diff to the folders that remain: `git show <commit> -- <folder>... | git apply -3 --directory=TechnitiumLibrary`.
+- `TechnitiumLibrary.sln` no longer lists those six projects.
