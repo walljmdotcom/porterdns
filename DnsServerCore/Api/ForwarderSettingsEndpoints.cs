@@ -8,9 +8,11 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Dns;
+using DnsServerCore.Forwarding;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using TechnitiumLibrary.Net;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Proxy;
 
@@ -74,6 +76,31 @@ internal sealed record ForwarderHealthResponse(
     double? LatencyMs,
     DateTime? LastFailureAt,
     string? LastError
+);
+
+internal sealed record ForwardingRuleForwarderResponse(string Protocol, string Address, bool DnssecValidation);
+
+internal sealed record ForwardingRuleForwarderRequest(string? Protocol, string? Address, bool? DnssecValidation);
+
+/// <summary>Names that go to forwarders of their own.</summary>
+/// <param name="Id">The rule's place in the list, from 1.</param>
+/// <param name="Domains">A name with the names under it, <c>*.name</c> for only those under it, or <c>*</c>.</param>
+/// <param name="Networks">The clients the rule is for; empty means every client.</param>
+internal sealed record ForwardingRuleResponse(
+    long Id,
+    bool Enabled,
+    IReadOnlyList<string> Domains,
+    IReadOnlyList<string> Networks,
+    IReadOnlyList<ForwardingRuleForwarderResponse> Forwarders
+);
+
+/// <param name="Enabled">True unless given.</param>
+/// <param name="Networks">Empty unless given.</param>
+internal sealed record ForwardingRuleRequest(
+    bool? Enabled,
+    IReadOnlyList<string?>? Domains,
+    IReadOnlyList<string?>? Networks,
+    IReadOnlyList<ForwardingRuleForwarderRequest?>? Forwarders
 );
 
 /// <summary>A well-known resolver, with the addresses to list for each protocol it serves.</summary>
@@ -154,6 +181,8 @@ internal sealed class ForwarderSettingsEndpoints
         settings.MapGet("/forwarders", endpoints.Get);
         settings.MapPut("/forwarders", endpoints.ReplaceAsync);
         settings.MapGet("/forwarders/health", endpoints.Health);
+        settings.MapGet("/forwarders/rules", endpoints.GetRules);
+        settings.MapPut("/forwarders/rules", endpoints.ReplaceRulesAsync);
         settings.MapGet(
             "/forwarders/presets",
             static () => ApiJson.Ok(new ItemsResponse<ForwarderPresetResponse>(Presets))
@@ -224,6 +253,111 @@ internal sealed class ForwarderSettingsEndpoints
             _store.Gate.Release();
         }
     }
+
+    private IResult GetRules() => ApiJson.Ok(DescribeRules(_store.Host.ForwardingRules.Rules));
+
+    /// <summary>Replaces every rule with the list sent, in its order.</summary>
+    private async Task<IResult> ReplaceRulesAsync(HttpContext context, CancellationToken cancellationToken)
+    {
+        ItemsResponse<ForwardingRuleRequest?> body =
+            await ApiJson.ReadBodyAsync<ItemsResponse<ForwardingRuleRequest?>>(context.Request, cancellationToken);
+
+        await _store.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            FieldErrors errors = new();
+            List<ForwardingRule> rules = [];
+            IReadOnlyList<ForwardingRuleRequest?>? items = body.Items;
+            if (items is null)
+                errors.Add("items", FieldErrors.Required);
+            else if (items.Count > FieldErrors.MaxListLength)
+                errors.Add("items", "List at most 255 rules.");
+
+            for (int i = 0; (items is not null) && !errors.Has("items") && (i < items.Count); i++)
+            {
+                string field = "items[" + i + "]";
+                ForwardingRuleRequest? item = items[i];
+
+                List<string> domains = errors.List(
+                    item?.Domains,
+                    field + ".domains",
+                    static (string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? domain) =>
+                    {
+                        domain = text.TrimEnd('.').ToLowerInvariant();
+                        return ForwardingRules.IsDomain(domain);
+                    },
+                    "isn't a domain name, *.name, or *."
+                );
+                if (!errors.Has(field + ".domains") && (domains.Count == 0))
+                    errors.Add(field + ".domains", "List at least one domain, or * for every name.");
+
+                List<NetworkAddress> networks = errors.Networks(item?.Networks ?? [], field + ".networks");
+
+                List<RuleForwarder> forwarders = [];
+                IReadOnlyList<ForwardingRuleForwarderRequest?> to = item?.Forwarders ?? [];
+                if (to.Count == 0)
+                    errors.Add(field + ".forwarders", "List at least one forwarder.");
+
+                for (int f = 0; f < to.Count; f++)
+                {
+                    string at = field + ".forwarders[" + f + "]";
+                    int protocol = Array.FindIndex(Protocols, entry => entry.Name == to[f]?.Protocol);
+                    string address = to[f]?.Address?.Trim() ?? "";
+                    if (protocol < 0)
+                    {
+                        errors.Add(at + ".protocol", "Must be udp, tcp, tls, https, or quic.");
+                        continue;
+                    }
+
+                    DnsTransportProtocol over = Protocols[protocol].Protocol;
+                    if (!ApiNameServer.TryParse(address, over, out NameServerAddress? server))
+                    {
+                        errors.Add(at + ".address", "Enter an address such as 9.9.9.9, a host name, or an https:// URL.");
+                        continue;
+                    }
+
+                    bool dnssec = to[f]?.DnssecValidation ?? false;
+                    forwarders.Add(new RuleForwarder(server.Protocol, server.OriginalAddress, dnssec));
+                }
+
+                rules.Add(new ForwardingRule(0, item?.Enabled ?? true, domains, networks, forwarders));
+            }
+
+            if (errors.Any)
+                return errors.ToProblem();
+
+            await _store.Host.ForwardingRules.SetAsync(rules, cancellationToken);
+            _store.Logged(context, "Forwarding rule");
+            return ApiJson.Ok(DescribeRules(_store.Host.ForwardingRules.Rules));
+        }
+        finally
+        {
+            _store.Gate.Release();
+        }
+    }
+
+    private static ItemsResponse<ForwardingRuleResponse> DescribeRules(IReadOnlyList<ForwardingRule> rules) =>
+        new(
+            [
+                .. rules.Select(
+                    static rule => new ForwardingRuleResponse(
+                        rule.Id,
+                        rule.Enabled,
+                        rule.Domains,
+                        [.. rule.Networks.Select(static network => network.ToString())],
+                        [
+                            .. rule.Forwarders.Select(
+                                static f => new ForwardingRuleForwarderResponse(
+                                    ProtocolName(f.Protocol),
+                                    f.Address,
+                                    f.DnssecValidation
+                                )
+                            ),
+                        ]
+                    )
+                ),
+            ]
+        );
 
     private static List<NameServerAddress> ReadForwarders(IReadOnlyList<ForwarderRequest?>? items, FieldErrors errors)
     {

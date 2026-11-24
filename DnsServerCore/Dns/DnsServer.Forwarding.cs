@@ -15,6 +15,12 @@ namespace DnsServerCore.Dns;
 /// </summary>
 public sealed partial class DnsServer
 {
+    /// <summary>
+    /// The rules that send listed names to forwarders of their own, set by the web service once porter.db is open.
+    /// Null in a server without them.
+    /// </summary>
+    internal Forwarding.ForwardingRules? ForwardingRules { get; set; }
+
     /// <summary>Whether the listed forwarders are set aside and names are resolved from the root servers.</summary>
     internal bool ResolveFromRoot => _resolveFromRoot;
 

@@ -329,6 +329,8 @@ internal sealed class MergePatch
 [JsonSerializable(typeof(StatsResponse))]
 [JsonSerializable(typeof(StatsDomainResponse))]
 [JsonSerializable(typeof(ItemsResponse<StatsTopItem>))]
+[JsonSerializable(typeof(ItemsResponse<ForwardingRuleRequest?>))]
+[JsonSerializable(typeof(ItemsResponse<ForwardingRuleResponse>))]
 [JsonSerializable(typeof(ForwarderSettingsRequest))]
 [JsonSerializable(typeof(ForwarderSettingsResponse))]
 [JsonSerializable(typeof(ItemsResponse<ForwarderHealthResponse>))]

@@ -45,6 +45,9 @@ internal interface IApiHost
     /// <summary>The query log and the 15-minute statistics.</summary>
     QueryHistory History { get; }
 
+    /// <summary>The rules that send listed names to forwarders of their own.</summary>
+    Forwarding.ForwardingRules ForwardingRules { get; }
+
     /// <summary>Whether each listed forwarder answers.</summary>
     ForwarderHealth ForwarderHealth { get; }
 

@@ -1,0 +1,2 @@
+SELECT imported_at
+FROM forwarding_rules_import

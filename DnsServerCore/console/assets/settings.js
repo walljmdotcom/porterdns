@@ -464,6 +464,45 @@ const SECTIONS = [
         aliases: { proxyProtocolUdp: "proxyProtocol", proxyProtocolTcp: "proxyProtocol" },
     },
     {
+        group: "Resolving", id: "forwarding-rules", path: "forwarders/rules", title: "Forwarding rules", saveLabel: "Save forwarding rules", undo: true,
+        blurb: "Names that go to forwarders of their own, such as a work domain to the office's resolver. A rule for some networks replaces the rules for everyone for the devices in them.",
+        html: d => `
+            <div class="rule-cards" id="${fieldId("forwarding-rules", "rows")}">${d.items.map(forwardingRuleHtml).join("")}</div>
+            <p class="hint">A domain covers the names under it too. Write *.name for only the names under it, or * for every name Porter doesn't serve itself. Leave the networks empty to apply a rule to every device.</p>
+            <div><button class="btn small" type="button" data-add-rule>Add a rule</button></div>`,
+        wire: form => {
+            const rows = form.querySelector("#" + fieldId("forwarding-rules", "rows"));
+            const changed = () => {
+                numberForwardingRules(form);
+                form.dispatchEvent(new Event("input"));
+            };
+            form.querySelector("[data-add-rule]").addEventListener("click", () => {
+                rows.insertAdjacentHTML("beforeend", forwardingRuleHtml({ enabled: true, domains: [], networks: [], forwarders: [] }));
+                changed();
+                rows.lastElementChild.querySelector('[data-part="domains"]').focus();
+            });
+            rows.addEventListener("click", event => {
+                const button = event.target instanceof Element ? event.target.closest("[data-remove-rule]") : null;
+                if (button === null) return;
+                button.closest(".rule-card").remove();
+                changed();
+            });
+            numberForwardingRules(form);
+        },
+        read: r => {
+            numberForwardingRules(r.form);
+            const words = text => text.split(/[\s,]+/).filter(item => item !== "");
+            return {
+                items: [...r.form.querySelectorAll(".rule-card")].map(card => ({
+                    enabled: card.querySelector('[data-part="enabled"]').checked,
+                    domains: words(card.querySelector('[data-part="domains"]').value),
+                    networks: words(card.querySelector('[data-part="networks"]').value),
+                    forwarders: card.querySelector('[data-part="forwarders"]').value.split("\n").map(parseRuleForwarder).filter(f => f !== null),
+                })),
+            };
+        },
+    },
+    {
         group: "Resolving", id: "rebinding", title: "Rebinding protection", saveLabel: "Save rebinding protection", undo: true,
         blurb: "Stops a website from pointing its own name at a device inside your house. Answers from the internet that land in a private network are dropped, except for the names you list.",
         html: d => {
@@ -859,6 +898,10 @@ const SECTIONS = [
     },
 ];
 
+// The sections of one group sit together in the list, with the groups in the order each first appears.
+const GROUPS = [...new Set(SECTIONS.map(s => s.group))];
+SECTIONS.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
+
 const BUILT = SECTIONS.filter(s => !s.later);
 
 function limitRowHtml(limit) {
@@ -885,6 +928,62 @@ function forwarderRowHtml(forwarder) {
             <button class="btn small quiet" type="button" data-remove-row>Remove</button>
             <p class="err" role="alert"></p>
         </div>`;
+}
+
+const DNSSEC_MARK = "+dnssec";
+
+/** A rule's forwarder as its line of text: the protocol, the address, and +dnssec when its answers are validated. */
+function ruleForwarderLine(forwarder) {
+    return `${forwarder.protocol} ${forwarder.address}${forwarder.dnssecValidation ? " " + DNSSEC_MARK : ""}`;
+}
+
+/** Reads a forwarder's line. A line with no protocol in front is UDP, and an empty line is nothing. */
+function parseRuleForwarder(line) {
+    let text = line.trim();
+    if (text === "") return null;
+    const dnssecValidation = text.toLowerCase().endsWith(DNSSEC_MARK);
+    if (dnssecValidation) text = text.slice(0, -DNSSEC_MARK.length).trim();
+    const space = text.indexOf(" ");
+    const first = (space < 0 ? text : text.slice(0, space)).toLowerCase();
+    const named = space > 0 && FORWARDER_PROTOCOLS.some(([v]) => v === first);
+    return { protocol: named ? first : "udp", address: named ? text.slice(space + 1).trim() : text, dnssecValidation };
+}
+
+function forwardingRuleHtml(rule) {
+    return `
+        <div class="rule-card" data-rule>
+            <div class="rule-card-head">
+                <label class="check-line"><input type="checkbox" data-part="enabled" ${rule.enabled ? "checked" : ""}> <span>On</span></label>
+                <button class="btn small quiet" type="button" data-remove-rule>Remove</button>
+            </div>
+            <div class="field">
+                <label>Domains <input class="input mono" data-part="domains" value="${esc(rule.domains.join(", "))}" placeholder="corp.example, *.lab.test" autocomplete="off" spellcheck="false"></label>
+                <p class="err" data-error="domains" role="alert"></p>
+            </div>
+            <div class="field">
+                <label>Only for these networks <input class="input mono" data-part="networks" value="${esc(rule.networks.join(", "))}" placeholder="Every device" autocomplete="off" spellcheck="false"></label>
+                <p class="err" data-error="networks" role="alert"></p>
+            </div>
+            <div class="field">
+                <label>Forwarders, one a line <textarea class="input mono" rows="3" data-part="forwarders" placeholder="tls dns.quad9.net (9.9.9.9:853) +dnssec" spellcheck="false">${esc(rule.forwarders.map(ruleForwarderLine).join("\n"))}</textarea></label>
+                <span class="hint">Start a line with udp, tcp, tls, https, or quic. Without one it is UDP. End it with +dnssec to validate that forwarder's answers.</span>
+                <p class="err" data-error="forwarders" role="alert"></p>
+            </div>
+        </div>`;
+}
+
+/** Names each rule's controls by the request field they fill, such as items[1].domains, with its error line. */
+function numberForwardingRules(form) {
+    [...form.querySelectorAll(".rule-card")].forEach((card, i) => {
+        for (const part of ["domains", "networks", "forwarders"]) {
+            const key = `items[${i}].${part}`;
+            const errorId = fieldId("forwarding-rules", key) + "-error";
+            card.querySelector(`[data-error="${part}"]`).id = errorId;
+            const control = card.querySelector(`[data-part="${part}"]`);
+            control.dataset.field = key;
+            control.setAttribute("aria-describedby", errorId);
+        }
+    });
 }
 
 /** Shows each saved forwarder's health beside its row. A row not saved yet has none to show. */
@@ -1114,7 +1213,7 @@ async function load(section, form) {
         if (section.kind === "actions") {
             state.data = {};
         } else {
-            const data = section.fetch ? await section.fetch() : await api.get(`/settings/${section.id}`);
+            const data = section.fetch ? await section.fetch() : await api.get(`/settings/${section.path ?? section.id}`);
             state.data = section.dataOf ? section.dataOf(data, null) : data;
         }
         draw(section, form);
@@ -1239,7 +1338,7 @@ async function save(section, form) {
     const button = form.querySelector('.save-bar button[type="submit"]');
     button.disabled = true;
     try {
-        const saved = await api.put(`/settings/${section.id}`, body);
+        const saved = await api.put(`/settings/${section.path ?? section.id}`, body);
         state.data = section.dataOf ? section.dataOf(saved, before) : saved;
         draw(section, form);
         toast(`${section.title} saved.`, section.undo ? { action: { label: "Undo", run: () => undo(section, form, before) } } : {});
@@ -1255,7 +1354,7 @@ async function save(section, form) {
 /** Puts back the settings a save replaced, by saving them again. */
 async function undo(section, form, before) {
     try {
-        const saved = await api.put(`/settings/${section.id}`, before);
+        const saved = await api.put(`/settings/${section.path ?? section.id}`, before);
         view.states.get(section.id).data = section.dataOf ? section.dataOf(saved, before) : saved;
         draw(section, form);
         toast(`${section.title} changes undone.`);

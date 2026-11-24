@@ -7,6 +7,7 @@ using DnsServerCore.Api;
 using DnsServerCore.Auth;
 using DnsServerCore.Data;
 using DnsServerCore.Dns;
+using DnsServerCore.Forwarding;
 using DnsServerCore.Rebinding;
 
 namespace DnsServerCore;
@@ -26,6 +27,28 @@ public sealed partial class DnsWebService
     {
         _rebinding = await RebindingProtection.OpenAsync(data.Porter, _configFolder, _log, CancellationToken.None);
         _dnsServer.Rebinding = _rebinding;
+    }
+
+    private ForwardingRules? _forwardingRules;
+
+    ForwardingRules IApiHost.ForwardingRules =>
+        _forwardingRules ?? throw new InvalidOperationException("Forwarding rules start with the service.");
+
+    /// <summary>
+    /// Loads the forwarding rules, taking them from upstream's app the first time, and has the DNS server ask them.
+    /// Call it before the imported files are moved aside and before DNS answers.
+    /// </summary>
+    private async Task StartForwardingRulesAsync(DataStore data)
+    {
+        _forwardingRules = await ForwardingRules.OpenAsync(
+            data.Porter,
+            _configFolder,
+            _log,
+            name => _dnsServer.SpecialZoneManager.IsLocallyServedZone(name),
+            TimeProvider.System,
+            CancellationToken.None
+        );
+        _dnsServer.ForwardingRules = _forwardingRules;
     }
 
     private ForwarderHealth? _forwarderHealth;

@@ -3721,6 +3721,14 @@ namespace DnsServerCore.Dns
             if (remoteEP is null)
                 remoteEP = IPENDPOINT_ANY_0;
 
+            //the core's forwarding rules answer first, as the app they came from did; an app's more specific answer still wins below
+            if (ForwardingRules is not null)
+            {
+                lastAppResponse = ForwardingRules.Answer(request, remoteEP);
+                if (lastAppResponse is not null)
+                    lastAppResponse.Tag = DnsServerResponseType.Authoritative;
+            }
+
             foreach (IDnsAuthoritativeRequestHandler requestHandler in _dnsApplicationManager.DnsAuthoritativeRequestHandlers)
             {
                 try

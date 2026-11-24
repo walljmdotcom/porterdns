@@ -1250,6 +1250,18 @@ form.section .more-body { display: grid; gap: 14px; }
 
 .forwarder-health { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.rule-cards { display: grid; gap: 12px; }
+
+.rule-card { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--surface-2); }
+
+.rule-card-head { display: flex; align-items: center; justify-content: space-between; }
+
+.rule-card label { display: grid; gap: 4px; font-weight: 600; font-size: 13px; }
+
+.rule-card label.check-line { display: flex; align-items: center; gap: 8px; }
+
+.rule-card textarea.input { resize: vertical; font-weight: 400; }
+
 .preset-row { display: inline-flex; gap: 8px; flex-wrap: wrap; }
 
 .preset-row select.input { width: auto; }
