@@ -338,12 +338,19 @@ function drawAnswer(v, result) {
     const showCache = can(v.me, "cache", "view")
         ? `<a class="btn small quiet" href="${esc(urlWith({ cache: result.name || ".", cursor: null }))}">Show in the cache</a>`
         : "";
+    const name = encodeURIComponent(result.name || "");
+    const seeQueries = can(v.me, "logs", "view") && name
+        ? `<a class="btn small quiet" href="/console/queries?domain=${name}">Queries for this name</a>`
+        : "";
+    const checkLists = can(v.me, "blocking", "view") && name
+        ? `<a class="btn small quiet" href="/console/blocking?check=${name}">Check block lists</a>`
+        : "";
     answer.innerHTML = `
         <div class="answer-head">
             <span class="rcode">${esc(rcodeText(result))}</span>
             ${chipsHtml(result)}
             <span class="meta">${esc(howText(result.how))}. ${result.elapsedMs} ms from ${esc(serverLabel(result.server))} over ${esc(proto)}.</span>
-            <div class="actions">${showCache}</div>
+            <div class="actions">${showCache}${seeQueries}${checkLists}</div>
         </div>
         <div class="section-label">Answer</div>
         ${recordsTable(result.answer, "Answer", `The server answered, but has no ${result.type} records for ${result.name || "the root"}.`)}

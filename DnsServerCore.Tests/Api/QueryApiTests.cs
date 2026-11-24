@@ -342,6 +342,50 @@ public sealed class QueryApiTests
     }
 
     /// <summary>
+    /// A browser that reconnects sends the id of the last query it saw. It gets the ones it missed that its filter
+    /// matches, oldest first, then new ones as they come, each once.
+    /// </summary>
+    [Fact]
+    public async Task AReconnectingStream_GetsTheQueriesItMissed_ThenNewOnes()
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        string admin = await web.AdminSessionAsync();
+        QueryHistory history = History(web);
+        DateTime now = DateTime.UtcNow;
+
+        Record(history, now, "192.0.2.1", "seen.test", DnsServerResponseType.Blocked);
+        Record(history, now, "192.0.2.1", "missed-one.test", DnsServerResponseType.Blocked);
+        Record(history, now, "192.0.2.1", "not-blocked.test", DnsServerResponseType.Recursive);
+        Record(history, now, "192.0.2.1", "missed-two.test", DnsServerResponseType.Blocked);
+        long seen = (await ListAsync(web, "queries?domain=seen.test"))[0].GetProperty("id").GetInt64();
+
+        await using EventStream stream = await EventStream.OpenAsync(
+            web,
+            admin,
+            "queries&result=blocked",
+            seen.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        );
+        Record(history, DateTime.UtcNow, "192.0.2.1", "new.test", DnsServerResponseType.Blocked);
+
+        List<string?> names = [];
+        for (int i = 0; i < 3; i++)
+        {
+            (string name, string data) = await stream.NextEventAsync();
+            Assert.Equal("query", name);
+            using JsonDocument sent = JsonDocument.Parse(data);
+            names.Add(sent.RootElement.GetProperty("name").GetString());
+        }
+
+        Assert.Equal(["missed-one.test", "missed-two.test", "new.test"], names);
+
+        // A stream that names nothing it saw is sent nothing old.
+        await using EventStream fresh = await EventStream.OpenAsync(web, admin, "queries");
+        Record(history, DateTime.UtcNow, "192.0.2.1", "after.test", DnsServerResponseType.Recursive);
+        (string _, string first) = await fresh.NextEventAsync();
+        Assert.Contains("after.test", first, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A stream holds a thousand events for a client that isn't reading. Past that it drops them, and says when the
     /// dropping began, once, so the client can read the list again.
     /// </summary>

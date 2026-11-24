@@ -358,11 +358,14 @@ internal sealed class QueryHistory : IAsyncDisposable
 
     /// <summary>A page of queries, newest first.</summary>
     /// <param name="before">Reads queries older than this id; null starts at the newest.</param>
+    /// <param name="after">Reads only queries newer than this id, which is how a stream catches up; null for all.
+    /// </param>
     public async Task<QueryPage> PageAsync(
         QueryFilter filter,
         long? before,
         int limit,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        long? after = null
     )
     {
         await FlushAsync(cancellationToken);
@@ -375,6 +378,12 @@ internal sealed class QueryHistory : IAsyncDisposable
 
         if (before is long cursor)
             lastId = Math.Min(lastId, cursor - 1);
+
+        if (after is long seen)
+            firstId = Math.Max(firstId, seen + 1);
+
+        if (firstId > lastId)
+            return new QueryPage([], null);
 
         (string From, string Before)? names = filter.Domain is string domain ? NameRange(domain) : null;
         long? result = (long?)filter.Result;

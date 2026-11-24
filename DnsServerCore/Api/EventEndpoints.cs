@@ -1,6 +1,8 @@
 #nullable enable
 
 using System;
+using System.Globalization;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
@@ -27,6 +29,9 @@ internal sealed class EventEndpoints
 
     /// <summary>Each query as it is answered, as GET /queries lists it. Needs logs: view.</summary>
     public const string QueriesTopic = "queries";
+
+    /// <summary>The name of the event the queries topic sends.</summary>
+    public const string QueryEvent = "query";
 
     private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
 
@@ -95,6 +100,11 @@ internal sealed class EventEndpoints
         try
         {
             await response.WriteAsync(": connected\n\n", cancellationToken);
+
+            // A stream that reconnects says the last query it saw, and gets the ones it missed before anything new.
+            long replayedThrough = filter is null
+                ? 0
+                : await ReplayAsync(context, filter, cancellationToken);
             await response.Body.FlushAsync(cancellationToken);
 
             while (await WaitAsync(subscription, cancellationToken))
@@ -103,6 +113,14 @@ internal sealed class EventEndpoints
 
                 while (subscription.Events.TryRead(out StreamEvent streamEvent))
                 {
+                    // A query answered while the missed ones were being read is in both, and is sent once.
+                    if ((replayedThrough > 0) && (streamEvent.Name == QueryEvent)
+                        && long.TryParse(streamEvent.Id, NumberStyles.None, CultureInfo.InvariantCulture, out long sent)
+                        && (sent <= replayedThrough))
+                    {
+                        continue;
+                    }
+
                     string id = streamEvent.Id is null ? "" : "id: " + streamEvent.Id + "\n";
                     await response.WriteAsync(
                         id + "event: " + streamEvent.Name + "\ndata: " + streamEvent.Data + "\n\n",
@@ -133,6 +151,55 @@ internal sealed class EventEndpoints
         }
 
         return Results.Empty;
+    }
+
+    /// <summary>
+    /// Writes the queries the filter matches that are newer than the request's <c>Last-Event-ID</c>, oldest first,
+    /// at most as many as a stream holds. When more were missed than that, a <c>gap</c> goes first, so the client
+    /// reads the list again instead.
+    /// </summary>
+    /// <returns>The id of the newest query written, or 0 when the request named none or none were missed.</returns>
+    private async Task<long> ReplayAsync(HttpContext context, QueryFilter filter, CancellationToken cancellationToken)
+    {
+        StringValues last = context.Request.Headers["Last-Event-ID"];
+        if ((last.Count != 1)
+            || !long.TryParse(last[0], NumberStyles.None, CultureInfo.InvariantCulture, out long seen))
+        {
+            return 0;
+        }
+
+        // The stream's filter has no time range, so only the id bounds what is read.
+        QueryFilter missed = filter with { From = null, To = null };
+        QueryPage page = await _host.History.PageAsync(
+            missed,
+            null,
+            EventSubscription.Capacity,
+            cancellationToken,
+            after: seen
+        );
+        if (page.Items.Count == 0)
+            return 0;
+
+        HttpResponse response = context.Response;
+        if (page.NextBefore is not null)
+        {
+            string since = ApiJson.FormatTimestamp(page.Items[^1].At.UtcDateTime);
+            await response.WriteAsync("event: gap\ndata: {\"since\":\"" + since + "\"}\n\n", cancellationToken);
+        }
+
+        QueryDescriber describer = new(_host);
+        for (int i = page.Items.Count - 1; i >= 0; i--)
+        {
+            QueryRow row = page.Items[i];
+            string data = JsonSerializer.Serialize(describer.Describe(row), ApiJson.TypeInfo<QueryResponse>());
+            string id = row.Id.ToString(CultureInfo.InvariantCulture);
+            await response.WriteAsync(
+                "id: " + id + "\nevent: " + QueryEvent + "\ndata: " + data + "\n\n",
+                cancellationToken
+            );
+        }
+
+        return page.Items[0].Id;
     }
 
     /// <summary>

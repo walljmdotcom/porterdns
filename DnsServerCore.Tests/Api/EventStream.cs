@@ -26,11 +26,19 @@ internal sealed class EventStream : IAsyncDisposable
     }
 
     /// <summary>Opens the stream and waits for the line the server writes once it has subscribed.</summary>
-    public static async Task<EventStream> OpenAsync(WebServiceHarness web, string session, string topics = "notices")
+    /// <param name="lastEventId">The id a reconnecting browser sends, of the last event it saw.</param>
+    public static async Task<EventStream> OpenAsync(
+        WebServiceHarness web,
+        string session,
+        string topics = "notices",
+        string? lastEventId = null
+    )
     {
         HttpClient client = new(new SocketsHttpHandler { UseCookies = false }) { BaseAddress = web.BaseAddress };
         using HttpRequestMessage request = new(HttpMethod.Get, "api/v1/events?topics=" + topics);
         request.Headers.Add("Cookie", WebServiceHarness.ConsoleCookie + "=" + session);
+        if (lastEventId is not null)
+            request.Headers.Add("Last-Event-ID", lastEventId);
 
         HttpResponseMessage response = await client.SendAsync(
             request,
