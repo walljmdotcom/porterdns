@@ -170,7 +170,99 @@ class Reader {
 // The sections, in the list's order. A section with `later` is listed but built in a later phase.
 
 const SECTIONS = [
-    { group: "Resolving", id: "forwarders", title: "Forwarders", later: "Forwarders, with a protocol and a health check for each, arrive with phase 8." },
+    {
+        group: "Resolving", id: "forwarders", title: "Forwarders", saveLabel: "Save forwarders", undo: true,
+        blurb: "The resolvers Porter asks for names it doesn't know. Each has its own protocol, and Porter checks every minute that each one still answers.",
+        html: d => {
+            const s = "forwarders";
+            const proxyTypes = [["none", "No proxy"], ["http", "HTTP proxy"], ["socks5", "SOCKS5 proxy"]];
+            const proxy = d.proxy;
+            return `
+                ${toggleField(s, "resolveFromRoot", "Resolve from the root servers instead", "Porter finds each answer itself, starting at the root. The forwarders below are kept, unused, until this is turned off.", d.resolveFromRoot && d.forwarders.length > 0)}
+                <div class="field">
+                    <span class="field-label" id="${fieldId(s, "list-label")}">Forwarders</span>
+                    <div class="settings-rows" id="${fieldId(s, "rows")}" role="group" aria-labelledby="${fieldId(s, "list-label")}">
+                        <div class="settings-row forwarder settings-row-head" aria-hidden="true"><span>Protocol</span><span>Address</span><span>Health</span><span></span></div>
+                        ${d.forwarders.map(forwarderRowHtml).join("")}
+                    </div>
+                    <span class="hint">An address, a host name with its address in brackets, such as dns.quad9.net (9.9.9.9:853), or an https:// URL. With none listed, Porter resolves from the root servers.</span>
+                    <div class="button-row">
+                        <button class="btn small" type="button" data-add-forwarder>Add a forwarder</button>
+                        <span class="preset-row" id="${fieldId(s, "presets")}"></span>
+                    </div>
+                </div>
+                <div class="kv-grid">
+                    ${textField(s, "retries", "Tries per forwarder", d.retries, { numeric: true, hint: "1 to 10." })}
+                    ${textField(s, "timeoutMs", "Wait for an answer (ms)", d.timeoutMs, { numeric: true, hint: "1000 to 10000." })}
+                    ${textField(s, "concurrency", "Forwarders asked at once", d.concurrency, { numeric: true, hint: "1 asks them in turn. The most is 10." })}
+                </div>
+                <h3 class="settings-sub">Proxy</h3>
+                <div class="kv-grid">
+                    ${selectField(s, "proxy.type", "Reach forwarders through", proxy.type, proxyTypes)}
+                </div>
+                <div id="${fieldId(s, "proxy-wrap")}" ${proxy.type === "none" ? "hidden" : ""}>
+                    <div class="kv-grid">
+                        ${textField(s, "proxy.address", "Proxy address", proxy.address ?? "")}
+                        ${textField(s, "proxy.port", "Proxy port", proxy.port ?? "", { numeric: true })}
+                        ${textField(s, "proxy.username", "User name", proxy.username ?? "", { hint: "Leave empty when the proxy asks for none." })}
+                        ${textField(s, "proxy.password", "Password", "", { type: "password", placeholder: proxy.passwordSet ? "Set. Leave empty to keep it." : "None" })}
+                    </div>
+                    ${listField(s, "proxy.bypass", "Reach these without the proxy", proxy.bypass, { hint: "Host names, addresses, or networks." })}
+                </div>`;
+        },
+        wire: form => {
+            const s = "forwarders";
+            const rows = form.querySelector("#" + fieldId(s, "rows"));
+            const changed = () => {
+                numberRows(form);
+                form.dispatchEvent(new Event("input"));
+            };
+            form.querySelector("[data-add-forwarder]").addEventListener("click", () => {
+                rows.insertAdjacentHTML("beforeend", forwarderRowHtml({ protocol: "udp", address: "" }));
+                changed();
+                rows.lastElementChild.querySelector("input").focus();
+            });
+            rows.addEventListener("click", event => {
+                const button = event.target instanceof Element ? event.target.closest("[data-remove-row]") : null;
+                if (button === null) return;
+                button.closest(".settings-row").remove();
+                changed();
+            });
+            const type = form.querySelector('[data-field="proxy.type"]');
+            type.addEventListener("change", () => {
+                form.querySelector("#" + fieldId(s, "proxy-wrap")).hidden = type.value === "none";
+            });
+            numberRows(form);
+            showForwarderHealth(form);
+            showForwarderPresets(form, changed);
+        },
+        read: r => {
+            numberRows(r.form);
+            const forwarders = [...r.form.querySelectorAll(".settings-row.forwarder[data-row]")].map(row => ({
+                protocol: row.querySelector('[data-part="protocol"]').value,
+                address: row.querySelector('[data-part="address"]').value.trim(),
+            }));
+            const type = r.text("proxy.type");
+            const password = r.raw("proxy.password");
+            return {
+                forwarders,
+                resolveFromRoot: r.flag("resolveFromRoot") || forwarders.length === 0,
+                retries: r.int("retries"),
+                timeoutMs: r.int("timeoutMs"),
+                concurrency: r.int("concurrency"),
+                proxy: type === "none"
+                    ? { type }
+                    : {
+                        type,
+                        address: r.text("proxy.address"),
+                        port: r.int("proxy.port"),
+                        username: r.text("proxy.username") || null,
+                        password: password === "" ? null : password,
+                        bypass: r.list("proxy.bypass"),
+                    },
+            };
+        },
+    },
     {
         group: "Resolving", id: "recursion", title: "Recursion", saveLabel: "Save recursion", undo: true,
         blurb: "Who may use this server to look up names on the internet. Everyone else only gets answers from your own zones.",
@@ -782,6 +874,75 @@ function limitRowHtml(limit) {
         </div>`;
 }
 
+const FORWARDER_PROTOCOLS = [["udp", "UDP"], ["tcp", "TCP"], ["tls", "DNS over TLS"], ["https", "DNS over HTTPS"], ["quic", "DNS over QUIC"]];
+
+function forwarderRowHtml(forwarder) {
+    return `
+        <div class="settings-row forwarder" data-row data-list="forwarders">
+            <select class="input" aria-label="Protocol" data-part="protocol">${FORWARDER_PROTOCOLS.map(([v, text]) => `<option value="${v}" ${forwarder.protocol === v ? "selected" : ""}>${text}</option>`).join("")}</select>
+            <input class="input mono" aria-label="Forwarder address" data-part="address" value="${esc(forwarder.address)}" autocomplete="off" spellcheck="false">
+            <span class="forwarder-health muted" data-health></span>
+            <button class="btn small quiet" type="button" data-remove-row>Remove</button>
+            <p class="err" role="alert"></p>
+        </div>`;
+}
+
+/** Shows each saved forwarder's health beside its row. A row not saved yet has none to show. */
+async function showForwarderHealth(form) {
+    let items;
+    try {
+        items = (await api.get("/settings/forwarders/health")).items;
+    } catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        return;
+    }
+    for (const row of form.querySelectorAll(".settings-row.forwarder[data-row]")) {
+        const protocol = row.querySelector('[data-part="protocol"]').value;
+        const address = row.querySelector('[data-part="address"]').value.trim();
+        const health = items.find(item => item.protocol === protocol && item.address === address);
+        const cell = row.querySelector("[data-health]");
+        if (!health || health.status === "untested") {
+            cell.textContent = health ? "Not checked yet" : "";
+        } else if (health.status === "up") {
+            cell.innerHTML = `<span class="chip good">Answering</span> ${esc(Math.round(health.latencyMs))} ms`;
+        } else {
+            cell.innerHTML = `<span class="chip blocked">Not answering</span> ${esc(health.lastError ?? "")}`;
+        }
+    }
+}
+
+/** Offers the well-known resolvers: picking one adds its addresses for the protocol chosen beside it. */
+async function showForwarderPresets(form, changed) {
+    let presets;
+    try {
+        presets = (await api.get("/settings/forwarders/presets")).items;
+    } catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        return;
+    }
+    const slot = form.querySelector("#" + fieldId("forwarders", "presets"));
+    const rows = form.querySelector("#" + fieldId("forwarders", "rows"));
+    slot.innerHTML = `
+        <label class="sr-only" for="fw-preset">Add a well-known resolver</label>
+        <select class="input" id="fw-preset"><option value="">Add a well-known resolver…</option>${presets.map((preset, i) => `<option value="${i}">${esc(preset.name)}</option>`).join("")}</select>
+        <label class="sr-only" for="fw-preset-protocol">Over</label>
+        <select class="input" id="fw-preset-protocol">${FORWARDER_PROTOCOLS.filter(([v]) => v !== "tcp").map(([v, text]) => `<option value="${v}">${text}</option>`).join("")}</select>`;
+    const pick = slot.querySelector("#fw-preset");
+    pick.addEventListener("change", () => {
+        const preset = presets[Number(pick.value)];
+        const protocol = slot.querySelector("#fw-preset-protocol").value;
+        pick.value = "";
+        if (!preset) return;
+        const addresses = preset[protocol] ?? [];
+        if (addresses.length === 0) {
+            toast(`${preset.name} has no ${FORWARDER_PROTOCOLS.find(([v]) => v === protocol)[1]} address.`, { level: "warning" });
+            return;
+        }
+        for (const address of addresses) rows.insertAdjacentHTML("beforeend", forwarderRowHtml({ protocol, address }));
+        changed();
+    });
+}
+
 function tsigRowHtml(key, existing) {
     const algorithm = key.algorithm === "hmac-md5.sig-alg.reg.int" ? "hmac-md5" : key.algorithm;
     const choices = TSIG_ALGORITHMS.includes(algorithm) ? TSIG_ALGORITHMS : [algorithm, ...TSIG_ALGORITHMS];
@@ -804,7 +965,7 @@ function numberRows(form) {
     const counts = {};
     for (const row of form.querySelectorAll(".settings-row[data-row]")) {
         const family = row.querySelector('[data-part="family"]')?.value;
-        const list = family ? `${family}Limits` : "keys";
+        const list = row.dataset.list ?? (family ? `${family}Limits` : "keys");
         const index = counts[list] ?? 0;
         counts[list] = index + 1;
         const key = `${list}[${index}]`;

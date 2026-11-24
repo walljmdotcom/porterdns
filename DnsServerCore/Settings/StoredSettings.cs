@@ -473,6 +473,7 @@ internal sealed record StoredSettings(
             f.ProxyPort,
             f.ProxyUsername,
             f.ProxyPassword,
+            f.ResolveFromRoot,
             ct
         ).ExecuteAsync(ct);
 

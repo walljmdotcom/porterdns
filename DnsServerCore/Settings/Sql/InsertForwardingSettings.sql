@@ -9,6 +9,7 @@ INSERT INTO settings_forwarding (
     , proxy_port
     , proxy_username
     , proxy_password
+    , resolve_from_root
 )
 VALUES (
     1
@@ -21,4 +22,5 @@ VALUES (
     , $proxyPort
     , $proxyUsername
     , $proxyPassword
+    , $resolveFromRoot
 )

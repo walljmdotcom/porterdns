@@ -45,6 +45,9 @@ internal interface IApiHost
     /// <summary>The query log and the 15-minute statistics.</summary>
     QueryHistory History { get; }
 
+    /// <summary>Whether each listed forwarder answers.</summary>
+    ForwarderHealth ForwarderHealth { get; }
+
     /// <summary>Protection from answers that point public names into private networks.</summary>
     Rebinding.RebindingProtection Rebinding { get; }
 

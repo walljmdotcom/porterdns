@@ -262,6 +262,8 @@ namespace DnsServerCore.Dns
 
         NetProxy _proxy;
         IReadOnlyList<NameServerAddress> _forwarders;
+        IReadOnlyList<NameServerAddress> _keptForwarders;
+        bool _resolveFromRoot;
         bool _concurrentForwarding = true;
         int _forwarderRetries = 3;
         int _forwarderTimeout = 2000;
@@ -7707,7 +7709,13 @@ namespace DnsServerCore.Dns
         public IReadOnlyList<NameServerAddress> Forwarders
         {
             get { return _forwarders; }
-            set { _forwarders = value; }
+            set
+            {
+                //the old API names the forwarders in use; a list kept aside by the resolve-from-root switch is dropped
+                _forwarders = value;
+                _keptForwarders = null;
+                _resolveFromRoot = false;
+            }
         }
 
         public bool ConcurrentForwarding

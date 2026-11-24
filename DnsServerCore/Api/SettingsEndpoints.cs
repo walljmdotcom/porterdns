@@ -37,6 +37,7 @@ internal static class SettingsEndpoints
         ConsoleSettingsEndpoints.Map(settings, store);
         LoggingSettingsEndpoints.Map(settings, store);
         RebindingSettingsEndpoints.Map(settings, store);
+        ForwarderSettingsEndpoints.Map(settings, store);
     }
 }
 

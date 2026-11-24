@@ -2317,6 +2317,7 @@ namespace DnsServerCore
                 // Rebinding protection, with the settings of upstream's app the first time. It fails the start on
                 // an app config it can't read.
                 await StartRebindingAsync(data);
+                StartForwarderHealth();
 
                 // Every import has run by now, so upstream's files move out of the way.
                 ImportedFiles.MoveAside(_configFolder, _log);
@@ -2371,6 +2372,7 @@ namespace DnsServerCore
                 }
 
                 await StopBlockingAsync();
+                await StopForwarderHealthAsync();
 
                 //stop dns & save cache to disk
                 if (_dnsServer is not null)

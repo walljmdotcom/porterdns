@@ -8,4 +8,5 @@ SELECT
     , proxy_port
     , proxy_username
     , proxy_password
+    , resolve_from_root
 FROM settings_forwarding

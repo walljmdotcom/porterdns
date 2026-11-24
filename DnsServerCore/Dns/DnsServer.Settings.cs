@@ -163,10 +163,11 @@ public sealed partial class DnsServer
                 proxy?.Address,
                 proxy?.Port,
                 credential?.UserName,
-                credential?.Password
+                credential?.Password,
+                _resolveFromRoot
             ),
             [
-                .. (_forwarders ?? []).Select(
+                .. ConfiguredForwarders.Select(
                     static (forwarder, i) => new ForwarderRow(i, (long)forwarder.Protocol, forwarder.OriginalAddress)
                 ),
             ],
@@ -356,14 +357,15 @@ public sealed partial class DnsServer
         ForwardingSettingsRow forwarding = settings.Forwarding;
         _proxy = StoredProxy(forwarding, settings.ProxyBypass);
 
-        _forwarders = settings.Forwarders.Count > 0
-            ? [
+        SetForwarders(
+            [
                 .. settings.Forwarders.Select(static row => NameServerAddress.Parse(
                     row.Address,
                     StoredSettings.Enum<DnsTransportProtocol>(row.Protocol, "forwarder protocol")
                 )),
-            ]
-            : null;
+            ],
+            forwarding.ResolveFromRoot
+        );
 
         _concurrentForwarding = forwarding.Concurrent;
         _forwarderRetries = checked((int)forwarding.Retries);

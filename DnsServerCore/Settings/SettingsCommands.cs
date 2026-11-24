@@ -116,7 +116,8 @@ internal sealed record ForwardingSettingsRow(
     string? ProxyAddress,
     long? ProxyPort,
     string? ProxyUsername,
-    string? ProxyPassword
+    string? ProxyPassword,
+    bool ResolveFromRoot
 );
 
 internal sealed record QueryLoggingSettingsRow(
@@ -582,6 +583,7 @@ internal static partial class SettingsCommands
         long? proxyPort,
         string? proxyUsername,
         string? proxyPassword,
+        bool resolveFromRoot,
         CancellationToken cancellationToken
     );
 

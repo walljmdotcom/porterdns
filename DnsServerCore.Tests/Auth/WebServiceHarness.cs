@@ -111,6 +111,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     /// <param name="dhcpNetwork">The interfaces DHCP scopes turn on against; none when null.</param>
     /// <param name="blockLists">What each block list URL serves; every URL answers 404 when null.</param>
     /// <param name="lokiHttp">What pushes of the server log reach; a Loki that takes them all when null.</param>
+    /// <param name="forwarderProbe">How a forwarder's health is checked; every forwarder answers when null.</param>
     public static async Task<WebServiceHarness> StartAsync(
         Action<AuthManager>? configureAuth = null,
         Action<RouteGroupBuilder>? configureApi = null,
@@ -118,7 +119,8 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         VendorHttpHandlerFactory? vendorHttp = null,
         FakeDhcpNetwork? dhcpNetwork = null,
         ConcurrentDictionary<string, string>? blockLists = null,
-        Func<HttpMessageHandler>? lokiHttp = null
+        Func<HttpMessageHandler>? lokiHttp = null,
+        ForwarderProbe? forwarderProbe = null
     )
     {
         for (int attempt = 1; ; attempt++)
@@ -136,6 +138,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
                     BlockListHttpHandler = () => new FakeWeb(blockLists ?? new ConcurrentDictionary<string, string>()),
                     DhcpNetwork = dhcpNetwork ?? new FakeDhcpNetwork(),
                     LokiHttpHandler = lokiHttp ?? (static () => new History.FakeLoki()),
+                    ForwarderProbe = forwarderProbe ?? (static (_, _) => Task.CompletedTask),
                 };
 
             DnsWebService webService = create();
