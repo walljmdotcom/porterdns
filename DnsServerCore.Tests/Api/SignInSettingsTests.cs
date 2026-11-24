@@ -91,7 +91,7 @@ public sealed class SignInSettingsTests : IClassFixture<RunningWebService>
         string user = await _web.CreateUserAsync("signin-editor");
         User editor = _web.AuthManager.GetUser(user) ?? throw new InvalidOperationException("No user.");
         _web.AuthManager.SetPermission(PermissionSection.Administration, editor, PermissionFlag.ViewModify);
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
 
         (await _web.V1Async(HttpMethod.Get, "settings/sign-in", session: session)).Expect(HttpStatusCode.OK);
         (await PutAsync(session, Body(900, []))).Expect(HttpStatusCode.Forbidden, "forbidden");

@@ -17,8 +17,8 @@ internal enum NoticeLevel : byte
     Error,
 }
 
-/// <summary>Something that happened on the server, for the console's toasts.</summary>
-/// <param name="Link">A console path that shows more, or null.</param>
+/// <summary>Something that happened on the server, for the web UI's toasts.</summary>
+/// <param name="Link">A web UI path that shows more, or null.</param>
 internal sealed record NoticeEvent(NoticeLevel Level, string Message, string? Link);
 
 /// <summary>One event as the live stream writes it: its name, its JSON data, and its id when it has one.</summary>
@@ -60,7 +60,7 @@ internal sealed class ApiEvents
 
     /// <summary>
     /// Sends a query just answered to every stream that asked for queries, whose filter it passes, and whose caller
-    /// may view the logs. Nothing is described unless a stream takes it, so an idle console costs a query nothing.
+    /// may view the logs. Nothing is described unless a stream takes it, so an idle web UI costs a query nothing.
     /// </summary>
     /// <param name="describe">Turns the row into what GET /queries answers for it.</param>
     public void PublishQuery(QueryRow row, Func<QueryRow, QueryResponse> describe)

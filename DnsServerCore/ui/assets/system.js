@@ -468,7 +468,7 @@ const accessView = {
         <div id="system-content">
             <h2 class="section-title" id="tokens">API tokens<span class="meta">For scripts and Grafana. A token can do only what it was given and what its maker can still do.</span><button class="btn small" type="button" id="new-token">Create token</button></h2>
             <div class="panel table-panel section-gap" id="token-table"><div class="empty">Loading…</div></div>
-            <h2 class="section-title" id="sessions">Signed-in sessions<span class="meta">${can(v.me, "administration", "view") ? "Everyone's console sessions, and when each token was last used." : "Your console sessions, and when your tokens were last used."}</span></h2>
+            <h2 class="section-title" id="sessions">Signed-in sessions<span class="meta">${can(v.me, "administration", "view") ? "Everyone's web UI sessions, and when each token was last used." : "Your web UI sessions, and when your tokens were last used."}</span></h2>
             <div class="panel table-panel section-gap" id="session-table"><div class="empty">Loading…</div></div>
         </div>`,
 

@@ -37,7 +37,7 @@ internal delegate Task<string?> ReverseNameResolver(IPAddress address, Cancellat
 
 internal enum DeviceNameSource : byte
 {
-    Console,
+    Web,
     Dhcp,
     ReverseDns,
     None,
@@ -58,7 +58,7 @@ internal sealed record DeviceView(
 /// <summary>
 /// The devices on the network. A device on Porter's own segment is keyed by its MAC, learned from the host's ARP
 /// table and from DHCP leases; a device whose queries arrive through another router has only its IP address. Names
-/// come from the console, then the DHCP lease, then reverse DNS. A device is seen when it sends a DNS query, when
+/// come from the web UI, then the DHCP lease, then reverse DNS. A device is seen when it sends a DNS query, when
 /// it takes a lease, and when it first appears in the ARP table; ARP entries alone don't keep it seen, since the
 /// kernel can hold a neighbor long after it leaves.
 /// </summary>
@@ -66,7 +66,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
 {
     public const int MaxNameLength = 100;
 
-    /// <summary>A device with no name given in the console is forgotten after this long unseen.</summary>
+    /// <summary>A device with no name given in the web UI is forgotten after this long unseen.</summary>
     public static readonly TimeSpan ForgetAfter = TimeSpan.FromDays(90);
 
     public static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(1);
@@ -214,7 +214,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
             return _byAddress.TryGetValue(address, out Device? device) ? device.Id : null;
     }
 
-    /// <summary>Sets the name the console gave a device, or with null goes back to the automatic name.</summary>
+    /// <summary>Sets the name the web UI gave a device, or with null goes back to the automatic name.</summary>
     /// <returns>The device, or null when no device has that ID.</returns>
     public async Task<DeviceView?> RenameAsync(string id, string? name, CancellationToken cancellationToken)
     {
@@ -226,7 +226,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
             if (!_byId.TryGetValue(id, out Device? device))
                 return null;
 
-            device.ConsoleName = name;
+            device.UiName = name;
             _changed.Add(device);
             view = device.ToView(leases);
         }
@@ -466,7 +466,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
 
             if ((holder.Mac is null) && (holder.Addresses.Count == 0))
             {
-                device.ConsoleName ??= holder.ConsoleName;
+                device.UiName ??= holder.UiName;
                 if (holder.FirstSeenAt < device.FirstSeenAt)
                     device.FirstSeenAt = holder.FirstSeenAt;
 
@@ -500,7 +500,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
     {
         DateTime cutoff = now - ForgetAfter;
         List<Device> gone =
-            [.. _byId.Values.Where(device => (device.ConsoleName is null) && (device.LastSeenAt < cutoff))];
+            [.. _byId.Values.Where(device => (device.UiName is null) && (device.LastSeenAt < cutoff))];
 
         foreach (Device device in gone)
             Remove(device);
@@ -662,7 +662,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
                 connection,
                 row.Id,
                 row.Mac,
-                row.ConsoleName,
+                row.UiName,
                 row.DhcpName,
                 row.ReverseDnsName,
                 row.ReverseDnsAddress,
@@ -695,7 +695,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
 
         public MacAddress? Mac { get; }
 
-        public string? ConsoleName { get; set; }
+        public string? UiName { get; set; }
 
         public string? DhcpName { get; set; }
 
@@ -714,9 +714,9 @@ internal sealed class DeviceRegistry : IAsyncDisposable
 
         public DeviceView ToView(IReadOnlyList<DeviceLease> leases)
         {
-            (string? name, DeviceNameSource source) = (ConsoleName, DhcpName, ReverseDnsName) switch
+            (string? name, DeviceNameSource source) = (UiName, DhcpName, ReverseDnsName) switch
             {
-                (string console, _, _) => (console, DeviceNameSource.Console),
+                (string web, _, _) => (web, DeviceNameSource.Web),
                 (null, string dhcp, _) => (dhcp, DeviceNameSource.Dhcp),
                 (null, null, string reverse) => (reverse, DeviceNameSource.ReverseDns),
                 _ => ((string?)null, DeviceNameSource.None),
@@ -739,7 +739,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
             new(
                 Id,
                 Mac is MacAddress mac ? new PhysicalAddress(mac.ToBytes()) : null,
-                ConsoleName,
+                UiName,
                 DhcpName,
                 ReverseDnsName,
                 ReverseDnsAddress,
@@ -755,7 +755,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
 
             Device device = new(row.Id, mac, row.FirstSeenAt.UtcDateTime, row.LastSeenAt.UtcDateTime)
             {
-                ConsoleName = row.ConsoleName,
+                UiName = row.UiName,
                 DhcpName = row.DhcpName,
                 ReverseDnsName = row.ReverseDnsName,
                 ReverseDnsAddress = row.ReverseDnsAddress,

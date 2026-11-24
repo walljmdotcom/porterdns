@@ -14,7 +14,7 @@ namespace DnsServerCore.Api;
 /// <summary>
 /// Finishes a Keycloak sign-in once the OIDC handler has the user's claims: finds the local user for the identity,
 /// or makes one when sign-up is allowed, brings the user's name and groups in line with what Keycloak says, starts
-/// a console session, and sends the browser back to the page it came from. A sign-in that is refused goes back to
+/// a web UI session, and sends the browser back to the page it came from. A sign-in that is refused goes back to
 /// the sign-in page with the reason.
 /// </summary>
 internal sealed class SsoSignIn
@@ -32,7 +32,7 @@ internal sealed class SsoSignIn
         _clientOf = clientOf;
     }
 
-    /// <param name="returnPath">The console path to go back to; the console's first page when null.</param>
+    /// <param name="returnPath">The web UI path to go back to; the web UI's first page when null.</param>
     public async Task FinishAsync(HttpContext context, ClaimsPrincipal principal, string? returnPath)
     {
         try
@@ -156,11 +156,11 @@ internal sealed class SsoSignIn
 
         SyncGroups(user, remoteGroups);
 
-        ConsoleSessions.Start(context, _auth, user, ConsoleSignInMethod.Keycloak, client.Address);
-        _log.Write(client, "[" + user.Username + "] SSO user signed in to the console.");
+        WebSessions.Start(context, _auth, user, WebSignInMethod.Keycloak, client.Address);
+        _log.Write(client, "[" + user.Username + "] SSO user signed in to the web UI.");
         await _auth.SaveAsync();
 
-        context.Response.Redirect(returnPath ?? ConsoleSso.ConsoleRoot);
+        context.Response.Redirect(returnPath ?? WebSso.WebRoot);
     }
 
     /// <summary>
@@ -229,5 +229,5 @@ internal sealed class SsoSignIn
     }
 
     private static void Refuse(HttpContext context, string reason) =>
-        context.Response.Redirect(ConsoleSso.ErrorLocation(reason + ContactAdmin));
+        context.Response.Redirect(WebSso.ErrorLocation(reason + ContactAdmin));
 }

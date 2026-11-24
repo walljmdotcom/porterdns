@@ -62,7 +62,7 @@ internal sealed class TokenEndpoints
         RouteGroupBuilder tokens = api.MapGroup("/tokens");
 
         tokens.MapGet("", endpoints.List);
-        tokens.MapPost("", endpoints.CreateAsync).RequireConsoleSession();
+        tokens.MapPost("", endpoints.CreateAsync).RequireWebSession();
         tokens.MapDelete("/{id}", endpoints.RevokeAsync);
     }
 

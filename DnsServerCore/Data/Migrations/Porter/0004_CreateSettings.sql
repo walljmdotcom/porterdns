@@ -294,10 +294,10 @@ CREATE TABLE settings_server_log (
     , use_local_time INTEGER NOT NULL CHECK (use_local_time IN (0, 1))
 ) STRICT;
 
--- The web console's listeners. The certificate file is named by its path, as the API sets it, and its bytes are in
--- settings_certificates under 'console'; a self-signed one is under 'console-self-signed'. The password is kept as
--- given, since loading the certificate needs it.
-CREATE TABLE settings_console (
+-- The web UI's listeners. The certificate file is named by its path, as the API sets it, and its bytes are in
+-- settings_certificates under 'ui'; a self-signed one is under 'ui-self-signed'. The password is kept as given,
+-- since loading the certificate needs it.
+CREATE TABLE settings_ui (
     id INTEGER PRIMARY KEY CHECK (id = 1) REFERENCES settings (id) ON DELETE CASCADE
     , http_port INTEGER NOT NULL
     , https_port INTEGER NOT NULL
@@ -316,14 +316,14 @@ CREATE TABLE settings_console (
 ) STRICT;
 
 -- None means every address.
-CREATE TABLE settings_console_listen_addresses (
+CREATE TABLE settings_ui_listen_addresses (
     settings_id INTEGER NOT NULL DEFAULT 1 REFERENCES settings (id) ON DELETE CASCADE
     , position INTEGER NOT NULL
     , address BLOB NOT NULL
     , PRIMARY KEY (settings_id, position)
 ) STRICT;
 
-CREATE TABLE settings_console_trusted_proxies (
+CREATE TABLE settings_ui_trusted_proxies (
     settings_id INTEGER NOT NULL DEFAULT 1 REFERENCES settings (id) ON DELETE CASCADE
     , position INTEGER NOT NULL
     , address BLOB NOT NULL
@@ -337,7 +337,7 @@ CREATE TABLE settings_console_trusted_proxies (
 -- password is beside its path in the section that names it, and a self-signed certificate has none.
 CREATE TABLE settings_certificates (
     settings_id INTEGER NOT NULL DEFAULT 1 REFERENCES settings (id) ON DELETE CASCADE
-    , name TEXT NOT NULL CHECK (name IN ('console', 'console-self-signed', 'dns'))
+    , name TEXT NOT NULL CHECK (name IN ('dns', 'ui', 'ui-self-signed'))
     , pkcs12 BLOB NOT NULL
     , source_modified_at INTEGER
     , PRIMARY KEY (settings_id, name)

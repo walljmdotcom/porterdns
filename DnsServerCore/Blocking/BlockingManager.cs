@@ -142,7 +142,7 @@ internal sealed class BlockingManager : IAsyncDisposable
         _hitsDay = Today();
     }
 
-    /// <summary>Raised after a list's download ends, with why it failed or null. For the console's notice.</summary>
+    /// <summary>Raised after a list's download ends, with why it failed or null. For the web UI's notice.</summary>
     public event Action<BlockingListView, string?>? ListRefreshed;
 
     /// <summary>Raised after any pause starts or ends.</summary>

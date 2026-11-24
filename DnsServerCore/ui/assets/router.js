@@ -1,4 +1,4 @@
-// The console's URLs. The path names the page and anything below it, the query holds the page's own state, and
+// The web UI's URLs. The path names the page and anything below it, the query holds the page's own state, and
 // both survive a refresh or a bookmark.
 
 export const ROOT = "/";
@@ -13,8 +13,8 @@ function isServerPath(pathname) {
 }
 
 /**
- * Splits a console path into the page and the segments after it: `/zones/core.home` is page `zones` with rest
- * `["core.home"]`, and `/` is page `""`. Null for a path outside the console, such as one under /api.
+ * Splits a web UI path into the page and the segments after it: `/zones/core.home` is page `zones` with rest
+ * `["core.home"]`, and `/` is page `""`. Null for a path outside the web UI, such as one under /api.
  */
 export function parseRoute(pathname) {
     if (!pathname.startsWith(ROOT) || isServerPath(pathname)) return null;
@@ -35,16 +35,16 @@ function decodeSegment(segment) {
  * accepts for single sign-on: starting with `/` and outside /api and /sso, with no `//`, backslash, control
  * character, dot segment, or percent escape in the path part.
  */
-export function isConsolePath(value) {
+export function isUiPath(value) {
     if (typeof value !== "string" || !value.startsWith(ROOT)) return false;
     if (value.includes("//") || value.includes("\\") || /[\u0000-\u001f\u007f-\u009f]/.test(value)) return false;
     const pathOnly = value.split(/[?#]/, 1)[0];
     return pathOnly.split("/").every(s => s !== "." && s !== ".." && !s.includes("%")) && !isServerPath(pathOnly);
 }
 
-/** The page a sign-in returns to: the given path when it is safe and isn't the login page, else the console root. */
+/** The page a sign-in returns to: the given path when it is safe and isn't the login page, else the web UI root. */
 export function returnPath(value) {
-    if (!isConsolePath(value)) return ROOT;
+    if (!isUiPath(value)) return ROOT;
     const page = parseRoute(value.split(/[?#]/, 1)[0])?.page;
     return page === "login" ? ROOT : value;
 }
@@ -82,7 +82,7 @@ export function onNavigate(handler) {
 }
 
 /**
- * Moves to a console URL without reloading. Filters and tabs pass `replace` so each click doesn't add a history
+ * Moves to a web UI URL without reloading. Filters and tabs pass `replace` so each click doesn't add a history
  * entry.
  */
 export function navigate(url, { replace = false } = {}) {
@@ -92,7 +92,7 @@ export function navigate(url, { replace = false } = {}) {
     for (const handler of listeners) handler();
 }
 
-/** Routes clicks on same-origin console links through navigate, leaving new-tab and download clicks alone. */
+/** Routes clicks on same-origin web UI links through navigate, leaving new-tab and download clicks alone. */
 export function startRouter() {
     addEventListener("popstate", () => {
         for (const handler of listeners) handler();

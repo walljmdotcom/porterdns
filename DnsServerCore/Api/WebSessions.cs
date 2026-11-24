@@ -10,10 +10,10 @@ using Microsoft.AspNetCore.Http;
 namespace DnsServerCore.Api;
 
 /// <summary>
-/// Console sign-in state: a random 256-bit ID in an httpOnly cookie, and a server-side session stored under the
+/// Web UI sign-in state: a random 256-bit ID in an httpOnly cookie, and a server-side session stored under the
 /// ID's SHA-256 hash. Permissions are read from the user at each request, not kept in the session.
 /// </summary>
-internal static class ConsoleSessions
+internal static class WebSessions
 {
     /// <summary>
     /// The __Host- prefix makes browsers require Secure and Path=/ and refuse a Domain, so no other host sets it.
@@ -24,7 +24,7 @@ internal static class ConsoleSessions
     private const int IdChars = 43;
 
     /// <summary>
-    /// Always Secure, so the console needs HTTPS (browsers treat localhost as secure). Lax rather than Strict,
+    /// Always Secure, so the web UI needs HTTPS (browsers treat localhost as secure). Lax rather than Strict,
     /// because the cookie set on Keycloak's cross-site POST to /sso/callback must go with the redirect after it.
     /// </summary>
     private static CookieOptions CookieOptions() =>
@@ -42,14 +42,14 @@ internal static class ConsoleSessions
         HttpContext context,
         AuthManager authManager,
         User user,
-        ConsoleSignInMethod signInMethod,
+        WebSignInMethod signInMethod,
         IPAddress clientAddress
     )
     {
         Span<byte> id = stackalloc byte[IdBytes];
         RandomNumberGenerator.Fill(id);
 
-        UserSession session = authManager.CreateConsoleSession(
+        UserSession session = authManager.CreateWebSession(
             ApiKeys.Hash(id),
             user,
             signInMethod,
@@ -64,7 +64,7 @@ internal static class ConsoleSessions
     public static void ClearCookie(HttpContext context) => context.Response.Cookies.Delete(CookieName, CookieOptions());
 
     /// <summary>
-    /// Finds the live console session the request's cookie names and, when <paramref name="markSeen"/> is set, marks
+    /// Finds the live web UI session the request's cookie names and, when <paramref name="markSeen"/> is set, marks
     /// it seen, which resets its idle timer. A session idle past the timeout is deleted and its cookie cleared.
     /// </summary>
     public static UserSession? Authenticate(HttpContext context, IApiHost host, bool markSeen)
@@ -85,7 +85,7 @@ internal static class ConsoleSessions
         string key = ApiKeys.Hash(id);
         UserSession? session = authManager.GetSession(key);
 
-        if ((session is null) || (session.Type != UserSessionType.Console) || (session.User is null))
+        if ((session is null) || (session.Type != UserSessionType.Web) || (session.User is null))
         {
             ClearCookie(context);
             return null;

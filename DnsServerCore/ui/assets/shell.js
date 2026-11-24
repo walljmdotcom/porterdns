@@ -7,7 +7,7 @@ import { brandMark, esc, svg } from "./dom.js";
 import { setupGate } from "./gate.js";
 import { canSee, pageAt, pages, pageUrl } from "./pages.js";
 import { createPalette } from "./palette.js";
-import { LOGIN, isConsolePath, navigate, onNavigate, parseRoute } from "./router.js";
+import { LOGIN, isUiPath, navigate, onNavigate, parseRoute } from "./router.js";
 import { toast } from "./toast.js";
 
 const THEME_KEY = "porter-theme";
@@ -324,7 +324,7 @@ function connectEvents(onPause, delayMs = 0) {
             } catch {
                 return;
             }
-            const link = isConsolePath(notice.link) ? notice.link : null;
+            const link = isUiPath(notice.link) ? notice.link : null;
             toast(String(notice.message ?? ""), {
                 level: notice.level,
                 action: link ? { label: "Show", run: () => navigate(link) } : null,

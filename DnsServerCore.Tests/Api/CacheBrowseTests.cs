@@ -204,7 +204,7 @@ public sealed class CacheBrowseTests : IClassFixture<ForwardingWebService>
     public async Task ViewBrowses_ButDeletingAndFlushingNeedDelete()
     {
         await CacheAsync("www.locked-cache.example", "198.51.100.11");
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("cache-viewer"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("cache-viewer"));
 
         (await _web.V1Async(HttpMethod.Get, "cache?name=locked-cache.example", session: session))
             .Expect(HttpStatusCode.OK);

@@ -3,5 +3,5 @@ SELECT
     , address
     , prefix_length
     , deny
-FROM settings_console_trusted_proxies
+FROM settings_ui_trusted_proxies
 ORDER BY position

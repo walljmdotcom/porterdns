@@ -42,7 +42,7 @@ public sealed class ImportedFilesTests
     [
         "resetadmin.config",
         "porter.db",
-        "console.pfx",
+        "ui.pfx",
         "apps/Example/dnsApp.config",
         "blocklists/list.txt",
         "stats/notes.txt",

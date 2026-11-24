@@ -179,15 +179,15 @@ public sealed class SettingsPersistenceTests : IDisposable
         })).GetProperty("keys");
         Assert.Equal(TransferKeySecret, await ValueAsync(folder, "SELECT secret FROM settings_tsig_keys"));
 
-        // The listeners stay as they are, so the console keeps answering where the harness calls it.
-        Dictionary<string, object?> console = SettingsCalls.Editable(await SettingsCalls.GetAsync(web, "console"));
-        console["trustedProxies"] = new[] { "127.0.0.0/8", "!10.8.0.1", "10.8.0.0/16" };
-        console["frameAncestors"] = "'self'";
-        saved["console"] = await PutAsync(web, "console", console);
-        Assert.Equal("'self'", await ValueAsync(folder, "SELECT frame_ancestors FROM settings_console"));
+        // The listeners stay as they are, so the web UI keeps answering where the harness calls it.
+        Dictionary<string, object?> ui = SettingsCalls.Editable(await SettingsCalls.GetAsync(web, "ui"));
+        ui["trustedProxies"] = new[] { "127.0.0.0/8", "!10.8.0.1", "10.8.0.0/16" };
+        ui["frameAncestors"] = "'self'";
+        saved["ui"] = await PutAsync(web, "ui", ui);
+        Assert.Equal("'self'", await ValueAsync(folder, "SELECT frame_ancestors FROM settings_ui"));
         Assert.Equal(
             1L,
-            await ValueAsync(folder, "SELECT deny FROM settings_console_trusted_proxies WHERE position = 1")
+            await ValueAsync(folder, "SELECT deny FROM settings_ui_trusted_proxies WHERE position = 1")
         );
 
         return saved;

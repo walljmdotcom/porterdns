@@ -21,7 +21,7 @@ namespace DnsServerCore.Tests.Auth;
 /// </summary>
 public sealed class AuthStorageTests : IClassFixture<RunningWebService>
 {
-    private static readonly string ConsoleKey = new('c', 64);
+    private static readonly string WebKey = new('c', 64);
     private static readonly string TokenKey = new('d', 64);
 
     private readonly WebServiceHarness _web;
@@ -61,9 +61,9 @@ public sealed class AuthStorageTests : IClassFixture<RunningWebService>
             auth.SetPermission(PermissionSection.Zones, "emptied.test", rich, PermissionFlag.View);
             Assert.True(auth.RemovePermission(PermissionSection.Zones, "emptied.test", rich));
 
-            auth.CreateSession(UserSessionType.Standard, null, rich, IPAddress.Loopback, "old console");
+            auth.CreateSession(UserSessionType.Standard, null, rich, IPAddress.Loopback, "old web UI");
             auth.CreateSession(UserSessionType.ApiToken, "old token", rich, IPAddress.Loopback, null);
-            auth.CreateConsoleSession(ConsoleKey, rich, ConsoleSignInMethod.Keycloak, IPAddress.Loopback, "browser");
+            auth.CreateWebSession(WebKey, rich, WebSignInMethod.Keycloak, IPAddress.Loopback, "browser");
             UserSession token = auth.CreateScopedToken(
                 TokenKey,
                 "grafana",
@@ -149,7 +149,7 @@ public sealed class AuthStorageTests : IClassFixture<RunningWebService>
 
         (await web.V1Async(HttpMethod.Put, "settings/sign-in", SignInSettings(900), admin)).Expect(HttpStatusCode.OK);
 
-        string session = await web.ConsoleSignInAsync("rs-kept", "kept-password");
+        string session = await web.WebSignInAsync("rs-kept", "kept-password");
         (_, string secret) = await web.CreateApiTokenAsync(session, new { devices = WebServiceHarness.Flags(true) });
 
         await web.WebService.StopAsync();
@@ -157,7 +157,7 @@ public sealed class AuthStorageTests : IClassFixture<RunningWebService>
 
         (await web.V1Async(HttpMethod.Get, "me", session: session)).Expect(HttpStatusCode.OK);
         (await web.V1WithTokenAsync(HttpMethod.Get, "devices", secret)).Expect(HttpStatusCode.OK);
-        await web.ConsoleSignInAsync("rs-kept", "kept-password");
+        await web.WebSignInAsync("rs-kept", "kept-password");
         (await web.V1Async(
             HttpMethod.Post,
             "auth/local",
@@ -223,18 +223,18 @@ public sealed class AuthStorageTests : IClassFixture<RunningWebService>
             "SELECT 1 FROM auth_item_user_grants WHERE username = 'disk-user' AND item = 'disk.test'"
         ));
 
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
         (string id, string secret) =
             await _web.CreateApiTokenAsync(session, new { logs = WebServiceHarness.Flags(true) });
         string tokenKey = Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(secret)));
         (await _web.V1Async(HttpMethod.Delete, "tokens/" + id, session: session)).Expect(HttpStatusCode.NoContent);
         Assert.Empty(await AuthStore.RowsAsync(folder, "SELECT 1 FROM auth_sessions WHERE token = '" + tokenKey + "'"));
 
-        UserSession console = _web.AuthManager.Sessions.Single(
-            s => (s.Type == UserSessionType.Console) && (s.User.Username == user)
+        UserSession webSession = _web.AuthManager.Sessions.Single(
+            s => (s.Type == UserSessionType.Web) && (s.User.Username == user)
         );
-        string sessionKey = console.Token;
-        (await _web.V1Async(HttpMethod.Delete, "sessions/" + ApiKeys.IdOf(console), session: admin))
+        string sessionKey = webSession.Token;
+        (await _web.V1Async(HttpMethod.Delete, "sessions/" + ApiKeys.IdOf(webSession), session: admin))
             .Expect(HttpStatusCode.NoContent);
         Assert.Empty(
             await AuthStore.RowsAsync(folder, "SELECT 1 FROM auth_sessions WHERE token = '" + sessionKey + "'")

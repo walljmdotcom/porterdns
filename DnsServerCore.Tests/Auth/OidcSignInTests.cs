@@ -89,7 +89,7 @@ public sealed class OidcSignInTests : IClassFixture<OidcSignInTests.Running>
         Assert.Equal(AuthenticationFailed, callback.Headers.Location?.OriginalString);
         Assert.DoesNotContain(
             Browser.SetCookies(callback),
-            static cookie => cookie.Name == WebServiceHarness.ConsoleCookie
+            static cookie => cookie.Name == WebServiceHarness.WebCookie
         );
         Assert.Null(_web.AuthManager.GetUser(subject + "@example.test"));
     }

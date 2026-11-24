@@ -130,7 +130,7 @@ internal static class ApiTokens
     }
 }
 
-/// <summary>Who an /api/v1 request acts as: a console session or an API token.</summary>
+/// <summary>Who an /api/v1 request acts as: a web UI session or an API token.</summary>
 internal static class ApiCaller
 {
     private static readonly object CallerKey = new();
@@ -147,15 +147,15 @@ internal static class ApiCaller
 }
 
 /// <summary>Marks an endpoint an API token may not call, such as one that changes who has access.</summary>
-internal sealed record ConsoleSessionRequired;
+internal sealed record WebSessionRequired;
 
 /// <summary>Marks an endpoint whose requests leave the session's idle timer alone, such as the live stream.</summary>
 internal sealed record IdleTimerUntouched;
 
 internal static class ApiAuthExtensions
 {
-    public static TBuilder RequireConsoleSession<TBuilder>(this TBuilder builder)
-        where TBuilder : IEndpointConventionBuilder => builder.WithMetadata(new ConsoleSessionRequired());
+    public static TBuilder RequireWebSession<TBuilder>(this TBuilder builder)
+        where TBuilder : IEndpointConventionBuilder => builder.WithMetadata(new WebSessionRequired());
 
     public static TBuilder LeaveIdleTimer<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder => builder.WithMetadata(new IdleTimerUntouched());
@@ -164,7 +164,7 @@ internal static class ApiAuthExtensions
 /// <summary>
 /// Finds the caller: the bearer token when the request carries an Authorization header, otherwise the session
 /// cookie. Answers 401 for an endpoint that needs a caller when there is none, and 403 when an API token calls an
-/// endpoint only a console session may. Endpoints marked AllowAnonymous run without a caller.
+/// endpoint only a web UI session may. Endpoints marked AllowAnonymous run without a caller.
 /// </summary>
 internal sealed class ApiAuthFilter : IEndpointFilter
 {
@@ -182,7 +182,7 @@ internal sealed class ApiAuthFilter : IEndpointFilter
 
         UserSession? caller = ApiTokens.CarriesToken(httpContext.Request)
             ? ApiTokens.Authenticate(httpContext, _host)
-            : ConsoleSessions.Authenticate(
+            : WebSessions.Authenticate(
                 httpContext,
                 _host,
                 markSeen: metadata?.GetMetadata<IdleTimerUntouched>() is null
@@ -195,8 +195,8 @@ internal sealed class ApiAuthFilter : IEndpointFilter
         }
         else
         {
-            bool sessionRequired = metadata?.GetMetadata<ConsoleSessionRequired>() is not null;
-            if (sessionRequired && (caller.Type != UserSessionType.Console))
+            bool sessionRequired = metadata?.GetMetadata<WebSessionRequired>() is not null;
+            if (sessionRequired && (caller.Type != UserSessionType.Web))
                 return ApiProblem.SessionRequired();
 
             ApiCaller.Set(httpContext, caller);

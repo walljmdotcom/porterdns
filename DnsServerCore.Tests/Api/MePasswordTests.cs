@@ -28,19 +28,19 @@ public sealed class MePasswordTests : IClassFixture<RunningWebService>
     public async Task Change_EndsTheUsersOtherSessions_AndKeepsThisOneAndTheirTokens()
     {
         string user = await _web.CreateUserAsync("me-pw-change");
-        string session = await _web.ConsoleSignInAsync(user);
-        string otherConsole = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
+        string otherWeb = await _web.WebSignInAsync(user);
         (_, string token) = await _web.CreateApiTokenAsync(session, new { dashboard = WebServiceHarness.Flags(true) });
-        string bystander = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("me-pw-bystander"));
+        string bystander = await _web.WebSignInAsync(await _web.CreateUserAsync("me-pw-bystander"));
 
         V1Reply change = await ChangeAsync(session, WebServiceHarness.UserPassword, NewPassword);
 
         change.Expect(HttpStatusCode.NoContent);
         (await _web.V1Async(HttpMethod.Get, "me", session: session)).Expect(HttpStatusCode.OK);
-        (await _web.V1Async(HttpMethod.Get, "me", session: otherConsole)).Expect(HttpStatusCode.Unauthorized);
+        (await _web.V1Async(HttpMethod.Get, "me", session: otherWeb)).Expect(HttpStatusCode.Unauthorized);
         (await _web.V1WithTokenAsync(HttpMethod.Get, "me", token)).Expect(HttpStatusCode.OK);
         (await _web.V1Async(HttpMethod.Get, "me", session: bystander)).Expect(HttpStatusCode.OK);
-        await _web.ConsoleSignInAsync(user, NewPassword);
+        await _web.WebSignInAsync(user, NewPassword);
         (await SignInAsync(user, WebServiceHarness.UserPassword, Client(1)))
             .Expect(HttpStatusCode.Unauthorized, "invalid-credentials");
     }
@@ -49,15 +49,15 @@ public sealed class MePasswordTests : IClassFixture<RunningWebService>
     public async Task AWrongCurrentPassword_IsRefused_AndCountsTowardLockout()
     {
         string user = await _web.CreateUserAsync("me-pw-wrong");
-        string session = await _web.ConsoleSignInAsync(user);
-        string other = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
+        string other = await _web.WebSignInAsync(user);
 
         V1Reply change = await ChangeAsync(session, "not-the-password", NewPassword, Client(2));
 
         change.Expect(HttpStatusCode.Unauthorized, "invalid-credentials");
         Assert.Equal(4, change.Json.GetProperty("attemptsLeft").GetInt32());
         (await _web.V1Async(HttpMethod.Get, "me", session: other)).Expect(HttpStatusCode.OK);
-        await _web.ConsoleSignInAsync(user);
+        await _web.WebSignInAsync(user);
     }
 
     /// <summary>A signed-in user changing their password isn't asked for a TOTP code again.</summary>
@@ -66,7 +66,7 @@ public sealed class MePasswordTests : IClassFixture<RunningWebService>
     {
         string user = await _web.CreateUserAsync("me-pw-totp");
         string secret = _web.EnableTwoFactor(user);
-        string session = await _web.ConsoleSignInAsync(user, totp: Totp.Step(secret, 0));
+        string session = await _web.WebSignInAsync(user, totp: Totp.Step(secret, 0));
 
         (await ChangeAsync(session, WebServiceHarness.UserPassword, NewPassword)).Expect(HttpStatusCode.NoContent);
     }
@@ -74,7 +74,7 @@ public sealed class MePasswordTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task MissingFields_AreListed()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("me-pw-missing"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("me-pw-missing"));
 
         V1Reply reply = await _web.V1Async(HttpMethod.Put, "me/password", new { currentPassword = "" }, session);
 

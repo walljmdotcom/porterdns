@@ -34,7 +34,7 @@ internal static class SettingsEndpoints
         EncryptedDnsSettingsEndpoints.Map(settings, store);
         RateLimitSettingsEndpoints.Map(settings, store);
         TsigKeySettingsEndpoints.Map(settings, store);
-        ConsoleSettingsEndpoints.Map(settings, store);
+        WebSettingsEndpoints.Map(settings, store);
         LoggingSettingsEndpoints.Map(settings, store);
         RebindingSettingsEndpoints.Map(settings, store);
         ForwarderSettingsEndpoints.Map(settings, store);

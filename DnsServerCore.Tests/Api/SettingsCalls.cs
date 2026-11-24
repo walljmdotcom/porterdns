@@ -10,7 +10,7 @@ using Xunit;
 
 namespace DnsServerCore.Tests.Api;
 
-/// <summary>Reads and replaces a section under /api/v1/settings as the admin's console session.</summary>
+/// <summary>Reads and replaces a section under /api/v1/settings as the admin's web UI session.</summary>
 internal static class SettingsCalls
 {
     public static async Task<JsonElement> GetAsync(WebServiceHarness web, string section) =>

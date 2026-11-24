@@ -19,7 +19,7 @@ public sealed class PermissionTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task NewUser_CanViewZonesButNotSettingsOrAdministration()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("perm-everyone"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("perm-everyone"));
 
         V1Reply zones = await _web.V1Async(HttpMethod.Get, "zones", session: session);
         V1Reply settings = await _web.V1Async(HttpMethod.Get, "settings/server", session: session);
@@ -33,7 +33,7 @@ public sealed class PermissionTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task NewUser_CannotCreateAZone()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("perm-no-modify"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("perm-no-modify"));
 
         V1Reply reply = await _web.V1Async(
             HttpMethod.Post,
@@ -48,7 +48,7 @@ public sealed class PermissionTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task Me_ListsTheUsersPermissions()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("perm-info"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("perm-info"));
 
         JsonElement permissions = (await _web.V1Async(HttpMethod.Get, "me", session: session))
             .Expect(HttpStatusCode.OK).Json.GetProperty("permissions");
@@ -63,7 +63,7 @@ public sealed class PermissionTests : IClassFixture<RunningWebService>
     {
         string user = await _web.CreateUserAsync("perm-dns-admin");
         (await _web.PatchUserAsync(user, new { groups = new[] { "DNS Administrators" } })).Expect(HttpStatusCode.OK);
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
 
         V1Reply settings = await _web.V1Async(HttpMethod.Get, "settings/server", session: session);
         V1Reply users = await _web.V1Async(HttpMethod.Get, "users", session: session);

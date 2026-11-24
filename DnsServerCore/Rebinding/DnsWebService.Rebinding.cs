@@ -59,7 +59,7 @@ public sealed partial class DnsWebService
     ForwarderHealth IApiHost.ForwarderHealth =>
         _forwarderHealth ?? throw new InvalidOperationException("Forwarder health starts with the service.");
 
-    /// <summary>Starts checking the listed forwarders, and tells the console when one goes down or comes back.
+    /// <summary>Starts checking the listed forwarders, and tells the web UI when one goes down or comes back.
     /// </summary>
     private void StartForwarderHealth()
     {

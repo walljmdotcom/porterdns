@@ -47,8 +47,8 @@ internal sealed record SignInSettingsRequest(OidcSettingsRequest? Oidc, int? Idl
 
 /// <summary>
 /// The sign-in settings at /api/v1/settings/sign-in: single sign-on through Keycloak, the group map that sets a
-/// Keycloak user's groups at each sign-in, and the console's idle timeout. Reading needs administration: view;
-/// changing needs administration: delete and a console session.
+/// Keycloak user's groups at each sign-in, and the web UI's idle timeout. Reading needs administration: view;
+/// changing needs administration: delete and a web UI session.
 /// </summary>
 internal sealed class SignInSettingsEndpoints
 {
@@ -69,7 +69,7 @@ internal sealed class SignInSettingsEndpoints
         signIn.MapGet("", endpoints.Get);
         signIn.MapPut("", endpoints.ReplaceAsync)
             .RequirePermission(PermissionSection.Administration, PermissionFlag.Delete)
-            .RequireConsoleSession();
+            .RequireWebSession();
     }
 
     private IResult Get() => ApiJson.Ok(Describe(_host.AuthManager));

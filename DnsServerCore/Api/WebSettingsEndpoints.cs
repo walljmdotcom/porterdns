@@ -17,12 +17,12 @@ using TechnitiumLibrary.Net;
 
 namespace DnsServerCore.Api;
 
-/// <summary>Where the console listens and how it serves HTTPS, in the engine's terms.</summary>
+/// <summary>Where the web UI listens and how it serves HTTPS, in the engine's terms.</summary>
 /// <param name="SelfSigned">Serve HTTPS with a certificate Porter makes, in place of a file.</param>
 /// <param name="CertificatePath">A .pfx or .p12 file, relative to the config folder or absolute; null for none.</param>
 /// <param name="TrustedProxies">Proxies whose forwarded headers and real-IP header are believed.</param>
-/// <param name="FrameAncestors">The CSP frame-ancestors source list the console's pages send.</param>
-internal sealed record ConsoleSettings(
+/// <param name="FrameAncestors">The CSP frame-ancestors source list the web UI's pages send.</param>
+internal sealed record WebSettings(
     IReadOnlyList<IPAddress> ListenAddresses,
     int HttpPort,
     bool Https,
@@ -37,15 +37,15 @@ internal sealed record ConsoleSettings(
 );
 
 /// <param name="Certificate">The certificate HTTPS serves now, or null when none is loaded.</param>
-internal sealed record ConsoleSettingsState(
-    ConsoleSettings Settings,
+internal sealed record WebSettingsState(
+    WebSettings Settings,
     bool CertificatePasswordSet,
     X509Certificate2? Certificate
 );
 
 /// <param name="Certificate"><c>file</c> or <c>selfSigned</c>.</param>
 /// <param name="LoadedCertificate">The certificate HTTPS serves now, or null when none is loaded.</param>
-internal sealed record ConsoleSettingsResponse(
+internal sealed record WebSettingsResponse(
     IReadOnlyList<string> ListenAddresses,
     int HttpPort,
     bool Https,
@@ -62,7 +62,7 @@ internal sealed record ConsoleSettingsResponse(
 );
 
 /// <param name="CertificatePassword">Absent or null keeps the stored password; a string replaces it.</param>
-internal sealed record ConsoleSettingsRequest(
+internal sealed record WebSettingsRequest(
     IReadOnlyList<string?>? ListenAddresses,
     int? HttpPort,
     bool? Https,
@@ -78,35 +78,35 @@ internal sealed record ConsoleSettingsRequest(
 );
 
 /// <summary>
-/// /api/v1/settings/console: where the console listens, its HTTPS certificate, HTTP/3, the reverse proxy in front of
-/// it, and which pages may frame it. A change to a listener restarts the web service after the response, and the
-/// console keeps answering at the addresses it left for two minutes. A new address that can't be bound is refused
+/// /api/v1/settings/ui: where the web UI listens, its HTTPS certificate, HTTP/3, the reverse proxy in front of it,
+/// and which pages may frame it. A change to a listener restarts the web service after the response, and the web UI
+/// keeps answering at the addresses it left for two minutes. A new address that can't be bound is refused
 /// with 409 <c>port-in-use</c>, changing nothing. The certificate password is write-only.
 /// </summary>
-internal sealed partial class ConsoleSettingsEndpoints
+internal sealed partial class WebSettingsEndpoints
 {
     private const string FileCertificate = "file";
     private const string SelfSignedCertificate = "selfSigned";
 
     private readonly SettingsStore _store;
 
-    private ConsoleSettingsEndpoints(SettingsStore store)
+    private WebSettingsEndpoints(SettingsStore store)
     {
         _store = store;
     }
 
     public static void Map(RouteGroupBuilder settings, SettingsStore store)
     {
-        ConsoleSettingsEndpoints endpoints = new(store);
-        settings.MapGet("/console", endpoints.Get);
-        settings.MapPut("/console", endpoints.ReplaceAsync);
+        WebSettingsEndpoints endpoints = new(store);
+        settings.MapGet("/ui", endpoints.Get);
+        settings.MapPut("/ui", endpoints.ReplaceAsync);
     }
 
-    private IResult Get() => ApiJson.Ok(Describe(_store.Host.ConsoleSettings));
+    private IResult Get() => ApiJson.Ok(Describe(_store.Host.WebSettings));
 
     private async Task<IResult> ReplaceAsync(HttpContext context, CancellationToken cancellationToken)
     {
-        ConsoleSettingsRequest body = await ApiJson.ReadBodyAsync<ConsoleSettingsRequest>(
+        WebSettingsRequest body = await ApiJson.ReadBodyAsync<WebSettingsRequest>(
             context.Request,
             cancellationToken
         );
@@ -114,7 +114,7 @@ internal sealed partial class ConsoleSettingsEndpoints
         await _store.Gate.WaitAsync(cancellationToken);
         try
         {
-            ConsoleSettings current = _store.Host.ConsoleSettings.Settings;
+            WebSettings current = _store.Host.WebSettings.Settings;
             FieldErrors errors = new();
 
             List<IPAddress> addresses = ReadAddresses(body.ListenAddresses, errors);
@@ -161,7 +161,7 @@ internal sealed partial class ConsoleSettingsEndpoints
             if (errors.Any)
                 return errors.ToProblem();
 
-            ConsoleSettings next = new(
+            WebSettings next = new(
                 addresses,
                 httpPort,
                 https,
@@ -186,14 +186,14 @@ internal sealed partial class ConsoleSettingsEndpoints
                 return ApiProblem.PortInUse(message, new Dictionary<string, string[]> { [field] = [message] });
             }
 
-            if (_store.Host.ApplyConsoleSettings(next, body.CertificatePassword) is string problem)
+            if (_store.Host.ApplyWebSettings(next, body.CertificatePassword) is string problem)
             {
                 errors.Add("certificatePath", problem);
                 return errors.ToProblem();
             }
 
-            await _store.SavedAsync(context, "Web console");
-            return ApiJson.Ok(Describe(_store.Host.ConsoleSettings));
+            await _store.SavedAsync(context, "Web UI");
+            return ApiJson.Ok(Describe(_store.Host.WebSettings));
         }
         finally
         {
@@ -201,12 +201,12 @@ internal sealed partial class ConsoleSettingsEndpoints
         }
     }
 
-    private static ConsoleSettingsResponse Describe(ConsoleSettingsState state)
+    private static WebSettingsResponse Describe(WebSettingsState state)
     {
-        ConsoleSettings settings = state.Settings;
+        WebSettings settings = state.Settings;
         X509Certificate2? certificate = state.Certificate;
 
-        return new ConsoleSettingsResponse(
+        return new WebSettingsResponse(
             [.. settings.ListenAddresses.Select(static address => address.ToString())],
             settings.HttpPort,
             settings.Https,
@@ -251,7 +251,7 @@ internal sealed partial class ConsoleSettingsEndpoints
     /// <summary>
     /// A CSP frame-ancestors source list: <c>'none'</c> alone, or <c>'self'</c>, schemes such as <c>https:</c>, and
     /// hosts such as <c>https://grafana.home</c> or <c>*.home</c>. Anything else is refused, so the value can't end
-    /// the directive and add another to the console's policy.
+    /// the directive and add another to the web UI's policy.
     /// </summary>
     private static string ReadFrameAncestors(string? value, FieldErrors errors)
     {
@@ -264,7 +264,7 @@ internal sealed partial class ConsoleSettingsEndpoints
 
         if (sources.Length == 0)
         {
-            errors.Add(Field, FieldErrors.Required + " 'none' lets no page frame the console.");
+            errors.Add(Field, FieldErrors.Required + " 'none' lets no page frame the web UI.");
             return joined;
         }
 
@@ -295,10 +295,10 @@ internal sealed partial class ConsoleSettingsEndpoints
     }
 
     /// <summary>
-    /// The first new end point the console would listen on that no listener of its own holds and that can't be
+    /// The first new end point the web UI would listen on that no listener of its own holds and that can't be
     /// bound: TCP for HTTP and HTTPS, and UDP for HTTP/3.
     /// </summary>
-    private static IPEndPoint? FirstUnavailable(ConsoleSettings next, IReadOnlyList<IPEndPoint> held)
+    private static IPEndPoint? FirstUnavailable(WebSettings next, IReadOnlyList<IPEndPoint> held)
     {
         foreach (IPAddress address in next.ListenAddresses)
         {

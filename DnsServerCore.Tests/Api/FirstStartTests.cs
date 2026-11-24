@@ -13,13 +13,13 @@ using Xunit;
 namespace DnsServerCore.Tests.Api;
 
 /// <summary>
-/// A server's first start, with no webservice.config, which takes the console's defaults and DNS_SERVER_* variables.
-/// The variables put the console on loopback; they are process-wide, so the collection runs alone.
+/// A server's first start, with no webservice.config, which takes the web UI's defaults and DNS_SERVER_* variables.
+/// The variables put the web UI on loopback; they are process-wide, so the collection runs alone.
 /// </summary>
 [Collection(nameof(ProcessWideStateCollection))]
 public sealed class FirstStartTests
 {
-    private static readonly string[] ConsoleVariables =
+    private static readonly string[] WebVariables =
     [
         "DNS_SERVER_WEB_SERVICE_LOCAL_ADDRESSES",
         "DNS_SERVER_WEB_SERVICE_HTTP_PORT",
@@ -39,9 +39,9 @@ public sealed class FirstStartTests
         await WebServiceHarness.WriteConfigAsync(folder, LoopbackPorts.Free(), LoopbackPorts.Free(), null);
         File.Delete(folder.PathOf("webservice.config"));
 
-        Environment.SetEnvironmentVariable(ConsoleVariables[0], IPAddress.Loopback.ToString());
-        Environment.SetEnvironmentVariable(ConsoleVariables[1], LoopbackPorts.Free().ToString());
-        Environment.SetEnvironmentVariable(ConsoleVariables[2], LoopbackPorts.Free().ToString());
+        Environment.SetEnvironmentVariable(WebVariables[0], IPAddress.Loopback.ToString());
+        Environment.SetEnvironmentVariable(WebVariables[1], LoopbackPorts.Free().ToString());
+        Environment.SetEnvironmentVariable(WebVariables[2], LoopbackPorts.Free().ToString());
         try
         {
             await using DnsWebService webService = new(false, folder.Path)
@@ -61,7 +61,7 @@ public sealed class FirstStartTests
         }
         finally
         {
-            foreach (string variable in ConsoleVariables)
+            foreach (string variable in WebVariables)
                 Environment.SetEnvironmentVariable(variable, null);
         }
     }

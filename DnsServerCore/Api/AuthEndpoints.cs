@@ -22,7 +22,7 @@ internal sealed record OidcMethod(bool Enabled, string Label);
 
 internal sealed record AuthMethodsResponse(OidcMethod Oidc, bool Local);
 
-/// <summary>Console sign-in and sign-out under /api/v1/auth.</summary>
+/// <summary>Web UI sign-in and sign-out under /api/v1/auth.</summary>
 internal sealed class AuthEndpoints
 {
     /// <summary>What the login page's single sign-on button says. The server keeps no name for its provider.</summary>
@@ -43,7 +43,7 @@ internal sealed class AuthEndpoints
         auth.MapGet("/methods", endpoints.Methods).AllowAnonymous();
         auth.MapPost("/local", endpoints.SignInLocalAsync).AllowAnonymous();
         // Typed as a Func so neither is bound as a RequestDelegate, which would drop the result it returns.
-        auth.MapPost("/sign-out", (Func<HttpContext, Task<IResult>>)endpoints.SignOutAsync).RequireConsoleSession();
+        auth.MapPost("/sign-out", (Func<HttpContext, Task<IResult>>)endpoints.SignOutAsync).RequireWebSession();
         auth.MapGet("/oidc/start", (Func<HttpContext, Task<IResult>>)endpoints.StartOidcAsync).AllowAnonymous();
     }
 
@@ -94,31 +94,31 @@ internal sealed class AuthEndpoints
         switch (result.Outcome)
         {
             case SignInOutcome.SignedIn when result.User is User user:
-                if (ApiCaller.Current(context) is { Type: UserSessionType.Console } previous)
+                if (ApiCaller.Current(context) is { Type: UserSessionType.Web } previous)
                     authManager.DeleteSession(previous.Token);
 
-                ConsoleSessions.Start(context, authManager, user, ConsoleSignInMethod.Local, client.Address);
+                WebSessions.Start(context, authManager, user, WebSignInMethod.Local, client.Address);
                 await authManager.SaveAsync();
-                _host.Log.Write(client, "[" + user.Username + "] User signed in to the console.");
+                _host.Log.Write(client, "[" + user.Username + "] User signed in to the web UI.");
                 return TypedResults.NoContent();
 
             case SignInOutcome.TotpRequired:
                 return ApiProblem.TotpRequired();
 
             case SignInOutcome.LockedOut:
-                _host.Log.Write(client, "[" + username + "] Console sign-in refused: too many failed attempts.");
+                _host.Log.Write(client, "[" + username + "] Web UI sign-in refused: too many failed attempts.");
                 return ApiProblem.LockedOut(result.RetryAfterSeconds);
 
             case SignInOutcome.Disabled:
-                _host.Log.Write(client, "[" + username + "] Console sign-in refused: the account is disabled.");
+                _host.Log.Write(client, "[" + username + "] Web UI sign-in refused: the account is disabled.");
                 return ApiProblem.AccountDisabled();
 
             case SignInOutcome.InvalidTotp:
-                _host.Log.Write(client, "[" + username + "] Console sign-in failed: wrong or used TOTP code.");
+                _host.Log.Write(client, "[" + username + "] Web UI sign-in failed: wrong or used TOTP code.");
                 return ApiProblem.InvalidCredentials("The code is wrong or was already used.", result.AttemptsLeft);
 
             default:
-                _host.Log.Write(client, "[" + username + "] Console sign-in failed: wrong username or password.");
+                _host.Log.Write(client, "[" + username + "] Web UI sign-in failed: wrong username or password.");
                 return ApiProblem.InvalidCredentials("The username or password is wrong.", result.AttemptsLeft);
         }
     }
@@ -134,13 +134,13 @@ internal sealed class AuthEndpoints
             _host.Log.Write(_host.GetClientEndPoint(context), "[" + session.User.Username + "] User signed out.");
         }
 
-        ConsoleSessions.ClearCookie(context);
+        WebSessions.ClearCookie(context);
         return TypedResults.NoContent();
     }
 
     /// <summary>
     /// Sends the browser to Keycloak. The callback at /sso/callback signs the user in and returns them to
-    /// <c>return</c>, a console path.
+    /// <c>return</c>, a web UI path.
     /// </summary>
     private async Task<IResult> StartOidcAsync(HttpContext context)
     {
@@ -148,15 +148,15 @@ internal sealed class AuthEndpoints
         if (returnValues.Count > 1)
             return ApiProblem.BadRequest("Send one return path.");
 
-        string returnPath = returnValues.Count == 0 ? ConsoleSso.ConsoleRoot : returnValues[0] ?? "";
-        if (!ConsoleSso.IsConsolePath(returnPath))
-            return ApiProblem.BadRequest("The return path must be a console path on this server.");
+        string returnPath = returnValues.Count == 0 ? WebSso.WebRoot : returnValues[0] ?? "";
+        if (!WebSso.IsWebPath(returnPath))
+            return ApiProblem.BadRequest("The return path must be a web UI path on this server.");
 
         if (!_host.SsoEnabled)
             return ApiProblem.Unavailable("Single sign-on is turned off.");
 
         AuthenticationProperties properties = new() { RedirectUri = returnPath };
-        ConsoleSso.SetReturnPath(properties, returnPath);
+        WebSso.SetReturnPath(properties, returnPath);
 
         try
         {

@@ -1,7 +1,7 @@
 SELECT
     id
     , mac
-    , console_name
+    , ui_name
     , dhcp_name
     , reverse_dns_name
     , reverse_dns_address

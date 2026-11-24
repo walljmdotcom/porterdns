@@ -13,7 +13,7 @@ using Xunit;
 namespace DnsServerCore.Tests.Api;
 
 /// <summary>
-/// The console's one idle timeout, which replaces each user's session timeout for console sessions. Sessions read
+/// The web UI's one idle timeout, which replaces each user's session timeout for web UI sessions. Sessions read
 /// the system clock, so these move a session's last-seen time back rather than wait.
 /// </summary>
 public sealed class IdleTimeoutTests : IClassFixture<RunningWebService>
@@ -33,8 +33,8 @@ public sealed class IdleTimeoutTests : IClassFixture<RunningWebService>
     public async Task ASession_EndsOnceIdleLongerThanTheTimeout(int idleSeconds, bool expired)
     {
         string user = await _web.CreateUserAsync("idle-" + idleSeconds);
-        string cookie = await _web.ConsoleSignInAsync(user);
-        UserSession session = ConsoleSessionOf(user);
+        string cookie = await _web.WebSignInAsync(user);
+        UserSession session = WebSessionOf(user);
         SetLastSeen(session, DateTime.UtcNow.AddSeconds(-idleSeconds));
 
         V1Reply me = await _web.V1Async(HttpMethod.Get, "me", session: cookie);
@@ -42,7 +42,7 @@ public sealed class IdleTimeoutTests : IClassFixture<RunningWebService>
         if (expired)
         {
             me.Expect(HttpStatusCode.Unauthorized, "unauthenticated");
-            Assert.StartsWith(WebServiceHarness.ConsoleCookie + "=;", me.SessionSetCookie);
+            Assert.StartsWith(WebServiceHarness.WebCookie + "=;", me.SessionSetCookie);
             Assert.DoesNotContain(session, _web.AuthManager.Sessions);
         }
         else
@@ -52,7 +52,7 @@ public sealed class IdleTimeoutTests : IClassFixture<RunningWebService>
         }
     }
 
-    /// <summary>A user's own session timeout, which old-API sessions still use, doesn't apply to the console.</summary>
+    /// <summary>A user's own session timeout, which old-API sessions still use, doesn't apply to the web UI.</summary>
     [Theory]
     [InlineData(60, 120, false)]
     [InlineData(0, 1810, true)]
@@ -62,8 +62,8 @@ public sealed class IdleTimeoutTests : IClassFixture<RunningWebService>
         string user = await _web.CreateUserAsync("idle-own-" + userTimeoutSeconds);
         (_web.AuthManager.GetUser(user) ?? throw new InvalidOperationException("No user.")).SessionTimeoutSeconds =
             userTimeoutSeconds;
-        string cookie = await _web.ConsoleSignInAsync(user);
-        SetLastSeen(ConsoleSessionOf(user), DateTime.UtcNow.AddSeconds(-idleSeconds));
+        string cookie = await _web.WebSignInAsync(user);
+        SetLastSeen(WebSessionOf(user), DateTime.UtcNow.AddSeconds(-idleSeconds));
 
         V1Reply me = await _web.V1Async(HttpMethod.Get, "me", session: cookie);
 
@@ -75,9 +75,9 @@ public sealed class IdleTimeoutTests : IClassFixture<RunningWebService>
     {
         string active = await _web.CreateUserAsync("idle-changed-active");
         string idle = await _web.CreateUserAsync("idle-changed-idle");
-        string activeCookie = await _web.ConsoleSignInAsync(active);
-        string idleCookie = await _web.ConsoleSignInAsync(idle);
-        SetLastSeen(ConsoleSessionOf(idle), DateTime.UtcNow.AddSeconds(-150));
+        string activeCookie = await _web.WebSignInAsync(active);
+        string idleCookie = await _web.WebSignInAsync(idle);
+        SetLastSeen(WebSessionOf(idle), DateTime.UtcNow.AddSeconds(-150));
 
         try
         {
@@ -95,8 +95,8 @@ public sealed class IdleTimeoutTests : IClassFixture<RunningWebService>
         }
     }
 
-    private UserSession ConsoleSessionOf(string username) =>
-        _web.AuthManager.Sessions.Single(s => s.Type == UserSessionType.Console && s.User?.Username == username);
+    private UserSession WebSessionOf(string username) =>
+        _web.AuthManager.Sessions.Single(s => s.Type == UserSessionType.Web && s.User?.Username == username);
 
     private static void SetLastSeen(UserSession session, DateTime lastSeen) =>
         (typeof(UserSession).GetField("_lastSeen", BindingFlags.NonPublic | BindingFlags.Instance)

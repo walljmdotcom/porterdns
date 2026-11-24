@@ -395,7 +395,7 @@ public sealed class QueryApiTests
         await using WebServiceHarness web = await WebServiceHarness.StartAsync();
         await web.AdminSessionAsync();
         UserSession caller = web.AuthManager.Sessions.First(
-            static session => (session.Type == UserSessionType.Console) && (session.User?.Username == "admin")
+            static session => (session.Type == UserSessionType.Web) && (session.User?.Username == "admin")
         );
         QueryHistory history = History(web);
         QueryFilter everything = new(null, null, null, null, null, null, null, null);
@@ -594,7 +594,7 @@ public sealed class QueryApiTests
     {
         using HttpClient http = new() { BaseAddress = web.BaseAddress };
         using HttpRequestMessage request = new(HttpMethod.Get, "api/v1/" + path);
-        request.Headers.Add("Cookie", WebServiceHarness.ConsoleCookie + "=" + session);
+        request.Headers.Add("Cookie", WebServiceHarness.WebCookie + "=" + session);
         using HttpResponseMessage response = await http.SendAsync(request, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/csv", response.Content.Headers.ContentType?.MediaType);

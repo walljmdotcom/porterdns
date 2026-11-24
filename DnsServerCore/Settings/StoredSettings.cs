@@ -42,9 +42,9 @@ internal sealed record StoredDnsSettings(
     StoredCertificate? Certificate
 );
 
-/// <summary>What the web service keeps: webservice.config's settings and the console's certificates.</summary>
-internal sealed record StoredConsoleSettings(
-    ConsoleSettingsRow Console,
+/// <summary>What the web service keeps: webservice.config's settings and the web UI's certificates.</summary>
+internal sealed record StoredWebSettings(
+    WebSettingsRow Web,
     List<AddressRow> ListenAddresses,
     List<AccessRow> TrustedProxies,
     StoredCertificate? Certificate,
@@ -54,12 +54,12 @@ internal sealed record StoredConsoleSettings(
 /// <summary>Every setting porter.db holds, read or written in one transaction.</summary>
 internal sealed record StoredSettings(
     StoredDnsSettings Dns,
-    StoredConsoleSettings Console,
+    StoredWebSettings Web,
     ServerLogSettingsRow ServerLog
 )
 {
-    private const string ConsoleCertificate = "console";
-    private const string ConsoleSelfSignedCertificate = "console-self-signed";
+    private const string WebCertificate = "ui";
+    private const string WebSelfSignedCertificate = "ui-self-signed";
     private const string DnsCertificate = "dns";
 
     /// <summary>Reads every setting as of one commit.</summary>
@@ -92,7 +92,7 @@ internal sealed record StoredSettings(
             await SettingsCommands.SelectQueryLoggingSettingsAsync(c, ct).FirstOrDefaultAsync(ct);
         ServerLogSettingsRow? serverLog =
             await SettingsCommands.SelectServerLogSettingsAsync(c, ct).FirstOrDefaultAsync(ct);
-        ConsoleSettingsRow? console = await SettingsCommands.SelectConsoleSettingsAsync(c, ct).FirstOrDefaultAsync(ct);
+        WebSettingsRow? web = await SettingsCommands.SelectWebSettingsAsync(c, ct).FirstOrDefaultAsync(ct);
 
         // The foreign keys keep every other row from outliving the settings row, and the migration engine's foreign key
         // check at open refuses a porter.db where they were turned off to make one.
@@ -131,15 +131,15 @@ internal sealed record StoredSettings(
             Certificate(certificates, DnsCertificate)
         );
 
-        StoredConsoleSettings consoleSettings = new(
-            console ?? throw Missing("console"),
-            await SettingsCommands.SelectConsoleListenAddressesAsync(c, ct).ToListAsync(ct),
-            await SettingsCommands.SelectConsoleTrustedProxiesAsync(c, ct).ToListAsync(ct),
-            Certificate(certificates, ConsoleCertificate),
-            Certificate(certificates, ConsoleSelfSignedCertificate)
+        StoredWebSettings webSettings = new(
+            web ?? throw Missing("web UI"),
+            await SettingsCommands.SelectWebListenAddressesAsync(c, ct).ToListAsync(ct),
+            await SettingsCommands.SelectWebTrustedProxiesAsync(c, ct).ToListAsync(ct),
+            Certificate(certificates, WebCertificate),
+            Certificate(certificates, WebSelfSignedCertificate)
         );
 
-        return new StoredSettings(dns, consoleSettings, serverLog ?? throw Missing("server log"));
+        return new StoredSettings(dns, webSettings, serverLog ?? throw Missing("server log"));
     }
 
     /// <summary>Replaces every setting porter.db holds with these, in one transaction.</summary>
@@ -155,7 +155,7 @@ internal sealed record StoredSettings(
         await SettingsCommands.InsertSettingsAsync(c, ct).ExecuteAsync(ct);
 
         await WriteDnsAsync(c, Dns, ct);
-        await WriteConsoleAsync(c, Console, ct);
+        await WriteWebAsync(c, Web, ct);
 
         ServerLogSettingsRow log = ServerLog;
         await SettingsCommands.InsertServerLogSettingsAsync(
@@ -499,10 +499,10 @@ internal sealed record StoredSettings(
         await WriteCertificateAsync(c, DnsCertificate, dns.Certificate, ct);
     }
 
-    private static async Task WriteConsoleAsync(SqliteConnection c, StoredConsoleSettings console, CancellationToken ct)
+    private static async Task WriteWebAsync(SqliteConnection c, StoredWebSettings web, CancellationToken ct)
     {
-        ConsoleSettingsRow row = console.Console;
-        await SettingsCommands.InsertConsoleSettingsAsync(
+        WebSettingsRow row = web.Web;
+        await SettingsCommands.InsertWebSettingsAsync(
             c,
             row.HttpPort,
             row.HttpsPort,
@@ -521,15 +521,15 @@ internal sealed record StoredSettings(
             ct
         ).ExecuteAsync(ct);
 
-        foreach (AddressRow address in console.ListenAddresses)
+        foreach (AddressRow address in web.ListenAddresses)
         {
-            await SettingsCommands.InsertConsoleListenAddressAsync(c, address.Position, address.Address, ct)
+            await SettingsCommands.InsertWebListenAddressAsync(c, address.Position, address.Address, ct)
                 .ExecuteAsync(ct);
         }
 
-        foreach (AccessRow proxy in console.TrustedProxies)
+        foreach (AccessRow proxy in web.TrustedProxies)
         {
-            await SettingsCommands.InsertConsoleTrustedProxyAsync(
+            await SettingsCommands.InsertWebTrustedProxyAsync(
                 c,
                 proxy.Position,
                 proxy.Address,
@@ -539,7 +539,7 @@ internal sealed record StoredSettings(
             ).ExecuteAsync(ct);
         }
 
-        await WriteCertificateAsync(c, ConsoleCertificate, console.Certificate, ct);
-        await WriteCertificateAsync(c, ConsoleSelfSignedCertificate, console.SelfSignedCertificate, ct);
+        await WriteCertificateAsync(c, WebCertificate, web.Certificate, ct);
+        await WriteCertificateAsync(c, WebSelfSignedCertificate, web.SelfSignedCertificate, ct);
     }
 }

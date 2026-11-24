@@ -13,7 +13,7 @@ namespace DnsServerCore.Tests.Api;
 public sealed class SettingsPermissionTests : IClassFixture<RunningWebService>
 {
     public static readonly TheoryData<string> Sections =
-        ["recursion", "cache", "server", "encrypted-dns", "rate-limiting", "tsig-keys", "console"];
+        ["recursion", "cache", "server", "encrypted-dns", "rate-limiting", "tsig-keys", "ui"];
 
     private readonly WebServiceHarness _web;
 
@@ -79,6 +79,6 @@ public sealed class SettingsPermissionTests : IClassFixture<RunningWebService>
         if (flags != PermissionFlag.None)
             _web.AuthManager.SetPermission(PermissionSection.Settings, user, flags);
 
-        return await _web.ConsoleSignInAsync(username);
+        return await _web.WebSignInAsync(username);
     }
 }

@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 namespace DnsPerf;
 
 /// <summary>
-/// Reads the server's cache entry count once a second from the API's cache listing, the same number the console
+/// Reads the server's cache entry count once a second from the API's cache listing, the same number the web UI
 /// shows, and keeps the highest.
 /// </summary>
 internal sealed class CacheEntrySampler : IAsyncDisposable
@@ -31,7 +31,7 @@ internal sealed class CacheEntrySampler : IAsyncDisposable
 
     public long Max => Interlocked.Read(ref _max);
 
-    /// <summary>Signs in as admin on the web console at <paramref name="webPort"/> on 127.0.0.1.</summary>
+    /// <summary>Signs in as admin on the web UI at <paramref name="webPort"/> on 127.0.0.1.</summary>
     public static async Task<CacheEntrySampler> SignInAsync(
         int webPort,
         string password,
@@ -54,7 +54,7 @@ internal sealed class CacheEntrySampler : IAsyncDisposable
                 Content = JsonContent.Create(new { username = "admin", password }),
             };
 
-            // The API refuses a cookie-authenticated write whose Origin isn't the console's own.
+            // The API refuses a cookie-authenticated write whose Origin isn't the web UI's own.
             request.Headers.Add("Origin", origin);
 
             using HttpResponseMessage response = await http.SendAsync(request, cancellationToken);

@@ -258,7 +258,7 @@ public sealed class LookupTests : IClassFixture<ForwardingWebService>
         );
     }
 
-    public static TheoryData<string, string> WebConsolePorts() => new()
+    public static TheoryData<string, string> WebPorts() => new()
     {
         { "127.0.0.1:{port}", "udp" },
         { "127.0.0.1:{port}", "tcp" },
@@ -272,8 +272,8 @@ public sealed class LookupTests : IClassFixture<ForwardingWebService>
     };
 
     [Theory]
-    [MemberData(nameof(WebConsolePorts))]
-    public async Task ThisHostsWebConsolePorts_CantBeAsked_OverAnyProtocol(string template, string protocol)
+    [MemberData(nameof(WebPorts))]
+    public async Task ThisHostsWebUiPorts_CantBeAsked_OverAnyProtocol(string template, string protocol)
     {
         int httpPort = _web.BaseAddress.Port;
         string server = template.Replace("{port}", httpPort.ToString(), StringComparison.Ordinal)
@@ -283,7 +283,7 @@ public sealed class LookupTests : IClassFixture<ForwardingWebService>
 
         AssertInvalid(reply, "server");
         string? message = reply.Json.GetProperty("errors").GetProperty("server")[0].GetString();
-        Assert.Contains("web console", message, StringComparison.Ordinal);
+        Assert.Contains("web UI", message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -409,7 +409,7 @@ public sealed class LookupTests : IClassFixture<ForwardingWebService>
     public async Task ViewAsksThisServer_ButAnotherServerNeedsModify()
     {
         string user = await _web.CreateUserAsync("lookup-viewer");
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
         string server = "127.0.0.1:" + _upstream.EndPoint.Port;
 
         (await LookupAsync(session, ("name", "www." + Zone))).Expect(HttpStatusCode.OK);

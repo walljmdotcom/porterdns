@@ -12,14 +12,14 @@ using Xunit;
 namespace DnsServerCore.Tests.Api;
 
 /// <summary>
-/// Console sign-in for local users through /api/v1/auth/local, sign-out, and the session cookie. Each test that
+/// Web UI sign-in for local users through /api/v1/auth/local, sign-out, and the session cookie. Each test that
 /// fails a sign-in on purpose sends its own client address, so the failures don't lock out other tests.
 /// </summary>
-public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
+public sealed class WebSignInTests : IClassFixture<RunningWebService>
 {
     private readonly WebServiceHarness _web;
 
-    public ConsoleSignInTests(RunningWebService running)
+    public WebSignInTests(RunningWebService running)
     {
         _web = running.Harness;
     }
@@ -48,8 +48,8 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     {
         string user = await _web.CreateUserAsync("new-id");
 
-        string first = await _web.ConsoleSignInAsync(user);
-        string second = await _web.ConsoleSignInAsync(user);
+        string first = await _web.WebSignInAsync(user);
+        string second = await _web.WebSignInAsync(user);
 
         Assert.NotEqual(first, second);
         (await _web.V1Async(HttpMethod.Get, "me", session: first)).Expect(HttpStatusCode.OK);
@@ -60,7 +60,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     public async Task SigningInAgain_EndsTheSessionTheBrowserHad()
     {
         string user = await _web.CreateUserAsync("sign-in-again");
-        string first = await _web.ConsoleSignInAsync(user);
+        string first = await _web.WebSignInAsync(user);
 
         V1Reply again = await SignInAsync(user, WebServiceHarness.UserPassword, session: first);
 
@@ -72,9 +72,9 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task RightPassword_SignsIn_AndMeNamesTheUser()
     {
-        string user = await _web.CreateUserAsync("console-right");
+        string user = await _web.CreateUserAsync("web-right");
 
-        string session = await _web.ConsoleSignInAsync("CONSOLE-Right");
+        string session = await _web.WebSignInAsync("WEB-Right");
 
         V1Reply me = (await _web.V1Async(HttpMethod.Get, "me", session: session)).Expect(HttpStatusCode.OK);
         Assert.Equal(user, me.Json.GetProperty("username").GetString());
@@ -88,9 +88,9 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     {
         string username = scenario switch
         {
-            "wrong-password" => await _web.CreateUserAsync("console-wrong"),
-            "unknown-user" => "console-nobody",
-            _ => await SsoUserAsync("console-sso@example.test"),
+            "wrong-password" => await _web.CreateUserAsync("web-wrong"),
+            "unknown-user" => "web-nobody",
+            _ => await SsoUserAsync("web-sso@example.test"),
         };
         string password = scenario == "wrong-password" ? "not-the-password" : WebServiceHarness.UserPassword;
 
@@ -105,7 +105,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task DisabledUser_IsToldSoOnlyWithTheRightPassword()
     {
-        string user = await _web.CreateUserAsync("console-disabled");
+        string user = await _web.CreateUserAsync("web-disabled");
         (await _web.PatchUserAsync(user, new { disabled = true })).Expect(HttpStatusCode.OK);
 
         V1Reply right = await SignInAsync(user, WebServiceHarness.UserPassword, Client(10));
@@ -119,7 +119,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task FiveFailures_LockTheAddressForFiveMinutes_EvenForTheRightPassword()
     {
-        string user = await _web.CreateUserAsync("console-locked");
+        string user = await _web.CreateUserAsync("web-locked");
         IPAddress client = Client(20);
 
         int[] attemptsLeft = new int[5];
@@ -146,12 +146,12 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task FailuresFromOneAddress_CountAcrossUsers()
     {
-        string user = await _web.CreateUserAsync("console-shared-address");
+        string user = await _web.CreateUserAsync("web-shared-address");
         IPAddress client = Client(24);
 
         await Task.WhenAll(
             Enumerable.Range(1, 5).Select(i =>
-                SignInAsync("console-nobody-" + i.ToString(CultureInfo.InvariantCulture), "x", client)
+                SignInAsync("web-nobody-" + i.ToString(CultureInfo.InvariantCulture), "x", client)
             )
         );
         V1Reply locked = await SignInAsync(user, WebServiceHarness.UserPassword, client);
@@ -162,7 +162,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task ASuccessfulSignIn_ResetsTheFailureCount()
     {
-        string user = await _web.CreateUserAsync("console-reset");
+        string user = await _web.CreateUserAsync("web-reset");
         IPAddress client = Client(23);
 
         for (int i = 0; i < 4; i++)
@@ -177,7 +177,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task WithTwoFactor_ACodeIsAskedFor_ThenSignsIn()
     {
-        string user = await _web.CreateUserAsync("console-totp");
+        string user = await _web.CreateUserAsync("web-totp");
         string secret = _web.EnableTwoFactor(user);
 
         V1Reply withoutCode = await SignInAsync(user, WebServiceHarness.UserPassword);
@@ -201,7 +201,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     [InlineData(2, false, 35)]
     public async Task ACode_WorksOnlyWithinOneStepOfNow(int steps, bool accepted, int client)
     {
-        string user = await _web.CreateUserAsync("console-totp-step" + client.ToString(CultureInfo.InvariantCulture));
+        string user = await _web.CreateUserAsync("web-totp-step" + client.ToString(CultureInfo.InvariantCulture));
         string secret = _web.EnableTwoFactor(user);
         await Totp.AwayFromAStepBoundaryAsync();
 
@@ -218,7 +218,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task ACode_WorksOnce()
     {
-        string user = await _web.CreateUserAsync("console-totp-once");
+        string user = await _web.CreateUserAsync("web-totp-once");
         string secret = _web.EnableTwoFactor(user);
         await Totp.AwayFromAStepBoundaryAsync();
         string code = Totp.Step(secret, 0);
@@ -234,7 +234,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task WithTwoFactor_ARightCodeWithAWrongPassword_IsRefused()
     {
-        string user = await _web.CreateUserAsync("console-totp-wrong-password");
+        string user = await _web.CreateUserAsync("web-totp-wrong-password");
         string secret = _web.EnableTwoFactor(user);
 
         V1Reply reply = await SignInAsync(user, "not-the-password", Client(42), Totp.Step(secret, 0));
@@ -247,7 +247,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task AnEarlierCode_AfterALaterOne_IsRefused()
     {
-        string user = await _web.CreateUserAsync("console-totp-earlier");
+        string user = await _web.CreateUserAsync("web-totp-earlier");
         string secret = _web.EnableTwoFactor(user);
         await Totp.AwayFromAStepBoundaryAsync();
 
@@ -261,8 +261,8 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task SignOut_EndsTheSessionAndClearsTheCookie()
     {
-        string user = await _web.CreateUserAsync("console-sign-out");
-        string session = await _web.ConsoleSignInAsync(user);
+        string user = await _web.CreateUserAsync("web-sign-out");
+        string session = await _web.WebSignInAsync(user);
 
         V1Reply signOut = await _web.V1Async(HttpMethod.Post, "auth/sign-out", session: session);
         V1Reply me = await _web.V1Async(HttpMethod.Get, "me", session: session);
@@ -270,7 +270,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
 
         signOut.Expect(HttpStatusCode.NoContent);
         AssertCleared(signOut);
-        Assert.DoesNotContain(_web.AuthManager.Sessions, static s => s.User?.Username == "console-sign-out");
+        Assert.DoesNotContain(_web.AuthManager.Sessions, static s => s.User?.Username == "web-sign-out");
         me.Expect(HttpStatusCode.Unauthorized, "unauthenticated");
         again.Expect(HttpStatusCode.Unauthorized, "unauthenticated");
     }
@@ -290,14 +290,14 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task StoredSessions_KeepTheHashMethodAndTimes_NotTheId()
     {
-        string user = await _web.CreateUserAsync("console-stored");
+        string user = await _web.CreateUserAsync("web-stored");
         DateTime before = DateTime.UtcNow.AddSeconds(-1);
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
 
-        UserSession stored = _web.AuthManager.Sessions.Single(static s => s.User?.Username == "console-stored");
+        UserSession stored = _web.AuthManager.Sessions.Single(static s => s.User?.Username == "web-stored");
 
-        Assert.Equal(UserSessionType.Console, stored.Type);
-        Assert.Equal(ConsoleSignInMethod.Local, stored.SignInMethod);
+        Assert.Equal(UserSessionType.Web, stored.Type);
+        Assert.Equal(WebSignInMethod.Local, stored.SignInMethod);
         Assert.InRange(stored.CreatedAt, before, DateTime.UtcNow);
         Assert.Matches("^[0-9a-f]{64}$", stored.Token);
         Assert.DoesNotContain(session, stored.Token, StringComparison.Ordinal);
@@ -309,7 +309,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     private static void AssertCleared(V1Reply reply)
     {
         string line = reply.SessionSetCookie ?? throw new InvalidOperationException("The cookie wasn't cleared.");
-        Assert.StartsWith(WebServiceHarness.ConsoleCookie + "=;", line, StringComparison.Ordinal);
+        Assert.StartsWith(WebServiceHarness.WebCookie + "=;", line, StringComparison.Ordinal);
         Assert.Contains("expires=Thu, 01 Jan 1970", line, StringComparison.OrdinalIgnoreCase);
         Assert.Null(reply.SessionCookie);
     }

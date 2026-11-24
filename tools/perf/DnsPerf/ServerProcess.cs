@@ -32,7 +32,7 @@ internal sealed class ServerProcess : IDisposable
     public string Output => string.Join(Environment.NewLine, _output);
 
     /// <summary>
-    /// Runs the app with the web console on 127.0.0.1 at <paramref name="webPort"/> and logs inside
+    /// Runs the app with the web UI on 127.0.0.1 at <paramref name="webPort"/> and logs inside
     /// the config folder, and waits for it to report that it started. The config folder must be new, since
     /// the server only sets the admin password when it creates its users.
     /// </summary>

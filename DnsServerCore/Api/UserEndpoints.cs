@@ -91,7 +91,7 @@ internal static class ApiUsers
 }
 
 /// <summary>
-/// Users under /api/v1/users, in the administration section. Only a console session may change them, since a token
+/// Users under /api/v1/users, in the administration section. Only a web UI session may change them, since a token
 /// can't change who has access.
 /// </summary>
 internal sealed class UserEndpoints
@@ -115,11 +115,11 @@ internal sealed class UserEndpoints
         // flag, as changing a grant does. With modify alone a caller could join Administrators.
         users.MapPost("", endpoints.CreateAsync)
             .RequirePermission(PermissionSection.Administration, PermissionFlag.Delete)
-            .RequireConsoleSession();
+            .RequireWebSession();
         users.MapPatch("/{username}", endpoints.UpdateAsync)
             .RequirePermission(PermissionSection.Administration, PermissionFlag.Delete)
-            .RequireConsoleSession();
-        users.MapDelete("/{username}", endpoints.DeleteAsync).RequireConsoleSession();
+            .RequireWebSession();
+        users.MapDelete("/{username}", endpoints.DeleteAsync).RequireWebSession();
     }
 
     private IResult List()

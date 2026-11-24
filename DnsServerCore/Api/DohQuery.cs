@@ -14,7 +14,7 @@ namespace DnsServerCore.Api;
 
 /// <summary>
 /// Sends one DNS-over-HTTPS query (RFC 8484) for a lookup. The library's DoH client follows redirects and resolves a
-/// redirect's host itself, which would let a server Porter was pointed at send Porter on to its own web console. This
+/// redirect's host itself, which would let a server Porter was pointed at send Porter on to its own web UI. This
 /// one connects only to the checked address and follows nothing.
 /// </summary>
 internal static class DohQuery

@@ -30,7 +30,7 @@ internal readonly record struct ListLine(ListLineKind Kind, string Value, bool S
 {
     public static readonly ListLine Nothing = new(ListLineKind.Nothing, "", false);
 
-    /// <summary>The name as a rule or the console shows it, with <c>*.</c> in front for subdomains only.</summary>
+    /// <summary>The name as a rule or the web UI shows it, with <c>*.</c> in front for subdomains only.</summary>
     public string Text => SubdomainsOnly ? "*." + Value : Value;
 }
 

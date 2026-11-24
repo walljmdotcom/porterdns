@@ -112,9 +112,9 @@ CREATE TABLE auth_item_group_grants (
 
 CREATE INDEX auth_item_group_grants_group_name ON auth_item_group_grants (group_name);
 
--- Sessions and tokens. token is the SHA-256 hash of the secret for console sessions (type 8) and /api/v1 tokens
+-- Sessions and tokens. token is the SHA-256 hash of the secret for web UI sessions (type 8) and /api/v1 tokens
 -- (16), and the token itself for the old API's sessions and tokens (1, 2), as upstream keeps them. created_at is set
--- for console sessions and /api/v1 tokens, sign_in_method for console sessions, and expires_at for /api/v1 tokens
+-- for web UI sessions and /api/v1 tokens, sign_in_method for web UI sessions, and expires_at for /api/v1 tokens
 -- that expire.
 CREATE TABLE auth_sessions (
     token TEXT NOT NULL PRIMARY KEY

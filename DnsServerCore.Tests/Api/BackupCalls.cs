@@ -17,7 +17,7 @@ internal sealed record BackupDownload(HttpStatusCode Status, string? ContentType
     public string[] Entries => Zips.EntriesOf(Body);
 }
 
-/// <summary>Downloads and restores backups through /api/v1/backup, as a console session or a token.</summary>
+/// <summary>Downloads and restores backups through /api/v1/backup, as a web UI session or a token.</summary>
 internal static class BackupCalls
 {
     /// <summary>Downloads a backup as the session, the admin's by default, or as <paramref name="token"/>.</summary>
@@ -55,7 +55,7 @@ internal static class BackupCalls
         return download.Body;
     }
 
-    public static string Cookie(string session) => WebServiceHarness.ConsoleCookie + "=" + session;
+    public static string Cookie(string session) => WebServiceHarness.WebCookie + "=" + session;
 
     public static MultipartFormDataContent Upload(byte[] zip, string? parts) =>
         Upload(new ByteArrayContent(zip), parts);
@@ -69,7 +69,7 @@ internal static class BackupCalls
         return body;
     }
 
-    /// <summary>Restores as a console session, the admin's unless another is given.</summary>
+    /// <summary>Restores as a web UI session, the admin's unless another is given.</summary>
     public static async Task<V1Reply> RestoreAsync(
         WebServiceHarness web,
         byte[] zip,

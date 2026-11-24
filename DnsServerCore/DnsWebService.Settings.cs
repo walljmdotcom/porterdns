@@ -9,7 +9,7 @@ using DnsServerCore.Settings;
 
 namespace DnsServerCore;
 
-/// <summary>How the console's settings, upstream's webservice.config, reach porter.db and come back.</summary>
+/// <summary>How the web UI's settings, upstream's webservice.config, reach porter.db and come back.</summary>
 public sealed partial class DnsWebService
 {
     const string WebServiceTlsCertificateName = "Web Service TLS certificate";
@@ -36,29 +36,29 @@ public sealed partial class DnsWebService
     }
 
     /// <summary>
-    /// Takes a first start's console settings: upstream's webservice.config when there is one, or the defaults and
+    /// Takes a first start's web UI settings: upstream's webservice.config when there is one, or the defaults and
     /// the DNS_SERVER_WEB_SERVICE_* variables when <paramref name="webServiceConfig"/> is null. The certificate file
     /// the settings name, and a self-signed certificate upstream made, are read once; they load in
-    /// <see cref="LoadConsoleCertificates"/>.
+    /// <see cref="LoadWebCertificates"/>.
     /// </summary>
-    internal void ImportConsoleConfig(Stream? webServiceConfig)
+    internal void ImportWebConfig(Stream? webServiceConfig)
     {
         if (webServiceConfig is null)
-            ApplyDefaultConsoleSettings();
+            ApplyDefaultWebSettings();
         else
             ReadConfigFrom(webServiceConfig);
 
-        ReadConsoleCertificateFile();
+        ReadWebCertificateFile();
         ReadSelfSignedCertificateFile();
     }
 
-    /// <summary>Writes the console settings in webservice.config's format, for a backup.</summary>
-    internal void WriteConsoleBackupTo(Stream s) => WriteConfigTo(s);
+    /// <summary>Writes the web UI settings in webservice.config's format, for a backup.</summary>
+    internal void WriteWebBackupTo(Stream s) => WriteConfigTo(s);
 
-    /// <summary>Every setting webservice.config held, and the console's certificates.</summary>
-    internal StoredConsoleSettings CaptureConsoleSettings() =>
+    /// <summary>Every setting webservice.config held, and the web UI's certificates.</summary>
+    internal StoredWebSettings CaptureWebSettings() =>
         new(
-            new ConsoleSettingsRow(
+            new WebSettingsRow(
                 _webServiceHttpPort,
                 _webServiceTlsPort,
                 _webServiceEnableHttpUnixSocket,
@@ -81,12 +81,12 @@ public sealed partial class DnsWebService
         );
 
     /// <summary>
-    /// Replaces the console settings with what porter.db holds, as reading webservice.config would. The certificates
-    /// load in <see cref="LoadConsoleCertificates"/>.
+    /// Replaces the web UI settings with what porter.db holds, as reading webservice.config would. The certificates
+    /// load in <see cref="LoadWebCertificates"/>.
     /// </summary>
-    internal void LoadConsoleSettings(StoredConsoleSettings settings)
+    internal void LoadWebSettings(StoredWebSettings settings)
     {
-        ConsoleSettingsRow row = settings.Console;
+        WebSettingsRow row = settings.Web;
 
         _webServiceHttpPort = checked((int)row.HttpPort);
         _webServiceTlsPort = checked((int)row.HttpsPort);
@@ -118,7 +118,7 @@ public sealed partial class DnsWebService
     /// </summary>
     /// <param name="fromPorterDb">Whether the stored certificate came from porter.db, for the log.</param>
     /// <returns>Whether a self-signed certificate was made, which porter.db doesn't hold yet.</returns>
-    internal bool LoadConsoleCertificates(bool fromPorterDb)
+    internal bool LoadWebCertificates(bool fromPorterDb)
     {
         string? source = fromPorterDb
             ? "porter.db, as read from " + _webServiceTlsCertificatePath
@@ -162,7 +162,7 @@ public sealed partial class DnsWebService
     /// Reads the file the certificate path names, once, so porter.db can keep what it held. A file that can't be
     /// read leaves no stored certificate.
     /// </summary>
-    private void ReadConsoleCertificateFile()
+    private void ReadWebCertificateFile()
     {
         _webServiceTlsCertificate = null;
 
@@ -182,7 +182,7 @@ public sealed partial class DnsWebService
 
     /// <summary>
     /// Reads the self-signed certificate upstream kept in the config folder, under its current name or the one
-    /// before it, so the console keeps presenting the certificate browsers were told to trust.
+    /// before it, so the web UI keeps presenting the certificate browsers were told to trust.
     /// </summary>
     private void ReadSelfSignedCertificateFile()
     {

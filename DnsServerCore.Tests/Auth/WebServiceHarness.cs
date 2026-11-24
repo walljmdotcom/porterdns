@@ -41,7 +41,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
 {
     public const string AdminPassword = "admin-test-password";
     public const string UserPassword = "user-test-password";
-    public const string ConsoleCookie = "__Host-porter-session";
+    public const string WebCookie = "__Host-porter-session";
 
     private const string RealIpHeader = "X-Real-IP";
     private const int TlsPort = 53443;
@@ -82,7 +82,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
 
     public Uri BaseAddress => _http.BaseAddress ?? throw new InvalidOperationException("No base address.");
 
-    /// <summary>The scheme, host, and port a browser on the console sends as its Origin.</summary>
+    /// <summary>The scheme, host, and port a browser on the web UI sends as its Origin.</summary>
     public string Origin => BaseAddress.GetLeftPart(UriPartial.Authority);
 
     /// <summary>The web service's DNS server, which it keeps in a private field.</summary>
@@ -204,11 +204,11 @@ internal sealed class WebServiceHarness : IAsyncDisposable
 
     /// <summary>
     /// Runs the step the web service takes after its OIDC handler has validated a sign-in, with the given claims,
-    /// rather than going through a real identity provider. A sign-in that succeeds returns to the console's first page.
+    /// rather than going through a real identity provider. A sign-in that succeeds returns to the web UI's first page.
     /// </summary>
     public Task<SsoOutcome> FinishSsoLoginAsync(params Claim[] claims) => FinishSsoLoginAsync(null, claims);
 
-    /// <summary><see cref="FinishSsoLoginAsync(Claim[])"/> for a sign-in that returns to a console path.</summary>
+    /// <summary><see cref="FinishSsoLoginAsync(Claim[])"/> for a sign-in that returns to a web UI path.</summary>
     public async Task<SsoOutcome> FinishSsoLoginAsync(string? returnPath, params Claim[] claims)
     {
         DefaultHttpContext context = new();
@@ -221,7 +221,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
 
         await signIn.FinishAsync(context, principal, returnPath);
 
-        const string CookiePrefix = ConsoleCookie + "=";
+        const string CookiePrefix = WebCookie + "=";
         string? session = null;
         foreach (string? cookie in context.Response.Headers.SetCookie)
         {
@@ -233,9 +233,9 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     }
 
     /// <summary>
-    /// Signs a local user in to the console through /api/v1/auth/local and returns the session cookie's value.
+    /// Signs a local user in to the web UI through /api/v1/auth/local and returns the session cookie's value.
     /// </summary>
-    public async Task<string> ConsoleSignInAsync(string username, string password = UserPassword, string? totp = null)
+    public async Task<string> WebSignInAsync(string username, string password = UserPassword, string? totp = null)
     {
         V1Reply reply = await V1Async(HttpMethod.Post, "auth/local", new { username, password, totp });
         Assert.True(reply.Status == HttpStatusCode.NoContent, reply.ToString());
@@ -243,7 +243,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     }
 
     /// <summary>
-    /// Sends a request to /api/v1 as the console in a browser would: with the console's Origin, and the session
+    /// Sends a request to /api/v1 as the web UI in a browser would: with the web UI's Origin, and the session
     /// cookie when one is given. A body that isn't <see cref="HttpContent"/> is sent as JSON.
     /// </summary>
     /// <param name="configure">Changes the request last, such as its Origin, Host, or forwarded headers.</param>
@@ -267,7 +267,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         };
 
         if (session is not null)
-            request.Headers.Add("Cookie", ConsoleCookie + "=" + session);
+            request.Headers.Add("Cookie", WebCookie + "=" + session);
 
         if (client is not null)
             request.Headers.Add(RealIpHeader, client.ToString());
@@ -278,7 +278,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         return await V1Reply.ReadAsync(response);
     }
 
-    /// <summary>Sends a request outside /api/v1, such as for a console page, with no cookie or Origin.</summary>
+    /// <summary>Sends a request outside /api/v1, such as for a web UI page, with no cookie or Origin.</summary>
     public async Task<PageReply> PageAsync(HttpMethod method, string path)
     {
         using HttpRequestMessage request = new(method, path);
@@ -286,10 +286,10 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         return await PageReply.ReadAsync(response);
     }
 
-    /// <summary>The admin's console session, signed in once per harness.</summary>
+    /// <summary>The admin's web UI session, signed in once per harness.</summary>
     public async Task<string> AdminSessionAsync()
     {
-        _adminSession ??= await ConsoleSignInAsync("admin", AdminPassword);
+        _adminSession ??= await WebSignInAsync("admin", AdminPassword);
         return _adminSession;
     }
 
@@ -309,7 +309,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         );
 
     /// <summary>
-    /// Makes an /api/v1 token from a console session. <paramref name="permissions"/> maps section names to
+    /// Makes an /api/v1 token from a web UI session. <paramref name="permissions"/> maps section names to
     /// <c>{ view, modify, delete }</c>.
     /// </summary>
     /// <returns>The token's ID and its secret.</returns>
@@ -417,7 +417,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     }
 }
 
-/// <summary>Where an SSO sign-in redirected the browser, and the console session cookie it set, if any.</summary>
+/// <summary>Where an SSO sign-in redirected the browser, and the web UI session cookie it set, if any.</summary>
 internal readonly record struct SsoOutcome(string Location, string? Token)
 {
     private const string ErrorMarker = "#error=";
@@ -470,10 +470,10 @@ internal sealed record V1Reply(
     /// <summary>The problem code of an error response.</summary>
     public string? Code => Json.GetProperty("code").GetString();
 
-    /// <summary>The Set-Cookie line for the console session cookie, if the response set or cleared it.</summary>
+    /// <summary>The Set-Cookie line for the web UI session cookie, if the response set or cleared it.</summary>
     public string? SessionSetCookie =>
         SetCookies.LastOrDefault(static cookie =>
-            cookie.StartsWith(WebServiceHarness.ConsoleCookie + "=", StringComparison.Ordinal)
+            cookie.StartsWith(WebServiceHarness.WebCookie + "=", StringComparison.Ordinal)
         );
 
     /// <summary>The session cookie's new value, or null when the response didn't set one or cleared it.</summary>
@@ -485,7 +485,7 @@ internal sealed record V1Reply(
             if (line is null)
                 return null;
 
-            string value = line[(WebServiceHarness.ConsoleCookie.Length + 1)..].Split(';')[0];
+            string value = line[(WebServiceHarness.WebCookie.Length + 1)..].Split(';')[0];
             return value.Length == 0 ? null : value;
         }
     }

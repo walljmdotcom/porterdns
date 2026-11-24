@@ -171,7 +171,7 @@ public sealed class ServerLogTests : IClassFixture<RunningWebService>
 
         using HttpClient http = new() { BaseAddress = _web.BaseAddress };
         using HttpRequestMessage request = new(HttpMethod.Get, "api/v1/logs/2007-07-07/file");
-        request.Headers.Add("Cookie", WebServiceHarness.ConsoleCookie + "=" + session);
+        request.Headers.Add("Cookie", WebServiceHarness.WebCookie + "=" + session);
         using HttpResponseMessage response = await http.SendAsync(request, TestContext.Current.CancellationToken);
         Assert.Equal(expected, await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
     }
@@ -183,7 +183,7 @@ public sealed class ServerLogTests : IClassFixture<RunningWebService>
         string user = await _web.CreateUserAsync("logs-viewer");
         User viewer = _web.AuthManager.GetUser(user) ?? throw new InvalidOperationException("No user.");
         _web.AuthManager.SetPermission(PermissionSection.Logs, viewer, PermissionFlag.View | PermissionFlag.Modify);
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
 
         // Everyone holds logs: view, so a token without it stands in for a caller who lacks view.
         (_, string blind) = await _web.CreateApiTokenAsync(session, new { });

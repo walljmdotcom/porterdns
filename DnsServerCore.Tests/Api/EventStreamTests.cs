@@ -29,7 +29,7 @@ public sealed class EventStreamTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task ANotice_ReachesOnlyStreamsWhoseCallerMayViewItsSection()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("sse-notice"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("sse-notice"));
         await using EventStream stream = await EventStream.OpenAsync(_web, session);
         ApiEvents events = ((IApiHost)_web.WebService).Events;
 
@@ -89,7 +89,7 @@ public sealed class EventStreamTests : IClassFixture<RunningWebService>
 
         try
         {
-            string session = await _web.ConsoleSignInAsync(username);
+            string session = await _web.WebSignInAsync(username);
             (await _web.V1Async(HttpMethod.Get, "events?topics=pause", session: session))
                 .Expect(HttpStatusCode.Forbidden, "forbidden");
         }
@@ -103,7 +103,7 @@ public sealed class EventStreamTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task TheStream_ClosesWhenItsSessionSignsOut()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("sse-sign-out"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("sse-sign-out"));
         await using EventStream stream = await EventStream.OpenAsync(_web, session);
 
         (await _web.V1Async(HttpMethod.Post, "auth/sign-out", session: session)).Expect(HttpStatusCode.NoContent);
@@ -116,7 +116,7 @@ public sealed class EventStreamTests : IClassFixture<RunningWebService>
     public async Task TheStream_ClosesWhenAnAdminSignsTheSessionOut()
     {
         string user = await _web.CreateUserAsync("sse-admin-out");
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
         await using EventStream stream = await EventStream.OpenAsync(_web, session);
         string id = (await _web.V1Async(HttpMethod.Get, "sessions", session: session))
             .Json.GetProperty("items")[0].GetProperty("id").GetString() ?? "";
@@ -131,9 +131,9 @@ public sealed class EventStreamTests : IClassFixture<RunningWebService>
     public async Task OpeningTheStream_LeavesTheIdleTimerAlone()
     {
         string user = await _web.CreateUserAsync("sse-idle");
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
         UserSession stored = _web.AuthManager.Sessions.Single(
-            s => (s.Type == UserSessionType.Console) && (s.User.Username == user)
+            s => (s.Type == UserSessionType.Web) && (s.User.Username == user)
         );
         DateTime idleSince = DateTime.UtcNow.AddMinutes(-10);
         (typeof(UserSession).GetField("_lastSeen", BindingFlags.NonPublic | BindingFlags.Instance)
@@ -153,7 +153,7 @@ public sealed class EventStreamTests : IClassFixture<RunningWebService>
     [InlineData("events?topics=notices&topics=notices")]
     public async Task AnUnknownTopic_IsRefused(string path)
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("sse-topic-" + path.Length));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("sse-topic-" + path.Length));
 
         (await _web.V1Async(HttpMethod.Get, path, session: session)).Expect(HttpStatusCode.BadRequest, "bad-request");
     }

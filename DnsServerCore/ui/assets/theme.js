@@ -1,4 +1,4 @@
-// Applies the saved theme before first paint, so a dark console never flashes light. A classic script, since a
+// Applies the saved theme before first paint, so a dark web UI never flashes light. A classic script, since a
 // module runs only after parsing.
 (() => {
     let saved = null;

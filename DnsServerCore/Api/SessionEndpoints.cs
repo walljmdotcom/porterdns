@@ -29,7 +29,7 @@ internal sealed record SessionResponse(
 );
 
 /// <summary>
-/// Console sessions under /api/v1/sessions. Each needs only a caller for their own sessions; everyone's take
+/// Web UI sessions under /api/v1/sessions. Each needs only a caller for their own sessions; everyone's take
 /// administration: view to list and administration: delete to sign out. Old-API sessions aren't listed.
 /// </summary>
 internal sealed class SessionEndpoints
@@ -56,7 +56,7 @@ internal sealed class SessionEndpoints
         AuthManager authManager = _host.AuthManager;
         bool everyone = authManager.IsPermitted(PermissionSection.Administration, caller, PermissionFlag.View);
 
-        List<SessionResponse> items = [.. ConsoleSessionsOf(authManager)
+        List<SessionResponse> items = [.. WebSessionsOf(authManager)
             .Where(session => everyone || caller.User.Equals(session.User))
             .OrderByDescending(static session => session.LastSeen)
             .Select(session => Describe(session, caller))];
@@ -71,7 +71,7 @@ internal sealed class SessionEndpoints
         AuthManager authManager = _host.AuthManager;
         bool everyone = authManager.IsPermitted(PermissionSection.Administration, caller, PermissionFlag.Delete);
 
-        UserSession? session = ConsoleSessionsOf(authManager).FirstOrDefault(session =>
+        UserSession? session = WebSessionsOf(authManager).FirstOrDefault(session =>
             (everyone || caller.User.Equals(session.User))
             && string.Equals(ApiKeys.IdOf(session), id, StringComparison.Ordinal)
         );
@@ -83,19 +83,19 @@ internal sealed class SessionEndpoints
         await authManager.SaveAsync();
 
         if (ReferenceEquals(session, caller))
-            ConsoleSessions.ClearCookie(context);
+            WebSessions.ClearCookie(context);
 
         _host.Log.Write(
             _host.GetClientEndPoint(context),
-            "[" + caller.User.Username + "] Console session of " + session.User.Username + " was signed out."
+            "[" + caller.User.Username + "] Web UI session of " + session.User.Username + " was signed out."
         );
 
         return TypedResults.NoContent();
     }
 
-    private static IEnumerable<UserSession> ConsoleSessionsOf(AuthManager authManager) =>
+    private static IEnumerable<UserSession> WebSessionsOf(AuthManager authManager) =>
         authManager.Sessions.Where(session =>
-            (session.Type == UserSessionType.Console) && (session.User is not null)
+            (session.Type == UserSessionType.Web) && (session.User is not null)
             && !session.HasExpired(authManager.IdleTimeoutSeconds)
         );
 
@@ -103,7 +103,7 @@ internal sealed class SessionEndpoints
         new(
             ApiKeys.IdOf(session),
             session.User.Username,
-            session.SignInMethod == ConsoleSignInMethod.Keycloak ? ApiSignInMethod.Keycloak : ApiSignInMethod.Local,
+            session.SignInMethod == WebSignInMethod.Keycloak ? ApiSignInMethod.Keycloak : ApiSignInMethod.Local,
             session.CreatedAt,
             session.LastSeen,
             session.LastSeenRemoteAddress?.ToString(),

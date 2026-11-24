@@ -136,7 +136,7 @@ internal sealed record ServerLogSettingsRow(
     bool UseLocalTime
 );
 
-internal sealed record ConsoleSettingsRow(
+internal sealed record WebSettingsRow(
     long HttpPort,
     long HttpsPort,
     bool HttpUnixSocketEnabled,
@@ -649,14 +649,14 @@ internal static partial class SettingsCommands
         CancellationToken cancellationToken
     );
 
-    [DatabaseCommand("Sql/SelectConsoleSettings.sql")]
-    public static partial IAsyncEnumerable<ConsoleSettingsRow> SelectConsoleSettingsAsync(
+    [DatabaseCommand("Sql/SelectWebSettings.sql")]
+    public static partial IAsyncEnumerable<WebSettingsRow> SelectWebSettingsAsync(
         SqliteConnection connection,
         CancellationToken cancellationToken
     );
 
-    [DatabaseCommand("Sql/InsertConsoleSettings.sql")]
-    public static partial IAsyncEnumerable<NoRows> InsertConsoleSettingsAsync(
+    [DatabaseCommand("Sql/InsertWebSettings.sql")]
+    public static partial IAsyncEnumerable<NoRows> InsertWebSettingsAsync(
         SqliteConnection connection,
         long httpPort,
         long httpsPort,
@@ -675,28 +675,28 @@ internal static partial class SettingsCommands
         CancellationToken cancellationToken
     );
 
-    [DatabaseCommand("Sql/SelectConsoleListenAddresses.sql")]
-    public static partial IAsyncEnumerable<AddressRow> SelectConsoleListenAddressesAsync(
+    [DatabaseCommand("Sql/SelectWebListenAddresses.sql")]
+    public static partial IAsyncEnumerable<AddressRow> SelectWebListenAddressesAsync(
         SqliteConnection connection,
         CancellationToken cancellationToken
     );
 
-    [DatabaseCommand("Sql/InsertConsoleListenAddress.sql")]
-    public static partial IAsyncEnumerable<NoRows> InsertConsoleListenAddressAsync(
+    [DatabaseCommand("Sql/InsertWebListenAddress.sql")]
+    public static partial IAsyncEnumerable<NoRows> InsertWebListenAddressAsync(
         SqliteConnection connection,
         long position,
         IPAddress address,
         CancellationToken cancellationToken
     );
 
-    [DatabaseCommand("Sql/SelectConsoleTrustedProxies.sql")]
-    public static partial IAsyncEnumerable<AccessRow> SelectConsoleTrustedProxiesAsync(
+    [DatabaseCommand("Sql/SelectWebTrustedProxies.sql")]
+    public static partial IAsyncEnumerable<AccessRow> SelectWebTrustedProxiesAsync(
         SqliteConnection connection,
         CancellationToken cancellationToken
     );
 
-    [DatabaseCommand("Sql/InsertConsoleTrustedProxy.sql")]
-    public static partial IAsyncEnumerable<NoRows> InsertConsoleTrustedProxyAsync(
+    [DatabaseCommand("Sql/InsertWebTrustedProxy.sql")]
+    public static partial IAsyncEnumerable<NoRows> InsertWebTrustedProxyAsync(
         SqliteConnection connection,
         long position,
         IPAddress address,

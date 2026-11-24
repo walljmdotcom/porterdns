@@ -68,7 +68,7 @@ function fixedGroups(section) {
     return ["administrators"];
 }
 
-/** A permission section's label, or its name for a section this console doesn't know yet. */
+/** A permission section's label, or its name for a section this web UI doesn't know yet. */
 export function sectionLabel(section) {
     return section in SECTIONS ? SECTIONS[section][0] : section;
 }
@@ -362,7 +362,7 @@ async function openUserSheet(v, username, key, focusedId) {
             </div>
             ${local ? `
             <div class="action-row stacked">
-                <div><b>Reset password</b><span>Signs this user out of every console session. Their API tokens keep working.</span></div>
+                <div><b>Reset password</b><span>Signs this user out of every web UI session. Their API tokens keep working.</span></div>
                 <div class="kv-grid">
                     <div class="field"><label for="u-pass">New password</label><input class="input" id="u-pass" type="password" autocomplete="new-password" ${write ? "" : "disabled"} aria-describedby="u-pass-error"><p class="err" id="u-pass-error"></p></div>
                     <div class="field"><label for="u-pass2">New password again</label><input class="input" id="u-pass2" type="password" autocomplete="new-password" ${write ? "" : "disabled"} aria-describedby="u-pass2-error"><p class="err" id="u-pass2-error"></p></div>
@@ -458,7 +458,7 @@ async function openUserSheet(v, username, key, focusedId) {
             await api.patch("/users/" + encodeURIComponent(user.username), { password: pass.value });
             pass.value = "";
             again.value = "";
-            toast(`Password set. ${user.username} was signed out of their console sessions.`);
+            toast(`Password set. ${user.username} was signed out of their web UI sessions.`);
         } catch (error) {
             showErrors(dialog, error, { password: "u-pass-error" }, "u-pass-error");
         }

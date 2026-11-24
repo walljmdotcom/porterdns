@@ -63,7 +63,7 @@ internal sealed record ItemUserGrantRow(long Section, string Item, string Userna
 internal sealed record ItemGroupGrantRow(long Section, string Item, string GroupName, long Flags);
 
 /// <param name="Type">A <see cref="UserSessionType"/>.</param>
-/// <param name="SignInMethod">A <see cref="ConsoleSignInMethod"/>.</param>
+/// <param name="SignInMethod">A <see cref="WebSignInMethod"/>.</param>
 internal sealed record SessionRow(
     string Token,
     long Type,

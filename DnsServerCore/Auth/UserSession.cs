@@ -33,11 +33,11 @@ namespace DnsServerCore.Auth
         Standard = 1,
         ApiToken = 2,
         SingleUse = 4,
-        Console = 8,
+        Web = 8,
         ScopedToken = 16
     }
 
-    enum ConsoleSignInMethod : byte
+    enum WebSignInMethod : byte
     {
         Unknown = 0,
         Local = 1,
@@ -56,7 +56,7 @@ namespace DnsServerCore.Auth
         IPAddress _lastSeenRemoteAddress;
         string _lastSeenUserAgent;
         readonly DateTime _createdAt;
-        readonly ConsoleSignInMethod _signInMethod;
+        readonly WebSignInMethod _signInMethod;
         readonly DateTime? _expiresAt;
         readonly IReadOnlyDictionary<PermissionSection, PermissionFlag> _tokenPermissions;
 
@@ -102,19 +102,19 @@ namespace DnsServerCore.Auth
 
 #nullable enable
         /// <summary>
-        /// A console session, keyed by the hash of the ID in its cookie so the stored key can't sign anyone in.
+        /// A web UI session, keyed by the hash of the ID in its cookie so the stored key can't sign anyone in.
         /// </summary>
         public UserSession(
             string tokenHash,
             User user,
-            ConsoleSignInMethod signInMethod,
+            WebSignInMethod signInMethod,
             IPAddress remoteAddress,
             string? userAgent
         )
-            : this(UserSessionType.Console, null, user, remoteAddress, userAgent)
+            : this(UserSessionType.Web, null, user, remoteAddress, userAgent)
         {
             if (tokenHash.Length != 64)
-                throw new ArgumentException("A console session key must be 64 hex characters.", nameof(tokenHash));
+                throw new ArgumentException("A web UI session key must be 64 hex characters.", nameof(tokenHash));
 
             _token = tokenHash;
             _createdAt = _lastSeen;
@@ -166,13 +166,13 @@ namespace DnsServerCore.Auth
             _lastSeenRemoteAddress = row.LastSeenAddress;
             _lastSeenUserAgent = row.LastSeenUserAgent;
             _createdAt = row.CreatedAt?.UtcDateTime ?? default;
-            _signInMethod = (ConsoleSignInMethod)row.SignInMethod;
+            _signInMethod = (WebSignInMethod)row.SignInMethod;
             _expiresAt = row.ExpiresAt?.UtcDateTime;
             _tokenPermissions = tokenPermissions;
         }
 
-        /// <summary>Whether porter.db keeps when this session started: console sessions and /api/v1 tokens.</summary>
-        internal bool RecordsCreatedAt => _type is UserSessionType.Console or UserSessionType.ScopedToken;
+        /// <summary>Whether porter.db keeps when this session started: web UI sessions and /api/v1 tokens.</summary>
+        internal bool RecordsCreatedAt => _type is UserSessionType.Web or UserSessionType.ScopedToken;
 #nullable restore
 
         public UserSession(BinaryReader bR, IReadOnlyDictionary<string, User> users)
@@ -202,7 +202,7 @@ namespace DnsServerCore.Auth
                     if (version == 2)
                     {
                         _createdAt = bR.BaseStream.ReadDateTime();
-                        _signInMethod = (ConsoleSignInMethod)bR.ReadByte();
+                        _signInMethod = (WebSignInMethod)bR.ReadByte();
                     }
                     else if (version == 3)
                     {
@@ -244,10 +244,10 @@ namespace DnsServerCore.Auth
                 _lastSeenUserAgent = _lastSeenUserAgent.Substring(0, 255);
         }
 
-        /// <param name="consoleIdleTimeoutSeconds">
-        /// The sign-in settings' idle timeout, which console sessions use in place of the user's own timeout.
+        /// <param name="webIdleTimeoutSeconds">
+        /// The sign-in settings' idle timeout, which web UI sessions use in place of the user's own timeout.
         /// </param>
-        public bool HasExpired(int consoleIdleTimeoutSeconds)
+        public bool HasExpired(int webIdleTimeoutSeconds)
         {
             if (_user is null)
                 return true;
@@ -260,8 +260,8 @@ namespace DnsServerCore.Auth
 
                     return _lastSeen.AddSeconds(_user.SessionTimeoutSeconds) < DateTime.UtcNow;
 
-                case UserSessionType.Console:
-                    return _lastSeen.AddSeconds(consoleIdleTimeoutSeconds) < DateTime.UtcNow;
+                case UserSessionType.Web:
+                    return _lastSeen.AddSeconds(webIdleTimeoutSeconds) < DateTime.UtcNow;
 
                 case UserSessionType.ApiToken:
                     return false;
@@ -276,12 +276,12 @@ namespace DnsServerCore.Auth
 
         public void WriteTo(BinaryWriter bW)
         {
-            // Only console sessions use version 2 and only /api/v1 tokens version 3, so a config with neither still
+            // Only web UI sessions use version 2 and only /api/v1 tokens version 3, so a config with neither still
             // reads in upstream's server.
-            bool isConsole = _type == UserSessionType.Console;
+            bool isWeb = _type == UserSessionType.Web;
             bool isScopedToken = _type == UserSessionType.ScopedToken;
 
-            bW.Write(isConsole ? (byte)2 : isScopedToken ? (byte)3 : (byte)1);
+            bW.Write(isWeb ? (byte)2 : isScopedToken ? (byte)3 : (byte)1);
             bW.BaseStream.WriteShortString(_token);
             bW.Write((byte)_type);
 
@@ -299,7 +299,7 @@ namespace DnsServerCore.Auth
             else
                 bW.BaseStream.WriteShortString(_lastSeenUserAgent);
 
-            if (isConsole)
+            if (isWeb)
             {
                 bW.BaseStream.WriteDateTime(_createdAt);
                 bW.Write((byte)_signInMethod);
@@ -364,11 +364,11 @@ namespace DnsServerCore.Auth
         public string LastSeenUserAgent
         { get { return _lastSeenUserAgent; } }
 
-        /// <summary>When a console session signed in. Other sessions don't record it.</summary>
+        /// <summary>When a web UI session signed in. Other sessions don't record it.</summary>
         public DateTime CreatedAt
         { get { return _createdAt; } }
 
-        public ConsoleSignInMethod SignInMethod
+        public WebSignInMethod SignInMethod
         { get { return _signInMethod; } }
 
         /// <summary>When an /api/v1 token stops working, or null when it doesn't expire.</summary>

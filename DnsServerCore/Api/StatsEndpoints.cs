@@ -228,7 +228,7 @@ internal sealed class StatsEndpoints
         return ApiJson.Ok(new StatsDomainResponse(queries, clients, blocked));
     }
 
-    /// <summary>Deletes the 15-minute counts and the older statistics the old console charts.</summary>
+    /// <summary>Deletes the 15-minute counts and the older statistics the old web UI charts.</summary>
     private async Task<IResult> DeleteAsync(HttpContext context, CancellationToken cancellationToken)
     {
         await _host.History.DeleteStatsAsync(cancellationToken);

@@ -54,11 +54,11 @@ internal sealed class MeEndpoints
         RouteGroupBuilder me = api.MapGroup("/me");
 
         me.MapGet("", endpoints.Get);
-        me.MapPut("/password", endpoints.ChangePasswordAsync).RequireConsoleSession();
-        me.MapPost("/totp", endpoints.StartTotpSetup).RequireConsoleSession();
-        me.MapPost("/totp/confirm", endpoints.ConfirmTotpSetupAsync).RequireConsoleSession();
+        me.MapPut("/password", endpoints.ChangePasswordAsync).RequireWebSession();
+        me.MapPost("/totp", endpoints.StartTotpSetup).RequireWebSession();
+        me.MapPost("/totp/confirm", endpoints.ConfirmTotpSetupAsync).RequireWebSession();
         // Typed as a Func so it isn't bound as a RequestDelegate, which would drop the result it returns.
-        me.MapDelete("/totp", (Func<HttpContext, Task<IResult>>)endpoints.DisableTotpAsync).RequireConsoleSession();
+        me.MapDelete("/totp", (Func<HttpContext, Task<IResult>>)endpoints.DisableTotpAsync).RequireWebSession();
     }
 
     /// <summary>The caller's account. Called with a token, the permissions are the ones the token holds now.</summary>

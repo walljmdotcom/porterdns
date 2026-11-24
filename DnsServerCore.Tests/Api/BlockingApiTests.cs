@@ -369,7 +369,7 @@ public sealed class BlockingApiTests : IClassFixture<BlockingWebService>
         };
         (await PutAsync("permissions/blocking", grants)).Expect(Ok);
 
-        string session = await _web.ConsoleSignInAsync(username);
+        string session = await _web.WebSignInAsync(username);
         (await _web.V1Async(HttpMethod.Get, Lists, session: session)).Expect(Ok);
         (await _web.V1Async(HttpMethod.Put, Pause, new { minutes = 1 }, session)).Expect(Ok);
         (await _web.V1Async(HttpMethod.Delete, Pause, session: session)).Expect(Ok);

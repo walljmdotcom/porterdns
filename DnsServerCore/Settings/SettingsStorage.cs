@@ -11,7 +11,7 @@ using Microsoft.Data.Sqlite;
 namespace DnsServerCore.Settings;
 
 /// <summary>
-/// How the server's settings reach porter.db: the log's, the console's, and the DNS server's. Memory serves every
+/// How the server's settings reach porter.db: the log's, the web UI's, and the DNS server's. Memory serves every
 /// read; each save writes all of it again in one transaction.
 /// </summary>
 internal sealed class SettingsStorage : IAsyncDisposable
@@ -42,10 +42,10 @@ internal sealed class SettingsStorage : IAsyncDisposable
     }
 
     /// <summary>
-    /// Whether this start found no settings in porter.db and no webservice.config, and so took the console's
+    /// Whether this start found no settings in porter.db and no webservice.config, and so took the web UI's
     /// defaults, as a server's first start does.
     /// </summary>
-    public bool MadeDefaultConsoleSettings { get; private set; }
+    public bool MadeDefaultWebSettings { get; private set; }
 
     /// <summary>
     /// Loads every setting from porter.db. When porter.db holds none yet, imports upstream's log.config,
@@ -69,13 +69,13 @@ internal sealed class SettingsStorage : IAsyncDisposable
             if (stored is null)
             {
                 Import();
-                _webService.LoadConsoleCertificates(fromPorterDb: false);
+                _webService.LoadWebCertificates(fromPorterDb: false);
                 write = true;
             }
             else
             {
                 Load(stored);
-                write = _webService.LoadConsoleCertificates(fromPorterDb: true);
+                write = _webService.LoadWebCertificates(fromPorterDb: true);
             }
 
             if (write)
@@ -111,7 +111,7 @@ internal sealed class SettingsStorage : IAsyncDisposable
 
     /// <summary>
     /// Writes every setting to porter.db within a few seconds, for a change no request waits on: a renewed
-    /// certificate file, or the console's listeners going back to the addresses that worked.
+    /// certificate file, or the web UI's listeners going back to the addresses that worked.
     /// </summary>
     public void SaveSoon()
     {
@@ -156,7 +156,7 @@ internal sealed class SettingsStorage : IAsyncDisposable
     }
 
     private StoredSettings Capture() =>
-        new(_dnsServer.CaptureSettings(), _webService.CaptureConsoleSettings(), _log.CaptureSettings());
+        new(_dnsServer.CaptureSettings(), _webService.CaptureWebSettings(), _log.CaptureSettings());
 
     private void Load(StoredSettings stored)
     {
@@ -164,7 +164,7 @@ internal sealed class SettingsStorage : IAsyncDisposable
         {
             _log.LoadSettings(stored.ServerLog);
             _dnsServer.LoadSettings(stored.Dns);
-            _webService.LoadConsoleSettings(stored.Console);
+            _webService.LoadWebSettings(stored.Web);
         }
         catch (Exception ex) when (
             ex is InvalidDataException or ArgumentException or FormatException or OverflowException
@@ -194,8 +194,8 @@ internal sealed class SettingsStorage : IAsyncDisposable
                 if (stream is null)
                     ThrowIfPreV14DnsConfigFile(dnsConfig);
 
-                _webService.ImportConsoleConfig(stream);
-                MadeDefaultConsoleSettings = stream is null;
+                _webService.ImportWebConfig(stream);
+                MadeDefaultWebSettings = stream is null;
             }
 
             reading = dnsConfig;

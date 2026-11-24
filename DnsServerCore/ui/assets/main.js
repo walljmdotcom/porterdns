@@ -1,4 +1,4 @@
-// Starts the console: the sign-in page at /login, otherwise the shell for whoever /me says is signed in.
+// Starts the web UI: the sign-in page at /login, otherwise the shell for whoever /me says is signed in.
 
 import { api, ApiError, onUnauthenticated } from "./api.js";
 import { esc } from "./dom.js";
@@ -39,7 +39,7 @@ async function start() {
         root.innerHTML = `
             <div class="door"><main class="door-card">
                 <h1>Porter can't be reached</h1>
-                <p>${esc(error instanceof ApiError ? error.title : "The console couldn't start.")}</p>
+                <p>${esc(error instanceof ApiError ? error.title : "The web UI couldn't start.")}</p>
                 <button class="btn primary" type="button" id="retry">Try again</button>
             </main></div>`;
         root.querySelector("#retry").addEventListener("click", () => location.reload());

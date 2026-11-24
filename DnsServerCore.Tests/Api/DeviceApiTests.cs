@@ -35,7 +35,7 @@ public sealed class DeviceWebService : IAsyncLifetime
 
 /// <summary>
 /// /api/v1/devices and /api/v1/vendor-registry: the device list with vendors from the bundled registry, renaming,
-/// and the devices section's permissions for a console session and a pt_ token.
+/// and the devices section's permissions for a web UI session and a pt_ token.
 /// </summary>
 public sealed class DeviceApiTests : IClassFixture<DeviceWebService>
 {
@@ -141,7 +141,7 @@ public sealed class DeviceApiTests : IClassFixture<DeviceWebService>
     }
 
     [Fact]
-    public async Task Renaming_SetsAConsoleName_AndNullGoesBackToTheAutomaticOne()
+    public async Task Renaming_SetsAWebUiName_AndNullGoesBackToTheAutomaticOne()
     {
         await SeeAsync(("192.168.1.50", "3C:24:F0:00:00:50"));
         string session = await _web.AdminSessionAsync();
@@ -150,14 +150,14 @@ public sealed class DeviceApiTests : IClassFixture<DeviceWebService>
         JsonElement renamed = (await PatchAsync(path, new { name = "  Kitchen iPad " }, session))
             .Expect(HttpStatusCode.OK).Json;
         Assert.Equal("Kitchen iPad", renamed.GetProperty("name").GetString());
-        Assert.Equal("console", renamed.GetProperty("nameSource").GetString());
+        Assert.Equal("ui", renamed.GetProperty("nameSource").GetString());
 
         JsonElement unchanged = (await PatchAsync(path, new { }, session)).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("Kitchen iPad", unchanged.GetProperty("name").GetString());
 
         JsonElement reverted = (await PatchAsync(path, new { name = (string?)null }, session))
             .Expect(HttpStatusCode.OK).Json;
-        Assert.NotEqual("console", reverted.GetProperty("nameSource").GetString());
+        Assert.NotEqual("ui", reverted.GetProperty("nameSource").GetString());
         Assert.NotEqual("Kitchen iPad", reverted.GetProperty("name").GetString());
     }
 
@@ -238,7 +238,7 @@ public sealed class DeviceApiTests : IClassFixture<DeviceWebService>
         object noBlocking = new { users = Array.Empty<object>(), groups = Array.Empty<object>() };
         (await _web.V1Async(HttpMethod.Put, "permissions/blocking", noBlocking, admin)).Expect(HttpStatusCode.OK);
 
-        string session = await _web.ConsoleSignInAsync(username);
+        string session = await _web.WebSignInAsync(username);
         (await PatchAsync(path, new { name = "Renamed" }, session)).Expect(HttpStatusCode.OK);
         (await PatchAsync(path, new { groupId = 1 }, session)).Expect(HttpStatusCode.Forbidden, "forbidden");
         (await _web.V1Async(HttpMethod.Put, path + "/pause", new { minutes = 5 }, session))
@@ -258,7 +258,7 @@ public sealed class DeviceApiTests : IClassFixture<DeviceWebService>
         reply.Expect(HttpStatusCode.UnprocessableEntity, "validation-failed");
         string? error = reply.Json.GetProperty("errors").GetProperty(field)[0].GetString();
         Assert.Contains(message, error, StringComparison.Ordinal);
-        Assert.NotEqual("console", (await GetAsync(path, session)).Json.GetProperty("nameSource").GetString());
+        Assert.NotEqual("ui", (await GetAsync(path, session)).Json.GetProperty("nameSource").GetString());
     }
 
     [Fact]
@@ -266,7 +266,7 @@ public sealed class DeviceApiTests : IClassFixture<DeviceWebService>
     {
         await SeeAsync(("192.168.1.70", "3C:24:F0:00:00:70"));
         string user = await _web.CreateUserAsync("device-viewer");
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
         string admin = await _web.AdminSessionAsync();
         string path = "devices/" + Id(ByMac(await ListAsync(admin), "3C:24:F0:00:00:70"));
 

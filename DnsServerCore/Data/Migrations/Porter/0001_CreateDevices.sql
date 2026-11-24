@@ -1,9 +1,9 @@
--- The device registry. Times are Unix milliseconds UTC. console_name is the name given in the console; the other
+-- The device registry. Times are Unix milliseconds UTC. ui_name is the name given in the web UI; the other
 -- names are what DHCP and reverse DNS said.
 CREATE TABLE devices (
     id TEXT NOT NULL PRIMARY KEY
     , mac BLOB UNIQUE
-    , console_name TEXT
+    , ui_name TEXT
     , dhcp_name TEXT
     , reverse_dns_name TEXT
     , reverse_dns_address BLOB

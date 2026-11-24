@@ -100,8 +100,8 @@ internal interface IApiHost
     /// </summary>
     void DnsSettingsChanged(bool serverNameChanged);
 
-    /// <summary>Where the console listens and how it serves HTTPS, as the web service holds them now.</summary>
-    ConsoleSettingsState ConsoleSettings { get; }
+    /// <summary>Where the web UI listens and how it serves HTTPS, as the web service holds them now.</summary>
+    WebSettingsState WebSettings { get; }
 
     /// <summary>
     /// The TCP end points the web service's listeners hold now, including the addresses it left while the window
@@ -110,13 +110,13 @@ internal interface IApiHost
     IReadOnlyList<IPEndPoint> WebServiceEndPoints { get; }
 
     /// <summary>
-    /// Applies console settings that were already checked, and restarts the web service after the response when a
+    /// Applies web UI settings that were already checked, and restarts the web service after the response when a
     /// listener changes, keeping the old addresses answering for the window after a move. A new certificate file is
     /// read and loaded first, and a file that doesn't load changes nothing. The caller saves the settings.
     /// </summary>
     /// <param name="certificatePassword">Null keeps the stored password.</param>
     /// <returns>Why the certificate file didn't load, or null.</returns>
-    string? ApplyConsoleSettings(ConsoleSettings settings, string? certificatePassword);
+    string? ApplyWebSettings(WebSettings settings, string? certificatePassword);
 
     /// <summary>
     /// Writes every setting, and the certificates Porter keeps, to porter.db before returning, so a change reported

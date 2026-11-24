@@ -212,7 +212,7 @@ internal sealed class EventEndpoints
         AuthManager authManager = _host.AuthManager;
         TimeSpan wait = KeepAliveInterval;
 
-        if (caller.Type == UserSessionType.Console)
+        if (caller.Type == UserSessionType.Web)
         {
             TimeSpan untilIdle = caller.LastSeen.AddSeconds(authManager.IdleTimeoutSeconds) - DateTime.UtcNow;
             if (untilIdle < wait)

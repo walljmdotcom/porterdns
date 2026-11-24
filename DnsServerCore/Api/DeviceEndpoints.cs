@@ -18,7 +18,7 @@ namespace DnsServerCore.Api;
 
 internal enum ApiDeviceNameSource : byte
 {
-    Console,
+    Ui,
     Dhcp,
     ReverseDns,
     None,
@@ -141,7 +141,7 @@ internal sealed class DeviceEndpoints
     }
 
     /// <summary>
-    /// A merge patch of <c>name</c>: a string names the device in the console, and null goes back to the name from
+    /// A merge patch of <c>name</c>: a string names the device in the web UI, and null goes back to the name from
     /// its lease or reverse DNS.
     /// </summary>
     private async Task<IResult> PatchAsync(HttpContext context, string id, CancellationToken cancellationToken)
@@ -297,7 +297,7 @@ internal sealed class DeviceEndpoints
             device.Name,
             device.NameSource switch
             {
-                DeviceNameSource.Console => ApiDeviceNameSource.Console,
+                DeviceNameSource.Web => ApiDeviceNameSource.Ui,
                 DeviceNameSource.Dhcp => ApiDeviceNameSource.Dhcp,
                 DeviceNameSource.ReverseDns => ApiDeviceNameSource.ReverseDns,
                 _ => ApiDeviceNameSource.None,

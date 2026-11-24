@@ -25,7 +25,7 @@ internal sealed record GroupDetailResponse(
 );
 
 /// <summary>
-/// Groups under /api/v1/groups, in the administration section. Only a console session may change them. The four
+/// Groups under /api/v1/groups, in the administration section. Only a web UI session may change them. The four
 /// built-in groups can't be renamed or deleted, and Everyone's members can't change.
 /// </summary>
 internal sealed class GroupEndpoints
@@ -49,11 +49,11 @@ internal sealed class GroupEndpoints
         // does. With modify alone a caller could add themselves to Administrators.
         groups.MapPost("", endpoints.CreateAsync)
             .RequirePermission(PermissionSection.Administration, PermissionFlag.Delete)
-            .RequireConsoleSession();
+            .RequireWebSession();
         groups.MapPatch("/{name}", endpoints.UpdateAsync)
             .RequirePermission(PermissionSection.Administration, PermissionFlag.Delete)
-            .RequireConsoleSession();
-        groups.MapDelete("/{name}", endpoints.DeleteAsync).RequireConsoleSession();
+            .RequireWebSession();
+        groups.MapDelete("/{name}", endpoints.DeleteAsync).RequireWebSession();
     }
 
     private IResult List()

@@ -1,5 +1,5 @@
 // The Settings page. The path picks the section (/settings/recursion, /cache, /server, /encrypted-dns,
-// /rate-limiting, /tsig-keys, /console, /sign-in, /backup), and /settings shows the first the user may see.
+// /rate-limiting, /tsig-keys, /ui, /sign-in, /backup), and /settings shows the first the user may see.
 // Each form section loads and saves on its own through /settings/{section}. Edits stay in their section while
 // another is shown, and the section list marks the ones with unsaved changes; the browser asks before closing a tab
 // that has any. Backup and restore is a section of actions, with nothing to save.
@@ -13,10 +13,10 @@ const ROOT = "/settings";
 const SECRETS_SHEET = "settings-secrets";
 const RESTORE_SHEET = "settings-restore";
 
-/** How long the console keeps answering at an address it left, as the server keeps it. */
+/** How long the web UI keeps answering at an address it left, as the server keeps it. */
 const FORMER_ADDRESS_MINUTES = 2;
 
-/** How long the page waits before following the console to its new address: the restart starts 2 seconds in. */
+/** How long the page waits before following the web UI to its new address: the restart starts 2 seconds in. */
 const FOLLOW_DELAY_MS = 5000;
 
 /** The permission a section needs to be seen and to be changed. Most are the settings section's. */
@@ -632,10 +632,10 @@ const SECTIONS = [
         },
     },
     {
-        group: "Console and access", id: "console", title: "Web console", saveLabel: "Save web console", undo: false,
+        group: "Web UI and access", id: "ui", title: "Web UI", saveLabel: "Save web UI", undo: false,
         blurb: `Where this page is served. A change to the addresses or ports can lock you out, so the old address keeps working for ${FORMER_ADDRESS_MINUTES} minutes after you save, and this page moves to the new one.`,
         html: d => {
-            const s = "console";
+            const s = "ui";
             const cert = d.loadedCertificate;
             const certHint = cert
                 ? `Serving ${cert.subject}, issued by ${cert.issuer}, which expires ${formatDate(cert.expiresAt)}.`
@@ -646,12 +646,12 @@ const SECTIONS = [
                     ${textField(s, "httpPort", "HTTP port", d.httpPort, { numeric: true })}
                     ${textField(s, "httpsPort", "HTTPS port", d.httpsPort, { numeric: true })}
                 </div>
-                ${toggleField(s, "https", "Serve the console over HTTPS", "Sign-in needs HTTPS, unless the console is reached at localhost or through a proxy that handles TLS.", d.https)}
+                ${toggleField(s, "https", "Serve the web UI over HTTPS", "Sign-in needs HTTPS, unless the web UI is reached at localhost or through a proxy that handles TLS.", d.https)}
                 <div class="kv-grid">
                     ${selectField(s, "certificate", "HTTPS certificate", d.certificate, [["file", "A certificate file"], ["selfSigned", "Self-signed, made by Porter"]])}
                 </div>
                 <div class="kv-grid" id="${fieldId(s, "file-wrap")}" ${d.certificate === "file" ? "" : "hidden"}>
-                    ${textField(s, "certificatePath", "Certificate file", d.certificatePath, { placeholder: "/etc/porter/console.pfx", hint: `A .pfx or .p12 file on the server, relative to the config folder or absolute. ${certHint}`, wide: true })}
+                    ${textField(s, "certificatePath", "Certificate file", d.certificatePath, { placeholder: "/etc/porter/ui.pfx", hint: `A .pfx or .p12 file on the server, relative to the config folder or absolute. ${certHint}`, wide: true })}
                     ${textField(s, "certificatePassword", "Certificate password", "", { type: "password", placeholder: d.certificatePasswordSet ? "Set. Leave empty to keep it." : "None" })}
                 </div>
                 ${toggleField(s, "redirectHttp", "Send HTTP visitors to HTTPS", "Leave off when a reverse proxy already does it.", d.redirectHttp)}
@@ -663,13 +663,13 @@ const SECTIONS = [
                             ${listField(s, "trustedProxies", "Trust these reverse proxies", d.trustedProxies, { placeholder: "127.0.0.1", hint: "Their forwarded headers and real client address header are believed. Start an entry with ! to refuse it. The first that matches decides." })}
                             ${textField(s, "realIpHeader", "Real client address header", d.realIpHeader)}
                         </div>
-                        ${textField(s, "frameAncestors", "Pages that may show the console in a frame", d.frameAncestors, { hint: "A frame-ancestors list: 'none' for no page, 'self', or addresses such as https://grafana.home.", wide: true })}
+                        ${textField(s, "frameAncestors", "Pages that may show the web UI in a frame", d.frameAncestors, { hint: "A frame-ancestors list: 'none' for no page, 'self', or addresses such as https://grafana.home.", wide: true })}
                     </div>
                 </details>`;
         },
         wire: form => {
             const choice = form.querySelector(`[data-field="certificate"]`);
-            const wrap = form.querySelector("#" + fieldId("console", "file-wrap"));
+            const wrap = form.querySelector("#" + fieldId("ui", "file-wrap"));
             choice.addEventListener("change", () => {
                 wrap.hidden = choice.value !== "file";
             });
@@ -697,22 +697,22 @@ const SECTIONS = [
             return body;
         },
         confirm: (d, body) => {
-            const target = consoleUrl(d, body);
+            const target = uiUrl(d, body);
             if (target === null) return Promise.resolve(true);
             return confirmDialog({
-                title: "Move the console?",
-                text: `After saving, Porter restarts the console at ${target} and this page moves there. This address keeps answering for ${FORMER_ADDRESS_MINUTES} minutes, so you can come back if the new one doesn't load.`,
+                title: "Move the web UI?",
+                text: `After saving, Porter restarts the web UI at ${target} and this page moves there. This address keeps answering for ${FORMER_ADDRESS_MINUTES} minutes, so you can come back if the new one doesn't load.`,
                 confirmLabel: "Save and move",
                 danger: false,
             });
         },
         after: (saved, before) => {
-            const target = consoleUrl(before, saved);
+            const target = uiUrl(before, saved);
             if (target !== null) follow(target);
         },
     },
     {
-        group: "Console and access", id: "sign-in", title: "Sign-in", saveLabel: "Save sign-in", undo: false, access: SIGN_IN_ACCESS,
+        group: "Web UI and access", id: "sign-in", title: "Sign-in", saveLabel: "Save sign-in", undo: false, access: SIGN_IN_ACCESS,
         blurb: "People sign in through Keycloak, and the group map gives each Keycloak group a local group's permissions. Local users, the admin among them, sign in with a password even while Keycloak is down.",
         fetch: async () => {
             const [settings, groups] = await Promise.all([api.get("/settings/sign-in"), api.get("/groups")]);
@@ -725,7 +725,7 @@ const SECTIONS = [
             const o = d.oidc;
             const mapId = fieldId(s, "oidc.groupMap");
             return `
-                ${toggleField(s, "oidc.enabled", "Sign in through Keycloak", "Saving a change to how Porter reaches Keycloak restarts the console for a moment.", o.enabled)}
+                ${toggleField(s, "oidc.enabled", "Sign in through Keycloak", "Saving a change to how Porter reaches Keycloak restarts the web UI for a moment.", o.enabled)}
                 <div class="kv-grid">
                     ${textField(s, "oidc.authority", "Keycloak realm address", o.authority, { placeholder: "https://keycloak.home/realms/home", wide: true })}
                     ${textField(s, "oidc.clientId", "Client ID", o.clientId)}
@@ -1397,11 +1397,11 @@ function partCheckHtml(name, part, me, mode, checked) {
 }
 
 /**
- * Where this page will be after a console settings change, or null when it stays. Only a page reached straight at
- * the console's own port moves: behind a reverse proxy, the proxy's address doesn't change. The host stays unless it
- * is an IP address the console no longer listens on.
+ * Where this page will be after a web UI settings change, or null when it stays. Only a page reached straight at
+ * the web UI's own port moves: behind a reverse proxy, the proxy's address doesn't change. The host stays unless it
+ * is an IP address the web UI no longer listens on.
  */
-function consoleUrl(before, after) {
+function uiUrl(before, after) {
     const secure = location.protocol === "https:";
     const port = Number(location.port || (secure ? 443 : 80));
     if (port !== (secure ? before.httpsPort : before.httpPort)) return null;
@@ -1420,7 +1420,7 @@ function consoleUrl(before, after) {
     return target === location.origin + location.pathname ? null : target;
 }
 
-/** Tells the user where the console went and follows it there once the restart has had time to finish. */
+/** Tells the user where the web UI went and follows it there once the restart has had time to finish. */
 function follow(target) {
     const here = location.origin + location.pathname;
     const dialog = document.createElement("dialog");
@@ -1429,8 +1429,8 @@ function follow(target) {
     dialog.setAttribute("aria-describedby", "move-text");
     dialog.innerHTML = `
         <form method="dialog">
-            <h2 id="move-title">The console is moving</h2>
-            <p id="move-text">Porter is restarting the console at <a href="${esc(target)}">${esc(target)}</a>, and this page goes there in a few seconds. If it doesn't load, come back to ${esc(here)} within ${FORMER_ADDRESS_MINUTES} minutes.</p>
+            <h2 id="move-title">The web UI is moving</h2>
+            <p id="move-text">Porter is restarting the web UI at <a href="${esc(target)}">${esc(target)}</a>, and this page goes there in a few seconds. If it doesn't load, come back to ${esc(here)} within ${FORMER_ADDRESS_MINUTES} minutes.</p>
             <footer><button class="btn primary" type="submit" value="go">Go now</button></footer>
         </form>`;
     const go = () => location.assign(target);

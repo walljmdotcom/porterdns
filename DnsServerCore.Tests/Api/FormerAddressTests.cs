@@ -13,7 +13,7 @@ using Xunit;
 namespace DnsServerCore.Tests.Api;
 
 /// <summary>
-/// After the console's port changes, it keeps answering at the old one for a while, so a browser there can follow.
+/// After the web UI's port changes, it keeps answering at the old one for a while, so a browser there can follow.
 /// The window is two minutes in production and seconds here.
 /// </summary>
 public sealed class FormerAddressTests
@@ -23,20 +23,20 @@ public sealed class FormerAddressTests
 
     private static readonly TimeSpan RestartTimeout = TimeSpan.FromSeconds(60);
 
-    /// <summary>Moves the console to a port. False means the server refused the port before trying it.</summary>
+    /// <summary>Moves the web UI to a port. False means the server refused the port before trying it.</summary>
     private delegate Task<bool> Mover(WebServiceHarness web, int port);
 
     [Fact]
-    public async Task AMoveThroughTheConsoleSettings_KeepsTheOldPortThroughTheWindow()
+    public async Task AMoveThroughTheWebUiSettings_KeepsTheOldPortThroughTheWindow()
     {
         await AssertMoveKeepsTheOldPortAsync(
             static async (web, port) =>
             {
                 Dictionary<string, object?> body =
-                    SettingsCalls.Editable(await SettingsCalls.GetAsync(web, "console"));
+                    SettingsCalls.Editable(await SettingsCalls.GetAsync(web, "ui"));
                 body["httpPort"] = port;
 
-                V1Reply reply = await SettingsCalls.PutAsync(web, "console", body);
+                V1Reply reply = await SettingsCalls.PutAsync(web, "ui", body);
                 if (reply.Status == HttpStatusCode.Conflict)
                     return false;
 
@@ -54,7 +54,7 @@ public sealed class FormerAddressTests
         int oldPort = web.BaseAddress.Port;
         int newPort = await MoveAsync(web, move);
 
-        Assert.True(web.WebService.IsWebServicePort(oldPort), "The console kept no listener at the old port.");
+        Assert.True(web.WebService.IsWebServicePort(oldPort), "The web UI kept no listener at the old port.");
         Assert.True(await AnswersAsync(oldPort), "The old port didn't answer inside the window.");
         Assert.Equal(newPort, web.WebService.WebServiceHttpPort);
 
@@ -67,7 +67,7 @@ public sealed class FormerAddressTests
     }
 
     /// <summary>
-    /// Moves the console to a free port and waits for the restart that follows, which also starts the listener at
+    /// Moves the web UI to a free port and waits for the restart that follows, which also starts the listener at
     /// the old port. Another test can take the port between the check and the bind, and then the server refuses it or
     /// goes back to the old one, so a few ports are tried.
     /// </summary>
@@ -87,13 +87,13 @@ public sealed class FormerAddressTests
 
             if (moved || (attempt == 3))
             {
-                Assert.True(moved, "The console never bound a new port.");
+                Assert.True(moved, "The web UI never bound a new port.");
                 return newPort;
             }
         }
     }
 
-    /// <summary>Whether the console answers its login page's first call on this loopback port.</summary>
+    /// <summary>Whether the web UI answers its login page's first call on this loopback port.</summary>
     /// <remarks>
     /// A listener closing while it is asked resets the connection, which SocketsHttpHandler can throw as a bare
     /// SocketException instead of an HttpRequestException, and an overloaded one can miss the client's timeout. Each

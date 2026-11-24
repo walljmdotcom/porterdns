@@ -87,14 +87,14 @@ internal sealed class ApiProblem : IResult
         );
 
     /// <summary>
-    /// An API token asked to change who has access, which only a console session may do. No grant would help, so
+    /// An API token asked to change who has access, which only a web UI session may do. No grant would help, so
     /// <c>required</c> is null.
     /// </summary>
     public static ApiProblem SessionRequired() =>
         new(
             StatusCodes.Status403Forbidden,
             "forbidden",
-            "An API token can't do that. Sign in to the console.",
+            "An API token can't do that. Sign in to the web UI.",
             extensions: new JsonObject { ["required"] = null }
         );
 
@@ -105,7 +105,7 @@ internal sealed class ApiProblem : IResult
         new(StatusCodes.Status409Conflict, "port-in-use", title, errors);
 
     public static ApiProblem CsrfRejected() =>
-        new(StatusCodes.Status403Forbidden, "csrf-rejected", "The request didn't come from this console.");
+        new(StatusCodes.Status403Forbidden, "csrf-rejected", "The request didn't come from this web UI.");
 
     public static ApiProblem AccountDisabled() =>
         new(StatusCodes.Status403Forbidden, "account-disabled", "This account is disabled.");

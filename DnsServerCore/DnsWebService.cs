@@ -204,7 +204,7 @@ namespace DnsServerCore
         #region config
 
         /// <summary>Takes the settings a first start with no webservice.config uses: defaults and DNS_SERVER_* variables.</summary>
-        private void ApplyDefaultConsoleSettings()
+        private void ApplyDefaultWebSettings()
         {
             //web service
             string strWebServiceLocalAddresses = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_LOCAL_ADDRESSES");
@@ -623,7 +623,7 @@ namespace DnsServerCore
         }
 
         /// <summary>
-        /// Builds and starts the web service. With <paramref name="formerEndPoints"/> set, it is the console kept at
+        /// Builds and starts the web service. With <paramref name="formerEndPoints"/> set, it is the web UI kept at
         /// the addresses it just left: it listens only there, without Unix sockets or single sign-on.
         /// </summary>
         private async Task<WebApplication> StartWebApplicationAsync(
@@ -701,19 +701,19 @@ namespace DnsServerCore
                         {
                             context.HandleResponse();
 
-                            string consoleReturnPath = ConsoleSso.ReturnPathOf(context.Properties);
+                            string webReturnPath = WebSso.ReturnPathOf(context.Properties);
 
                             if ((context.Principal is null) || (context.Principal.Identity is null) || !context.Principal.Identity.IsAuthenticated)
-                                context.Response.Redirect(ConsoleSso.ErrorLocation("SSO authentication failed. Please try again."));
+                                context.Response.Redirect(WebSso.ErrorLocation("SSO authentication failed. Please try again."));
                             else
-                                await new SsoSignIn(_authManager, _log, GetRemoteEndPoint).FinishAsync(context.HttpContext, context.Principal, consoleReturnPath);
+                                await new SsoSignIn(_authManager, _log, GetRemoteEndPoint).FinishAsync(context.HttpContext, context.Principal, webReturnPath);
                         },
                         OnAuthenticationFailed = delegate (AuthenticationFailedContext context)
                         {
                             _log.Write(GetRemoteEndPoint(context.HttpContext), context.Exception);
 
                             context.HandleResponse();
-                            context.Response.Redirect(ConsoleSso.ErrorLocation("SSO authentication failed. Please try again."));
+                            context.Response.Redirect(WebSso.ErrorLocation("SSO authentication failed. Please try again."));
 
                             return Task.CompletedTask;
                         },
@@ -723,7 +723,7 @@ namespace DnsServerCore
                                 _log.Write(GetRemoteEndPoint(context.HttpContext), context.Failure);
 
                             context.HandleResponse();
-                            context.Response.Redirect(ConsoleSso.ErrorLocation("SSO remote failure. Please contact your administrator."));
+                            context.Response.Redirect(WebSso.ErrorLocation("SSO remote failure. Please contact your administrator."));
 
                             return Task.CompletedTask;
                         }
@@ -859,7 +859,7 @@ namespace DnsServerCore
             if (!httpOnlyMode && _webServiceHttpToTlsRedirect && _webServiceEnableTls && (_webServiceSslServerAuthenticationOptions is not null))
                 app.Use(WebServiceHttpsRedirectionMiddleware);
 
-            ConsoleFiles.Map(app, _appFolder, () => _webServiceCspFrameAncestorsHeader);
+            WebFiles.Map(app, _appFolder, () => _webServiceCspFrameAncestorsHeader);
 
             ConfigureWebServiceRoutes(app);
 
@@ -1236,7 +1236,7 @@ namespace DnsServerCore
                 if (DhcpNetwork is not null)
                     _dhcpServer.Network = DhcpNetwork;
 
-                // Loads the log, console, and DNS settings, importing upstream's files the first time, and fails the
+                // Loads the log, web UI, and DNS settings, importing upstream's files the first time, and fails the
                 // start on damaged settings. It goes first so everything after logs where the settings say.
                 _settings = new SettingsStorage(_configFolder, _log, _dnsServer, this);
                 await _settings.OpenAsync(data.Porter, CancellationToken.None);
@@ -1253,7 +1253,7 @@ namespace DnsServerCore
                 await _dnsServer.AuthZoneManager.OpenAsync(data.Porter, CancellationToken.None);
 
                 // After the zones load, which replaces every zone in memory.
-                if (_settings.MadeDefaultConsoleSettings)
+                if (_settings.MadeDefaultWebSettings)
                     await CreateForwarderZoneToDisableDnssecForNTPAsync();
 
                 await InspectAndFixZonePermissionsAsync();

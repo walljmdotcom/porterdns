@@ -13,4 +13,4 @@ SELECT
     , certificate_password
     , real_ip_header
     , frame_ancestors
-FROM settings_console
+FROM settings_ui

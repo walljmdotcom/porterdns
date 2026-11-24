@@ -81,7 +81,7 @@ public sealed class SettingsImportTests : IDisposable
         expected[RemovedUpdateFlagsOffset + 1] = 0;
 
         Assert.Equal(expected, dnsConfig);
-        Assert.Equal(Fixture.Bytes("webservice.config"), Written(loaded.WebService.WriteConsoleBackupTo));
+        Assert.Equal(Fixture.Bytes("webservice.config"), Written(loaded.WebService.WriteWebBackupTo));
         Assert.Equal(Fixture.Bytes("log.config"), Written(loaded.Log.WriteBackupTo));
 
         // A first start in another folder holds what it read from the files, before any of it reached porter.db.
@@ -195,7 +195,7 @@ public sealed class SettingsImportTests : IDisposable
 
         // Portable, so the default log folder is under the config folder rather than /var/log.
         await using (SettingsRig first = await SettingsRig.OpenAsync(folder, portable: true))
-            Assert.True(first.Storage.MadeDefaultConsoleSettings);
+            Assert.True(first.Storage.MadeDefaultWebSettings);
 
         await using SettingsRig loaded = await SettingsRig.OpenAsync(folder, portable: true);
 
@@ -206,8 +206,8 @@ public sealed class SettingsImportTests : IDisposable
         Assert.True(loaded.Server.DnssecValidation);
         Assert.Equal(10000, loaded.Server.CacheZoneManager.MaximumEntries);
         Assert.Equal(365, loaded.Server.StatsManager.MaxStatFileDays);
-        Assert.Equal(5380, ((IApiHost)loaded.WebService).ConsoleSettings.Settings.HttpPort);
-        Assert.False(loaded.Storage.MadeDefaultConsoleSettings);
+        Assert.Equal(5380, ((IApiHost)loaded.WebService).WebSettings.Settings.HttpPort);
+        Assert.False(loaded.Storage.MadeDefaultWebSettings);
 
         foreach (string file in SettingsFiles)
             Assert.False(File.Exists(folder.PathOf(file)), file + " was written.");
@@ -217,7 +217,7 @@ public sealed class SettingsImportTests : IDisposable
         new()
         {
             { "DELETE FROM settings_cache", "it has no cache settings" },
-            { "DELETE FROM settings_console", "it has no console settings" },
+            { "DELETE FROM settings_ui", "it has no web UI settings" },
             { "UPDATE settings_server SET ipv6_mode = 9", "IPv6 mode 9" },
             { "UPDATE settings_recursion SET mode = 9", "recursion setting 9" },
             { "UPDATE settings_server_log SET logging_type = 9", "logging type 9" },
@@ -278,14 +278,14 @@ public sealed class SettingsImportTests : IDisposable
         using ConfigFolder folder = new();
         WriteFileLogConfig(folder);
 
-        byte[] consoleCertificate = KeylessPkcs12("console.test", "console-password");
+        byte[] webCertificate = KeylessPkcs12("ui.test", "ui-password");
         byte[] dnsCertificate = KeylessPkcs12("dns.test", "dns-password");
         byte[] selfSigned = KeylessPkcs12("self-signed.test", null);
-        await File.WriteAllBytesAsync(folder.PathOf("console.pfx"), consoleCertificate, CancellationToken);
+        await File.WriteAllBytesAsync(folder.PathOf("ui.pfx"), webCertificate, CancellationToken);
         await File.WriteAllBytesAsync(folder.PathOf("dns.pfx"), dnsCertificate, CancellationToken);
         await File.WriteAllBytesAsync(folder.PathOf("self-signed-cert.pfx"), selfSigned, CancellationToken);
 
-        WebServiceHarness.WriteWebServiceConfig(folder, 5380, "console.pfx", "console-password", selfSigned: true);
+        WebServiceHarness.WriteWebServiceConfig(folder, 5380, "ui.pfx", "ui-password", selfSigned: true);
         await WriteDnsConfigNamingAsync(folder, "dns.pfx", "dns-password");
 
         await (await SettingsRig.OpenAsync(folder)).DisposeAsync();
@@ -294,13 +294,13 @@ public sealed class SettingsImportTests : IDisposable
             folder.Path,
             "SELECT name, pkcs12, source_modified_at FROM settings_certificates ORDER BY name"
         );
-        Assert.Equal(["console", "console-self-signed", "dns"], rows.Select(static row => (string?)row[0]));
-        Assert.Equal(consoleCertificate, rows[0][1]);
-        Assert.Equal(selfSigned, rows[1][1]);
-        Assert.Equal(dnsCertificate, rows[2][1]);
-        Assert.Null(rows[1][2]);
+        Assert.Equal(["dns", "ui", "ui-self-signed"], rows.Select(static row => (string?)row[0]));
+        Assert.Equal(dnsCertificate, rows[0][1]);
+        Assert.Equal(webCertificate, rows[1][1]);
+        Assert.Equal(selfSigned, rows[2][1]);
+        Assert.Null(rows[2][2]);
 
-        foreach (string file in (string[])["console.pfx", "dns.pfx", "self-signed-cert.pfx"])
+        foreach (string file in (string[])["ui.pfx", "dns.pfx", "self-signed-cert.pfx"])
             File.Delete(folder.PathOf(file));
 
         string logFolder;
@@ -312,11 +312,11 @@ public sealed class SettingsImportTests : IDisposable
             Assert.Equal("dns-password", loaded.Server.DnsTlsCertificatePassword);
             Assert.Equal(dnsCertificate, loaded.Server.StoredTlsCertificate?.Pkcs12);
 
-            StoredConsoleSettings console = loaded.WebService.CaptureConsoleSettings();
-            Assert.Equal("console.pfx", console.Console.CertificatePath);
-            Assert.Equal("console-password", console.Console.CertificatePassword);
-            Assert.Equal(consoleCertificate, console.Certificate?.Pkcs12);
-            Assert.Equal(selfSigned, console.SelfSignedCertificate?.Pkcs12);
+            StoredWebSettings web = loaded.WebService.CaptureWebSettings();
+            Assert.Equal("ui.pfx", web.Web.CertificatePath);
+            Assert.Equal("ui-password", web.Web.CertificatePassword);
+            Assert.Equal(webCertificate, web.Certificate?.Pkcs12);
+            Assert.Equal(selfSigned, web.SelfSignedCertificate?.Pkcs12);
         }
 
         // Disposing the log wrote out what it held.
@@ -325,7 +325,7 @@ public sealed class SettingsImportTests : IDisposable
         [
             "loading DNS Server TLS certificate: porter.db, as read from dns.pfx",
             "DNS Server TLS certificate file must contain a certificate with private key.",
-            "loading Web Service TLS certificate: porter.db, as read from console.pfx",
+            "loading Web Service TLS certificate: porter.db, as read from ui.pfx",
             "Web Service TLS certificate file must contain a certificate with private key.",
         ];
         Assert.All(expected, line => Assert.Contains(line, log, StringComparison.Ordinal));

@@ -17,7 +17,7 @@ public sealed partial class DnsWebService
     private FormerWebService? _formerWebService;
 
     /// <summary>
-    /// How long the console keeps answering at the addresses and ports it left after a settings change, so a browser
+    /// How long the web UI keeps answering at the addresses and ports it left after a settings change, so a browser
     /// there can follow it to the new ones.
     /// </summary>
     internal TimeSpan FormerAddressWindow { get; set; } = TimeSpan.FromMinutes(2);

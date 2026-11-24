@@ -36,7 +36,7 @@ internal sealed class EventStream : IAsyncDisposable
     {
         HttpClient client = new(new SocketsHttpHandler { UseCookies = false }) { BaseAddress = web.BaseAddress };
         using HttpRequestMessage request = new(HttpMethod.Get, "api/v1/events?topics=" + topics);
-        request.Headers.Add("Cookie", WebServiceHarness.ConsoleCookie + "=" + session);
+        request.Headers.Add("Cookie", WebServiceHarness.WebCookie + "=" + session);
         if (lastEventId is not null)
             request.Headers.Add("Last-Event-ID", lastEventId);
 

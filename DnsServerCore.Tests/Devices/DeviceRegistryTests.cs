@@ -14,7 +14,7 @@ namespace DnsServerCore.Tests.Devices;
 
 /// <summary>
 /// How the registry merges the ARP table, DHCP leases, and the addresses queries come from into devices, and names
-/// them from the console, the lease, or reverse DNS.
+/// them from the web UI, the lease, or reverse DNS.
 /// </summary>
 public sealed class DeviceRegistryTests
 {
@@ -69,8 +69,8 @@ public sealed class DeviceRegistryTests
     public static TheoryData<string?, string?, string?, string?, string> Names =>
         new()
         {
-            { "Kitchen iPad", "ipad", "ipad.home", "Kitchen iPad", nameof(DeviceNameSource.Console) },
-            { "Kitchen iPad", null, null, "Kitchen iPad", nameof(DeviceNameSource.Console) },
+            { "Kitchen iPad", "ipad", "ipad.home", "Kitchen iPad", nameof(DeviceNameSource.Web) },
+            { "Kitchen iPad", null, null, "Kitchen iPad", nameof(DeviceNameSource.Web) },
             { null, "ipad", "ipad.home", "ipad", nameof(DeviceNameSource.Dhcp) },
             { null, null, "ipad.home", "ipad.home", nameof(DeviceNameSource.ReverseDns) },
             { null, "  ", "ipad.home", "ipad.home", nameof(DeviceNameSource.ReverseDns) },
@@ -79,8 +79,8 @@ public sealed class DeviceRegistryTests
 
     [Theory]
     [MemberData(nameof(Names))]
-    public async Task TheName_ComesFromTheConsoleThenTheLeaseThenReverseDns(
-        string? consoleName,
+    public async Task TheName_ComesFromTheWebUiThenTheLeaseThenReverseDns(
+        string? uiName,
         string? leaseName,
         string? reverseName,
         string? expected,
@@ -95,8 +95,8 @@ public sealed class DeviceRegistryTests
 
         await rig.PollAsync();
         string id = Assert.Single(rig.Registry.List(DateTime.MinValue)).Id;
-        if (consoleName is not null)
-            await rig.Registry.RenameAsync(id, consoleName, CancellationToken.None);
+        if (uiName is not null)
+            await rig.Registry.RenameAsync(id, uiName, CancellationToken.None);
 
         DeviceView? device = rig.Registry.Get(id);
         Assert.Equal(expected, device?.Name);
@@ -253,7 +253,7 @@ public sealed class DeviceRegistryTests
     }
 
     [Fact]
-    public async Task ADeviceUnseenFor90Days_IsForgotten_UnlessTheConsoleNamedIt()
+    public async Task ADeviceUnseenFor90Days_IsForgotten_UnlessTheWebUiNamedIt()
     {
         await using Rig rig = await Rig.OpenAsync();
         rig.Arp.Set(("192.168.1.20", PhoneMac), ("192.168.1.30", LaptopMac));

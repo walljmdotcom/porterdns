@@ -19,7 +19,7 @@ namespace DnsServerCore.Devices;
 /// <summary>Makes the handler a registry download sends its requests through.</summary>
 internal delegate HttpMessageHandler VendorHttpHandlerFactory();
 
-/// <summary>A refresh finished. <paramref name="message"/> says how, in words for the console.</summary>
+/// <summary>A refresh finished. <paramref name="message"/> says how, in words for the web UI.</summary>
 internal delegate void VendorRefreshedHandler(bool succeeded, string message);
 
 /// <summary>What GET /vendor-registry reports.</summary>

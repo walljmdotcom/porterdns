@@ -1,4 +1,4 @@
-INSERT INTO settings_console (
+INSERT INTO settings_ui (
     id
     , http_port
     , https_port

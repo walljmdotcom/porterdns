@@ -15,30 +15,30 @@ using Xunit;
 namespace DnsServerCore.Tests.Api;
 
 /// <summary>
-/// Single sign-on for the new console: /api/v1/auth/oidc/start, and the shared /sso/callback giving a sign-in that
-/// started there a console session. The provider is a <see cref="FakeIdentityProvider"/> on loopback.
+/// Single sign-on for the new web UI: /api/v1/auth/oidc/start, and the shared /sso/callback giving a sign-in that
+/// started there a web UI session. The provider is a <see cref="FakeIdentityProvider"/> on loopback.
 /// </summary>
-public sealed class ConsoleSsoTests : IClassFixture<OidcSignInTests.Running>
+public sealed class WebSsoTests : IClassFixture<OidcSignInTests.Running>
 {
     private const string Start = "/api/v1/auth/oidc/start";
 
     private readonly WebServiceHarness _web;
     private readonly FakeIdentityProvider _idp;
 
-    public ConsoleSsoTests(OidcSignInTests.Running running)
+    public WebSsoTests(OidcSignInTests.Running running)
     {
         _web = running.Harness;
         _idp = running.Provider;
     }
 
     [Fact]
-    public async Task Start_GoesToKeycloak_AndTheCallbackReturnsWithAConsoleSession()
+    public async Task Start_GoesToKeycloak_AndTheCallbackReturnsWithAWebUiSession()
     {
         using OidcSignInTests.Browser browser = new(_web.BaseAddress);
         OidcSignInTests.Challenge challenge = await browser.StartAsync(Start + "?return=/zones");
-        _idp.NextIdToken = _idp.CreateIdToken(challenge.Nonce, subject: "console-sso");
+        _idp.NextIdToken = _idp.CreateIdToken(challenge.Nonce, subject: "web-sso");
 
-        HttpResponseMessage callback = await browser.CallbackAsync(challenge.State, "code-console");
+        HttpResponseMessage callback = await browser.CallbackAsync(challenge.State, "code-web");
 
         Assert.Equal(_idp.AuthorizeEndpoint.AbsoluteUri, challenge.Location.GetLeftPart(UriPartial.Path));
         Assert.Equal(new Uri(_web.BaseAddress, "sso/callback").AbsoluteUri, challenge.Query["redirect_uri"]);
@@ -46,37 +46,37 @@ public sealed class ConsoleSsoTests : IClassFixture<OidcSignInTests.Running>
         Assert.Equal("/zones", callback.Headers.Location?.OriginalString);
         List<(string Name, string Value)> cookies = OidcSignInTests.Browser.SetCookies(callback);
         Assert.DoesNotContain(cookies, static cookie => cookie.Name == "token");
-        string session = Assert.Single(cookies, static cookie => cookie.Name == WebServiceHarness.ConsoleCookie).Value;
+        string session = Assert.Single(cookies, static cookie => cookie.Name == WebServiceHarness.WebCookie).Value;
 
         V1Reply me = (await _web.V1Async(HttpMethod.Get, "me", session: session)).Expect(HttpStatusCode.OK);
-        Assert.Equal("console-sso@example.test", me.Json.GetProperty("username").GetString());
+        Assert.Equal("web-sso@example.test", me.Json.GetProperty("username").GetString());
         Assert.Equal("keycloak", me.Json.GetProperty("type").GetString());
         UserSession stored = _web.AuthManager.Sessions.Single(
-            static s => s.Type == UserSessionType.Console && s.User?.Username == "console-sso@example.test"
+            static s => s.Type == UserSessionType.Web && s.User?.Username == "web-sso@example.test"
         );
-        Assert.Equal(ConsoleSignInMethod.Keycloak, stored.SignInMethod);
+        Assert.Equal(WebSignInMethod.Keycloak, stored.SignInMethod);
     }
 
     [Fact]
-    public async Task Start_WithNoReturnPath_ReturnsToTheConsole()
+    public async Task Start_WithNoReturnPath_ReturnsToTheWebUi()
     {
         using OidcSignInTests.Browser browser = new(_web.BaseAddress);
         OidcSignInTests.Challenge challenge = await browser.StartAsync(Start);
-        _idp.NextIdToken = _idp.CreateIdToken(challenge.Nonce, subject: "console-sso-default");
+        _idp.NextIdToken = _idp.CreateIdToken(challenge.Nonce, subject: "web-sso-default");
 
-        HttpResponseMessage callback = await browser.CallbackAsync(challenge.State, "code-console-default");
+        HttpResponseMessage callback = await browser.CallbackAsync(challenge.State, "code-web-default");
 
         Assert.Equal("/", callback.Headers.Location?.OriginalString);
     }
 
     [Fact]
-    public async Task ABadIdToken_ReturnsToTheConsoleWithTheError()
+    public async Task ABadIdToken_ReturnsToTheWebUiWithTheError()
     {
         using OidcSignInTests.Browser browser = new(_web.BaseAddress);
         OidcSignInTests.Challenge challenge = await browser.StartAsync(Start + "?return=/");
-        _idp.NextIdToken = _idp.CreateIdToken("not-the-nonce", "console-sso-bad");
+        _idp.NextIdToken = _idp.CreateIdToken("not-the-nonce", "web-sso-bad");
 
-        HttpResponseMessage callback = await browser.CallbackAsync(challenge.State, "code-console-bad");
+        HttpResponseMessage callback = await browser.CallbackAsync(challenge.State, "code-web-bad");
 
         Assert.Equal(
             "/#error=SSO%20authentication%20failed.%20Please%20try%20again.",
@@ -84,7 +84,7 @@ public sealed class ConsoleSsoTests : IClassFixture<OidcSignInTests.Running>
         );
         Assert.DoesNotContain(
             OidcSignInTests.Browser.SetCookies(callback),
-            static cookie => cookie.Name == WebServiceHarness.ConsoleCookie
+            static cookie => cookie.Name == WebServiceHarness.WebCookie
         );
     }
 
@@ -101,7 +101,7 @@ public sealed class ConsoleSsoTests : IClassFixture<OidcSignInTests.Running>
     [InlineData("/API")]
     [InlineData("/sso/callback")]
     [InlineData("")]
-    public async Task Start_RefusesAReturnPathOutsideTheConsole(string returnPath)
+    public async Task Start_RefusesAReturnPathOutsideTheWebUi(string returnPath)
     {
         string path = "auth/oidc/start?return=" + Uri.EscapeDataString(returnPath);
 
@@ -136,26 +136,26 @@ public sealed class ConsoleSsoTests : IClassFixture<OidcSignInTests.Running>
 }
 
 /// <summary>
-/// The claims step of a console SSO sign-in, which runs after the OIDC handler has validated the provider's tokens.
+/// The claims step of a web UI SSO sign-in, which runs after the OIDC handler has validated the provider's tokens.
 /// </summary>
-public sealed class ConsoleSsoClaimsTests : IClassFixture<RunningWebService>
+public sealed class WebSsoClaimsTests : IClassFixture<RunningWebService>
 {
     private readonly WebServiceHarness _web;
 
-    public ConsoleSsoClaimsTests(RunningWebService running)
+    public WebSsoClaimsTests(RunningWebService running)
     {
         _web = running.Harness;
     }
 
     [Fact]
-    public async Task AMappedUser_GetsAConsoleSessionInTheirGroup()
+    public async Task AMappedUser_GetsAWebUiSessionInTheirGroup()
     {
         Configure(onlyMappedUsers: true);
 
         SsoOutcome outcome = await _web.FinishSsoLoginAsync(
             "/settings",
-            new Claim("sub", "sub-console-mapped"),
-            new Claim("email", "console-mapped@example.test"),
+            new Claim("sub", "sub-web-mapped"),
+            new Claim("email", "web-mapped@example.test"),
             new Claim("groups", "dns-admins")
         );
 
@@ -176,8 +176,8 @@ public sealed class ConsoleSsoClaimsTests : IClassFixture<RunningWebService>
     public async Task AReturningUserInNoMappedGroup_IsRefused()
     {
         Configure(onlyMappedUsers: true);
-        Claim subject = new("sub", "sub-console-lost-group");
-        Claim email = new("email", "console-lost-group@example.test");
+        Claim subject = new("sub", "sub-web-lost-group");
+        Claim email = new("email", "web-lost-group@example.test");
         SsoOutcome first = await _web.FinishSsoLoginAsync(subject, email, new Claim("groups", "dns-admins"));
         Assert.Null(first.Error);
 

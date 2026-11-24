@@ -148,7 +148,7 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
         ApiSections.TryParse(section, out PermissionSection owner);
 
         // Everyone holds view on some sections, so a token stands in for a caller with settings alone.
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
         (_, string settingsOnly) = await _web.CreateApiTokenAsync(
             await _web.AdminSessionAsync(),
             new { settings = WebServiceHarness.Flags(view: true, modify: true, delete: true) },
@@ -189,7 +189,7 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
 
     /// <summary>Restoring porter.db replaces every user and session, which a token can't do.</summary>
     [Fact]
-    public async Task RestoringPorter_NeedsAConsoleSession()
+    public async Task RestoringPorter_NeedsAWebUiSession()
     {
         (_, string token) = await _web.CreateApiTokenAsync(
             await _web.AdminSessionAsync(),

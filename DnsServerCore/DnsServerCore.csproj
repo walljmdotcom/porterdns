@@ -129,8 +129,8 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<None Remove="console\**" />
-		<Content Include="console\**" CopyToOutputDirectory="PreserveNewest" />
+		<None Remove="ui\**" />
+		<Content Include="ui\**" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
 
 	<!-- The IEEE registry snapshot the vendor registry starts from. tools/vendor-registry/update-snapshot.sh makes it. -->

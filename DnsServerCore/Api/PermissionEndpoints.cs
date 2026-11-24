@@ -26,8 +26,8 @@ internal sealed record GrantsRequest(IReadOnlyList<UserGrantRequest>? Users, IRe
 
 /// <summary>
 /// Grants per section under /api/v1/permissions, in the administration section, and grants per zone under
-/// /api/v1/zones/{name}/permissions, in the zones section with a check on the zone itself. Only a console session
-/// may change either.
+/// /api/v1/zones/{name}/permissions, in the zones section with a check on the zone itself. Only a web UI session may
+/// change either.
 /// </summary>
 internal sealed class PermissionEndpoints
 {
@@ -46,12 +46,12 @@ internal sealed class PermissionEndpoints
         sections.MapGet("", endpoints.List);
         sections.MapPut("/{section}", endpoints.ReplaceSectionAsync)
             .RequirePermission(PermissionSection.Administration, PermissionFlag.Delete)
-            .RequireConsoleSession();
+            .RequireWebSession();
 
         RouteGroupBuilder zone = api.MapGroup("/zones/{name}/permissions")
             .RequirePermission(PermissionSection.Zones, PermissionFlag.Modify);
         zone.MapGet("", endpoints.GetZone);
-        zone.MapPut("", endpoints.ReplaceZoneAsync).RequireConsoleSession();
+        zone.MapPut("", endpoints.ReplaceZoneAsync).RequireWebSession();
     }
 
     private IResult List()

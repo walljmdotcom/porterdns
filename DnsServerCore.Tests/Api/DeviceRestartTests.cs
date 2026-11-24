@@ -46,7 +46,7 @@ public sealed class DeviceRestartTests
         JsonElement tablet = (await web.V1Async(HttpMethod.Get, "devices/" + id, session: session))
             .Expect(HttpStatusCode.OK).Json;
         Assert.Equal("Kitchen tablet", tablet.GetProperty("name").GetString());
-        Assert.Equal("console", tablet.GetProperty("nameSource").GetString());
+        Assert.Equal("ui", tablet.GetProperty("nameSource").GetString());
         Assert.Equal(TabletMac, tablet.GetProperty("mac").GetString());
         Assert.Equal(
             ["192.168.1.20"],

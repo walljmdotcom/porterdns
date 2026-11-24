@@ -43,7 +43,7 @@ public sealed class JsonConventionTests : IClassFixture<RunningWebService>
     public async Task Me_HasEveryFieldInCamelCase_AndEverySectionsFlags()
     {
         string user = await _web.CreateUserAsync("json-me");
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
 
         V1Reply reply = (await _web.V1Async(HttpMethod.Get, "me", session: session)).Expect(HttpStatusCode.OK);
 

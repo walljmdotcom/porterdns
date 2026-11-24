@@ -13,9 +13,9 @@ namespace DnsServerCore;
 
 public sealed partial class DnsWebService
 {
-    ConsoleSettingsState IApiHost.ConsoleSettings =>
+    WebSettingsState IApiHost.WebSettings =>
         new(
-            new ConsoleSettings(
+            new WebSettings(
                 _webServiceLocalAddresses,
                 _webServiceHttpPort,
                 _webServiceEnableTls,
@@ -60,7 +60,7 @@ public sealed partial class DnsWebService
         }
     }
 
-    string? IApiHost.ApplyConsoleSettings(ConsoleSettings settings, string? certificatePassword)
+    string? IApiHost.ApplyWebSettings(WebSettings settings, string? certificatePassword)
     {
         IReadOnlyList<IPAddress> oldAddresses = _webServiceLocalAddresses;
         int oldHttpPort = _webServiceHttpPort;

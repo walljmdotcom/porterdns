@@ -9,7 +9,7 @@ using Xunit;
 namespace DnsServerCore.Tests.Api;
 
 /// <summary>
-/// The Origin check on state-changing /api/v1 requests. Any *.home host is same-site to the console, so SameSite
+/// The Origin check on state-changing /api/v1 requests. Any *.home host is same-site to the web UI, so SameSite
 /// alone lets a page on another home host send the cookie; the Origin check is what refuses it. The test client
 /// connects from loopback, which the harness's config trusts as a proxy, so forwarded headers apply.
 /// </summary>
@@ -37,10 +37,10 @@ public sealed class CsrfTests : IClassFixture<RunningWebService>
     [InlineData("forwarded", true)]
     [InlineData("forwarded-through-two-proxies", true)]
     [InlineData("forwarded-but-origin-is-the-direct-address", false)]
-    public async Task StateChangingRequests_NeedTheConsolesOrigin(string scenario, bool accepted)
+    public async Task StateChangingRequests_NeedTheWebUisOrigin(string scenario, bool accepted)
     {
         string user = await _web.CreateUserAsync("csrf-" + scenario);
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
         int port = _web.BaseAddress.Port;
         string portText = port.ToString(CultureInfo.InvariantCulture);
         string otherPort = (port + 1).ToString(CultureInfo.InvariantCulture);
@@ -151,7 +151,7 @@ public sealed class CsrfTests : IClassFixture<RunningWebService>
     public async Task EveryStateChangingMethod_IsChecked(string method, string path)
     {
         string user = await _web.CreateUserAsync("csrf-" + method.ToLowerInvariant());
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
 
         V1Reply reply = await _web.V1Async(
             new HttpMethod(method),
@@ -164,14 +164,14 @@ public sealed class CsrfTests : IClassFixture<RunningWebService>
         reply.Expect(HttpStatusCode.Forbidden, "csrf-rejected");
 
         // The password didn't change.
-        await _web.ConsoleSignInAsync(user);
+        await _web.WebSignInAsync(user);
     }
 
     [Fact]
     public async Task Get_NeedsNoOrigin()
     {
         string user = await _web.CreateUserAsync("csrf-get");
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
 
         V1Reply me = await _web.V1Async(
             HttpMethod.Get,

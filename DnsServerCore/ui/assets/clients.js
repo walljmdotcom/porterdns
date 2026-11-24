@@ -1,5 +1,5 @@
 // The Clients page. /clients lists the devices seen in the last 7 days, filtered by `q`, and
-// /clients/{id} is one device: its name, which the console can set, where it was seen, and its DHCP lease.
+// /clients/{id} is one device: its name, which the web UI can set, where it was seen, and its DHCP lease.
 // Renaming needs devices: modify. Reserving the device's address needs dhcp: modify, and giving it up dhcp: delete.
 
 import { api, ApiError, errorText as message } from "./api.js";
@@ -10,7 +10,7 @@ import { toast, undoToast } from "./toast.js";
 const ROOT = "/clients";
 
 const NAME_SOURCES = {
-    console: "Named here",
+    ui: "Named here",
     dhcp: "Name from its DHCP lease",
     reverseDns: "Name from reverse DNS",
     none: "No name known",
@@ -251,7 +251,7 @@ function drawDevice(v, device) {
                 <p class="muted name-note" id="device-name-note">${esc(NAME_SOURCES[device.nameSource] ?? "")}${rename ? ". Type a name and press Enter to change it." : ". Renaming needs the Modify permission on Devices."}</p>
                 <div class="facts-row">${facts}</div>
             </div>
-            <div class="actions">${rename && device.nameSource === "console" ? `<button class="btn" type="button" id="device-auto-name">Use its own name</button>` : ""}</div>
+            <div class="actions">${rename && device.nameSource === "ui" ? `<button class="btn" type="button" id="device-auto-name">Use its own name</button>` : ""}</div>
         </div>
         <div class="split">
             <section class="panel panel-pad"><h2 class="section-title">DHCP lease</h2>${leaseHtml}</section>
@@ -300,7 +300,7 @@ function drawDevice(v, device) {
     const saveName = async name => {
         try {
             const saved = await api.patch("/devices/" + encodeURIComponent(device.id), { name });
-            const before = device.nameSource === "console" ? device.name : null;
+            const before = device.nameSource === "ui" ? device.name : null;
             undoToast(name === null ? "Using the device's own name." : `Renamed to ${saved.name}.`, () => api.patch("/devices/" + encodeURIComponent(device.id), { name: before }), redraw);
             drawDevice(v, saved);
         } catch (error) {

@@ -1,7 +1,7 @@
 INSERT INTO devices (
     id
     , mac
-    , console_name
+    , ui_name
     , dhcp_name
     , reverse_dns_name
     , reverse_dns_address
@@ -12,7 +12,7 @@ INSERT INTO devices (
 VALUES (
     $id
     , $mac
-    , $consoleName
+    , $uiName
     , $dhcpName
     , $reverseDnsName
     , $reverseDnsAddress
@@ -21,7 +21,7 @@ VALUES (
     , $lastSeenAt
 )
 ON CONFLICT (id) DO UPDATE SET
-    console_name = excluded.console_name
+    ui_name = excluded.ui_name
     , dhcp_name = excluded.dhcp_name
     , reverse_dns_name = excluded.reverse_dns_name
     , reverse_dns_address = excluded.reverse_dns_address

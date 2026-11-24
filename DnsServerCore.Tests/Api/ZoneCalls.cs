@@ -12,7 +12,7 @@ using Xunit;
 
 namespace DnsServerCore.Tests.Api;
 
-/// <summary>Calls to /api/v1/zones, as the admin's console session unless a session is given.</summary>
+/// <summary>Calls to /api/v1/zones, as the admin's web UI session unless a session is given.</summary>
 internal static class ZoneCalls
 {
     public static async Task<V1Reply> AsAdminAsync(
@@ -32,12 +32,12 @@ internal static class ZoneCalls
     public static StringContent ZoneFile(string text, string mediaType = "text/dns") =>
         new(text, Encoding.UTF8, mediaType);
 
-    /// <summary>A local user signed in to the console, holding <paramref name="flags"/> on the zones section.</summary>
+    /// <summary>A local user signed in to the web UI, holding <paramref name="flags"/> on the zones section.</summary>
     public static async Task<string> UserSessionAsync(WebServiceHarness web, string username, PermissionFlag flags)
     {
         await web.CreateUserAsync(username);
         web.AuthManager.SetPermission(PermissionSection.Zones, UserNamed(web, username), flags);
-        return await web.ConsoleSignInAsync(username);
+        return await web.WebSignInAsync(username);
     }
 
     /// <summary>Grants a user flags on one zone.</summary>

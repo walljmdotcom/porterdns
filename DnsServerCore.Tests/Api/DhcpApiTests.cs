@@ -105,7 +105,7 @@ public sealed class DhcpApiTests : IClassFixture<DhcpWebService>
         );
         await AssertSavedAsync("Full");
 
-        // The console duplicates a scope by posting what it read under another name and range.
+        // The web UI duplicates a scope by posting what it read under another name and range.
         JsonObject copy = JsonNode.Parse(created.GetRawText())?.AsObject() ?? throw new InvalidOperationException();
         copy["name"] = "Full copy";
         copy["firstAddress"] = "10.41.0.10";
@@ -622,7 +622,7 @@ public sealed class DhcpApiTests : IClassFixture<DhcpWebService>
     {
         await EnsureScopeAsync("Restricted", "10.54.0.10", "10.54.0.20");
         string user = await _web.CreateUserAsync("dhcp-viewer");
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
         string admin = await _web.AdminSessionAsync();
 
         // Upstream's default config lets Everyone view DHCP; take that away first.
@@ -1092,13 +1092,13 @@ public sealed class DhcpApiTests : IClassFixture<DhcpWebService>
     private async Task<string?> FieldOfAsync(string scope, string field) =>
         (await GetAsync("dhcp/scopes/" + scope)).Expect(HttpStatusCode.OK).Json.GetProperty(field).GetString();
 
-    /// <summary>A local user signed in to the console, holding these flags on the dhcp and zones sections.</summary>
+    /// <summary>A local user signed in to the web UI, holding these flags on the dhcp and zones sections.</summary>
     private async Task<string> UserSessionAsync(string username, PermissionFlag dhcp, PermissionFlag zones)
     {
         await _web.CreateUserAsync(username);
         User user = ZoneCalls.UserNamed(_web, username);
         _web.AuthManager.SetPermission(PermissionSection.DhcpServer, user, dhcp);
         _web.AuthManager.SetPermission(PermissionSection.Zones, user, zones);
-        return await _web.ConsoleSignInAsync(username);
+        return await _web.WebSignInAsync(username);
     }
 }

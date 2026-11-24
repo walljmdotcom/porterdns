@@ -273,7 +273,7 @@ public sealed class AppTests : IClassFixture<RunningWebService>
         // Everyone holds apps: view, so a token without it stands in for a caller who lacks view.
         string user = await _web.CreateUserAsync("apps-modify");
         User holder = _web.AuthManager.GetUser(user) ?? throw new InvalidOperationException("No user.");
-        string viewer = await _web.ConsoleSignInAsync(user);
+        string viewer = await _web.WebSignInAsync(user);
         (_, string blind) = await _web.CreateApiTokenAsync(viewer, new { });
 
         AssertForbidden(await _web.V1WithTokenAsync(HttpMethod.Get, "apps", blind), "view");
@@ -400,7 +400,7 @@ public sealed class AppTests : IClassFixture<RunningWebService>
     {
         using HttpClient http = new() { BaseAddress = _web.BaseAddress };
         using HttpRequestMessage request = new(HttpMethod.Get, "api/v1/apps/" + Uri.EscapeDataString(name) + "/config");
-        request.Headers.Add("Cookie", WebServiceHarness.ConsoleCookie + "=" + session);
+        request.Headers.Add("Cookie", WebServiceHarness.WebCookie + "=" + session);
         using HttpResponseMessage response = await http.SendAsync(request, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);

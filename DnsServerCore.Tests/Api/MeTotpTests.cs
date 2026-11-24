@@ -37,7 +37,7 @@ public sealed class MeTotpTests : IClassFixture<RunningWebService>
     {
         await Totp.AwayFromAStepBoundaryAsync();
         string user = await _web.CreateUserAsync("totp-setup");
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
 
         (await ConfirmAsync(session, "123456")).Expect(HttpStatusCode.Conflict, "conflict");
 
@@ -67,14 +67,14 @@ public sealed class MeTotpTests : IClassFixture<RunningWebService>
         await Totp.AwayFromAStepBoundaryAsync();
         string user = await _web.CreateUserAsync("totp-reset");
         string oldSecret = _web.EnableTwoFactor(user);
-        string session = await _web.ConsoleSignInAsync(user, totp: Totp.Step(oldSecret, -1));
+        string session = await _web.WebSignInAsync(user, totp: Totp.Step(oldSecret, -1));
 
         string newSecret = (await _web.V1Async(HttpMethod.Post, "me/totp", session: session))
             .Expect(HttpStatusCode.OK).Json.GetProperty("secret").GetString() ?? "";
 
         Assert.NotEqual(oldSecret, newSecret);
         Assert.Equal(oldSecret, _web.AuthManager.GetUser(user)?.TOTPKeyUri.Secret);
-        await _web.ConsoleSignInAsync(user, totp: Totp.Step(oldSecret, 0));
+        await _web.WebSignInAsync(user, totp: Totp.Step(oldSecret, 0));
 
         (await ConfirmAsync(session, Totp.Step(newSecret, 1))).Expect(HttpStatusCode.NoContent);
 
@@ -87,12 +87,12 @@ public sealed class MeTotpTests : IClassFixture<RunningWebService>
         string user = await _web.CreateUserAsync("totp-off");
         string secret = _web.EnableTwoFactor(user);
         await Totp.AwayFromAStepBoundaryAsync();
-        string session = await _web.ConsoleSignInAsync(user, totp: Totp.Step(secret, 0));
+        string session = await _web.WebSignInAsync(user, totp: Totp.Step(secret, 0));
 
         (await _web.V1Async(HttpMethod.Delete, "me/totp", session: session)).Expect(HttpStatusCode.NoContent);
 
         Assert.False(await TotpEnabledAsync(session));
-        await _web.ConsoleSignInAsync(user);
+        await _web.WebSignInAsync(user);
     }
 
     private Task<V1Reply> ConfirmAsync(string session, string code) =>

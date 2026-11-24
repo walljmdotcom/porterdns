@@ -9,17 +9,17 @@ namespace DnsServerCore.Api;
 
 /// <summary>
 /// The CSRF check. SameSite=Lax keeps the cookie off cross-site POSTs, but "home" isn't a public suffix, so every
-/// *.home host is same-site to the console. Requiring an Origin equal to the console's own stops a page on another
+/// *.home host is same-site to the web UI. Requiring an Origin equal to the web UI's own stops a page on another
 /// home host from acting with the user's cookie.
 /// </summary>
-internal static class ConsoleOrigin
+internal static class WebOrigin
 {
     public static bool IsStateChanging(string method) =>
         HttpMethods.IsPost(method) || HttpMethods.IsPut(method) || HttpMethods.IsPatch(method)
         || HttpMethods.IsDelete(method);
 
     /// <summary>
-    /// Whether the Origin header names the scheme, host, and port the browser used to reach the console, taken from
+    /// Whether the Origin header names the scheme, host, and port the browser used to reach the web UI, taken from
     /// X-Forwarded-Proto and X-Forwarded-Host when a trusted proxy sent the request.
     /// </summary>
     public static bool Matches(HttpContext context, IApiHost host)
@@ -76,7 +76,7 @@ internal static class ConsoleOrigin
 }
 
 /// <summary>
-/// Answers 403 csrf-rejected to a POST, PUT, PATCH, or DELETE whose Origin isn't the console's, signed in or not,
+/// Answers 403 csrf-rejected to a POST, PUT, PATCH, or DELETE whose Origin isn't the web UI's, signed in or not,
 /// so a page on another host can't sign the browser in either. GETs change nothing and pass, and so does a request
 /// with an Authorization header, which a browser never adds by itself and which makes the cookie go unread.
 /// </summary>
@@ -94,8 +94,8 @@ internal sealed class CsrfOriginFilter : IEndpointFilter
         HttpContext httpContext = context.HttpContext;
         HttpRequest request = httpContext.Request;
 
-        if (ConsoleOrigin.IsStateChanging(request.Method) && !ApiTokens.CarriesToken(request)
-            && !ConsoleOrigin.Matches(httpContext, _host))
+        if (WebOrigin.IsStateChanging(request.Method) && !ApiTokens.CarriesToken(request)
+            && !WebOrigin.Matches(httpContext, _host))
         {
             return ApiProblem.CsrfRejected();
         }

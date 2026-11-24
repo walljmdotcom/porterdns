@@ -16,7 +16,7 @@ using Xunit;
 namespace DnsServerCore.Tests.Api;
 
 /// <summary>
-/// /api/v1 tokens: made from a console session with their own permission set, sent as bearer tokens, and holding at
+/// /api/v1 tokens: made from a web UI session with their own permission set, sent as bearer tokens, and holding at
 /// each use only what both the token and its maker hold.
 /// </summary>
 public sealed class TokenTests : IClassFixture<RunningWebService>
@@ -34,7 +34,7 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
     public async Task Creating_ShowsTheSecretOnce_AndStoresOnlyItsHash()
     {
         string user = await _web.CreateUserAsync("tok-secret");
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
 
         V1Reply created = await _web.V1Async(
             HttpMethod.Post,
@@ -78,7 +78,7 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
     public async Task ATokenWiderThanItsMaker_IsRefusedAtCreation(string section, bool view, bool modify, bool delete)
     {
         string user = await _web.CreateUserAsync("tok-wide-" + section);
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
         Dictionary<string, object> permissions = new()
         {
             ["dashboard"] = WebServiceHarness.Flags(true),
@@ -99,7 +99,7 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
     [InlineData("""{"name":"x","permissions":{},"expiresAt":"2001-01-01T00:00:00.000Z"}""", "expiresAt")]
     public async Task ABadRequest_NamesTheField(string body, string field)
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("tok-bad-" + field.Length));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("tok-bad-" + field.Length));
 
         V1Reply reply = await _web.V1Async(HttpMethod.Post, "tokens", Json(body), session);
 
@@ -113,7 +113,7 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
         string user = await _web.CreateUserAsync("tok-narrowed");
         User maker = UserNamed(user);
         _web.AuthManager.SetPermission(PermissionSection.Administration, maker, PermissionFlag.View);
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
 
         (_, string both) = await _web.CreateApiTokenAsync(
             session,
@@ -140,7 +140,7 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
     public async Task AMakersTokens_StopWhileTheyAreDisabled_AndGoWhenTheyAreDeleted()
     {
         string user = await _web.CreateUserAsync("tok-maker-off");
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
         (_, string token) = await _web.CreateApiTokenAsync(session, DashboardView);
         string admin = await _web.AdminSessionAsync();
 
@@ -176,7 +176,7 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
     public async Task BearerAuth_TakesOnlyAWellFormedLiveToken(int run, string headerFormat, bool accepted)
     {
         string user = await _web.CreateUserAsync("tok-bearer-" + run.ToString(CultureInfo.InvariantCulture));
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
         (_, string secret) = await _web.CreateApiTokenAsync(session, DashboardView);
         string unknown = "pt_" + new string('a', 52);
 
@@ -205,7 +205,7 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task AToken_IsNeverReadFromAQueryStringOrACookie()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("tok-not-query"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("tok-not-query"));
         (_, string secret) = await _web.CreateApiTokenAsync(session, DashboardView);
 
         (await _web.V1Async(HttpMethod.Get, "metrics?token=" + secret)).Expect(HttpStatusCode.Unauthorized);
@@ -215,7 +215,7 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task WithACookieAndAToken_TheTokenWins()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("tok-wins"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("tok-wins"));
         (_, string token) = await _web.CreateApiTokenAsync(session, DashboardView);
 
         V1Reply reply = await _web.V1Async(
@@ -263,8 +263,8 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task Revoking_EndsATokenOnItsNextRequest_AndOnlyItsMakerOrAnAdminMayRevoke()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("tok-revoke"));
-        string other = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("tok-revoke-other"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("tok-revoke"));
+        string other = await _web.WebSignInAsync(await _web.CreateUserAsync("tok-revoke-other"));
         (string ownId, string own) = await _web.CreateApiTokenAsync(session, DashboardView);
         (string adminsId, string adminRevoked) = await _web.CreateApiTokenAsync(session, DashboardView);
         (string selfId, string self) = await _web.CreateApiTokenAsync(session, DashboardView);
@@ -287,8 +287,8 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task Listing_ShowsYourOwnTokens_OrEveryonesToAnAdmin_WithTheirLastUse()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("tok-list"));
-        string otherSession = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("tok-list-other"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("tok-list"));
+        string otherSession = await _web.WebSignInAsync(await _web.CreateUserAsync("tok-list-other"));
         (string id, string token) = await _web.CreateApiTokenAsync(session, DashboardView);
         (string otherId, _) = await _web.CreateApiTokenAsync(otherSession, DashboardView);
         (await UseAsync(token, "metrics")).Expect(HttpStatusCode.OK);
@@ -312,8 +312,8 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
     public async Task Sessions_ListYourOwn_OrEveryonesToAnAdmin_WhoMaySignThemOut()
     {
         string user = await _web.CreateUserAsync("ses-list");
-        string session = await _web.ConsoleSignInAsync(user);
-        string bystander = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("ses-list-other"));
+        string session = await _web.WebSignInAsync(user);
+        string bystander = await _web.WebSignInAsync(await _web.CreateUserAsync("ses-list-other"));
         string admin = await _web.AdminSessionAsync();
 
         JsonElement own = Assert.Single(Items(await _web.V1Async(HttpMethod.Get, "sessions", session: session)));
@@ -338,8 +338,8 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
     public async Task Sessions_AUserMaySignOutTheirOtherSession()
     {
         string user = await _web.CreateUserAsync("ses-own-other");
-        string current = await _web.ConsoleSignInAsync(user);
-        string other = await _web.ConsoleSignInAsync(user);
+        string current = await _web.WebSignInAsync(user);
+        string other = await _web.WebSignInAsync(user);
 
         JsonElement[] own = Items(await _web.V1Async(HttpMethod.Get, "sessions", session: current));
         JsonElement listed = Assert.Single(own, static item => !item.GetProperty("current").GetBoolean());

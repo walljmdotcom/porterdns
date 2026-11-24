@@ -11,11 +11,11 @@ using Microsoft.Data.Sqlite;
 
 namespace DnsServerCore.Devices;
 
-/// <summary>A device as porter.db stores it. <paramref name="ConsoleName"/> is the name the console gave it.</summary>
+/// <summary>A device as porter.db stores it. <paramref name="UiName"/> is the name the web UI gave it.</summary>
 internal sealed record DeviceRow(
     string Id,
     PhysicalAddress? Mac,
-    string? ConsoleName,
+    string? UiName,
     string? DhcpName,
     string? ReverseDnsName,
     IPAddress? ReverseDnsAddress,
@@ -48,7 +48,7 @@ internal static partial class DeviceCommands
         SqliteConnection connection,
         string id,
         PhysicalAddress? mac,
-        string? consoleName,
+        string? uiName,
         string? dhcpName,
         string? reverseDnsName,
         IPAddress? reverseDnsAddress,

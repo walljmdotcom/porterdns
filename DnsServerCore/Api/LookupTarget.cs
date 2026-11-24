@@ -64,7 +64,7 @@ internal sealed record LookupTarget(NameServerAddress Server, IPEndPoint EndPoin
             throw Invalid(address + " is " + kind + ", which a lookup can't ask.");
 
         if (IsThisHost(address) && host.IsWebServicePort(endPoint.Port))
-            throw Invalid("Port " + endPoint.Port + " on this host is Porter's web console, not a DNS server.");
+            throw Invalid("Port " + endPoint.Port + " on this host is Porter's web UI, not a DNS server.");
 
         return new LookupTarget(server, new IPEndPoint(address, endPoint.Port));
     }

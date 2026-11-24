@@ -140,7 +140,7 @@ public sealed class PermissionFilterTests : IClassFixture<ProbedWebService>
             _web.AuthManager.SetPermission(PermissionSection.Settings, created, granted);
         }
 
-        return await _web.ConsoleSignInAsync(user);
+        return await _web.WebSignInAsync(user);
     }
 
     private sealed class ConventionRecorder : IEndpointConventionBuilder

@@ -22,7 +22,7 @@ public sealed class SystemTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task AnyCaller_ReadsWhatIsRunning()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("system-reader"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("system-reader"));
 
         V1Reply reply = await _web.V1Async(HttpMethod.Get, "system", session: session);
 

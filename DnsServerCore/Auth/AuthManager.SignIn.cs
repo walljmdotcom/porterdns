@@ -54,7 +54,7 @@ sealed partial class AuthManager
     int _idleTimeoutSeconds = DefaultIdleTimeoutSeconds;
 
     /// <summary>
-    /// How long a console session lasts without a request. One value covers every user; API tokens never idle out.
+    /// How long a web UI session lasts without a request. One value covers every user; API tokens never idle out.
     /// </summary>
     public int IdleTimeoutSeconds
     {
@@ -174,10 +174,10 @@ sealed partial class AuthManager
         }
     }
 
-    public UserSession CreateConsoleSession(
+    public UserSession CreateWebSession(
         string tokenHash,
         User user,
-        ConsoleSignInMethod signInMethod,
+        WebSignInMethod signInMethod,
         IPAddress remoteAddress,
         string? userAgent
     )

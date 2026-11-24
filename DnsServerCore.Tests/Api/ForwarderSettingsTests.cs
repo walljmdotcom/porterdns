@@ -169,11 +169,11 @@ public sealed class ForwarderSettingsTests
     }
 
     /// <summary>
-    /// A forwarder that stops answering is shown as down with why, and the console is told once. When it answers
-    /// again it is shown as up, keeping when it last failed, and the console is told again.
+    /// A forwarder that stops answering is shown as down with why, and the web UI is told once. When it answers
+    /// again it is shown as up, keeping when it last failed, and the web UI is told again.
     /// </summary>
     [Fact]
-    public async Task Health_SaysWhichForwardersAnswer_AndTellsTheConsoleWhenOneChanges()
+    public async Task Health_SaysWhichForwardersAnswer_AndTellsTheWebUiWhenOneChanges()
     {
         ConcurrentDictionary<string, string> failing = new();
         await using WebServiceHarness web = await WebServiceHarness.StartAsync(

@@ -12,16 +12,16 @@ using Xunit;
 namespace DnsServerCore.Tests.Api;
 
 /// <summary>
-/// The console at the root: its files, the index page every client-side route gets, the 404 for a missing asset,
-/// its security headers, the redirect from its former home at /console/, and the API and SSO paths it leaves alone.
+/// The web UI at the root: its files, the index page every client-side route gets, the 404 for a missing asset,
+/// its security headers, and the API and SSO paths it leaves alone.
 /// </summary>
-public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
+public sealed partial class WebFilesTests : IClassFixture<RunningWebService>
 {
-    private static readonly string ConsoleFolder = Path.Combine(AppContext.BaseDirectory, "console");
+    private static readonly string WebFolder = Path.Combine(AppContext.BaseDirectory, "ui");
 
     private readonly WebServiceHarness _web;
 
-    public ConsoleFilesTests(RunningWebService running)
+    public WebFilesTests(RunningWebService running)
     {
         _web = running.Harness;
     }
@@ -40,7 +40,6 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     [InlineData("ZONES")]
     [InlineData("apis")]
     [InlineData("ssology")]
-    [InlineData("consoles/")]
     [InlineData("zones/api")]
     public async Task ClientRoutes_GetTheIndexPage(string path)
     {
@@ -48,8 +47,8 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
 
         Assert.True(reply.Status == HttpStatusCode.OK, reply.ToString());
         Assert.Equal("text/html; charset=utf-8", reply.Header("Content-Type"));
-        Assert.Equal(await ReadConsoleFileAsync("index.html"), reply.Body);
-        AssertConsoleHeaders(reply);
+        Assert.Equal(await ReadWebFileAsync("index.html"), reply.Body);
+        AssertWebHeaders(reply);
     }
 
     [Fact]
@@ -58,15 +57,15 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
         PageReply reply = await _web.PageAsync(HttpMethod.Head, "zones");
 
         Assert.Equal(HttpStatusCode.OK, reply.Status);
-        long length = new FileInfo(Path.Combine(ConsoleFolder, "index.html")).Length;
+        long length = new FileInfo(Path.Combine(WebFolder, "index.html")).Length;
         Assert.Equal(length.ToString(CultureInfo.InvariantCulture), reply.Header("Content-Length"));
         Assert.Empty(reply.Body);
-        AssertConsoleHeaders(reply);
+        AssertWebHeaders(reply);
     }
 
     [Theory]
     [InlineData("assets/main.js", "text/javascript")]
-    [InlineData("assets/console.css", "text/css")]
+    [InlineData("assets/ui.css", "text/css")]
     [InlineData("assets/favicon.svg", "image/svg+xml")]
     public async Task Assets_AreServedAsTheyAre(string file, string mediaType)
     {
@@ -74,9 +73,9 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
 
         Assert.True(reply.Status == HttpStatusCode.OK, reply.ToString());
         Assert.Equal(mediaType, reply.Header("Content-Type"));
-        Assert.Equal(await ReadConsoleFileAsync(file), reply.Body);
+        Assert.Equal(await ReadWebFileAsync(file), reply.Body);
         Assert.NotNull(reply.Header("ETag"));
-        AssertConsoleHeaders(reply);
+        AssertWebHeaders(reply);
     }
 
     [Theory]
@@ -93,7 +92,7 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
 
         Assert.True(reply.Status == HttpStatusCode.NotFound, reply.ToString());
         Assert.Empty(reply.Body);
-        AssertConsoleHeaders(reply);
+        AssertWebHeaders(reply);
     }
 
     [Theory]
@@ -107,28 +106,6 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
 
         Assert.True(reply.Status == HttpStatusCode.NotFound, reply.ToString());
         Assert.Empty(reply.Body);
-    }
-
-    [Theory]
-    [InlineData("console", "/")]
-    [InlineData("console/", "/")]
-    [InlineData("console?return=x", "/?return=x")]
-    [InlineData("console/zones/core.home", "/zones/core.home")]
-    [InlineData("CONSOLE/zones", "/zones")]
-    [InlineData("console/system/tokens?q=a&q=b", "/system/tokens?q=a&q=b")]
-    [InlineData("console/assets/main.js", "/assets/main.js")]
-    [InlineData("console/zones/a%20b", "/zones/a%20b")]
-    [InlineData("console//evil.example", "/evil.example")]
-    [InlineData("console/%2F%2Fevil.example", "/%2F%2Fevil.example")]
-    [InlineData("console/%5Cevil.example", "/evil.example")]
-    [InlineData("console/%5C%5Cevil.example/x", "/evil.example/x")]
-    public async Task TheFormerHome_RedirectsToTheSamePageAtTheRoot(string path, string location)
-    {
-        PageReply reply = await _web.PageAsync(HttpMethod.Get, path);
-
-        Assert.True(reply.Status == HttpStatusCode.Found, reply.ToString());
-        Assert.Equal(location, reply.Header("Location"));
-        AssertConsoleHeaders(reply);
     }
 
     [Fact]
@@ -150,10 +127,10 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     }
 
     [Fact]
-    public async Task TheOldConsolesFiles_AreGone()
+    public async Task TheOldWebUisFiles_AreGone()
     {
         foreach (string old in (string[])["js/main.js", "css/main.css", "json/readme.txt"])
-            Assert.Equal(await ReadConsoleFileAsync("index.html"), (await _web.PageAsync(HttpMethod.Get, old)).Body);
+            Assert.Equal(await ReadWebFileAsync("index.html"), (await _web.PageAsync(HttpMethod.Get, old)).Body);
 
         Assert.False(Directory.Exists(Path.Combine(AppContext.BaseDirectory, "www")));
     }
@@ -165,7 +142,7 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     [InlineData("API/zones/list")]
     [InlineData("sso")]
     [InlineData("sso/callback")]
-    public async Task ServerPaths_AreNotTheConsole(string path)
+    public async Task ServerPaths_AreNotTheWebUi(string path)
     {
         PageReply reply = await _web.PageAsync(HttpMethod.Get, path);
 
@@ -174,7 +151,7 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     }
 
     [Fact]
-    public async Task TheApi_StillAnswersBesideTheConsole()
+    public async Task TheApi_StillAnswersBesideTheWebUi()
     {
         V1Reply reply = await _web.V1Async(HttpMethod.Get, "auth/methods");
 
@@ -187,13 +164,13 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     }
 
     /// <summary>
-    /// Every file the index page loads is served, and every module a console script imports exists, so a renamed
+    /// Every file the index page loads is served, and every module a web UI script imports exists, so a renamed
     /// file fails here rather than in a browser.
     /// </summary>
     [Fact]
     public async Task EveryFileThePageLoadsAndEveryImport_Exists()
     {
-        string index = await ReadConsoleFileAsync("index.html");
+        string index = await ReadWebFileAsync("index.html");
         string[] loaded = [.. LoadedPathRegex().Matches(index).Select(static m => m.Groups["path"].Value)];
         Assert.NotEmpty(loaded);
 
@@ -203,7 +180,7 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
             Assert.True(reply.Status == HttpStatusCode.OK, path + ": " + reply.Status);
         }
 
-        string assets = Path.Combine(ConsoleFolder, "assets");
+        string assets = Path.Combine(WebFolder, "assets");
         int imports = 0;
         foreach (string script in Directory.EnumerateFiles(assets, "*.js"))
         {
@@ -219,11 +196,11 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
         Assert.True(imports > 0, "No imports were found, so the pattern no longer matches the scripts.");
     }
 
-    /// <summary>The policy blocks inline script and style attributes, so no console file may rely on either.</summary>
+    /// <summary>The policy blocks inline script and style attributes, so no web UI file may rely on either.</summary>
     [Fact]
-    public async Task NoConsoleFile_UsesInlineScriptOrStyleAttributes()
+    public async Task NoWebUiFile_UsesInlineScriptOrStyleAttributes()
     {
-        foreach (string file in Directory.EnumerateFiles(ConsoleFolder, "*", SearchOption.AllDirectories))
+        foreach (string file in Directory.EnumerateFiles(WebFolder, "*", SearchOption.AllDirectories))
         {
             if (Path.GetExtension(file) is not (".html" or ".js"))
                 continue;
@@ -235,7 +212,7 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
         }
     }
 
-    private static void AssertConsoleHeaders(PageReply reply)
+    private static void AssertWebHeaders(PageReply reply)
     {
         Assert.Equal(
             "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
@@ -248,8 +225,8 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
         Assert.Equal("no-cache", reply.Header("Cache-Control"));
     }
 
-    private static Task<string> ReadConsoleFileAsync(string file) =>
-        File.ReadAllTextAsync(Path.Combine(ConsoleFolder, file), TestContext.Current.CancellationToken);
+    private static Task<string> ReadWebFileAsync(string file) =>
+        File.ReadAllTextAsync(Path.Combine(WebFolder, file), TestContext.Current.CancellationToken);
 
     [GeneratedRegex("""(?:src|href)="(?<path>/assets/[^"]+)""")]
     private static partial Regex LoadedPathRegex();

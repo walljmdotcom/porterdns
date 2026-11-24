@@ -10,7 +10,7 @@ namespace DnsServerCore.Api;
 
 /// <summary>
 /// The /api/v1 route group. Its filters run for every endpoint in it, in order: errors become problem responses,
-/// state-changing requests without a token pass the CSRF Origin check, the caller (an API token or the console
+/// state-changing requests without a token pass the CSRF Origin check, the caller (an API token or the web UI
 /// session) is read and required unless the endpoint allows anonymous calls, and the endpoint's section permission
 /// is checked against what the caller holds.
 /// </summary>

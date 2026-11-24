@@ -13,7 +13,7 @@ using Xunit;
 namespace DnsServerCore.Tests.Config;
 
 /// <summary>
-/// The log, the console's settings, and the DNS server, with porter.db's settings loaded or imported into them as a
+/// The log, the web UI's settings, and the DNS server, with porter.db's settings loaded or imported into them as a
 /// start does it, but nothing listening.
 /// </summary>
 internal sealed class SettingsRig : IAsyncDisposable
@@ -25,7 +25,7 @@ internal sealed class SettingsRig : IAsyncDisposable
         Storage = storage;
     }
 
-    /// <summary>Not started: it holds the console's settings and the log.</summary>
+    /// <summary>Not started: it holds the web UI's settings and the log.</summary>
     public DnsWebService WebService { get; }
 
     public LogManager Log => ((IApiHost)WebService).Log;
@@ -59,7 +59,7 @@ internal sealed class SettingsRig : IAsyncDisposable
 
     /// <summary>Every setting the three hold now, as porter.db would get them.</summary>
     public StoredSettings Capture() =>
-        new(Server.CaptureSettings(), WebService.CaptureConsoleSettings(), Log.CaptureSettings());
+        new(Server.CaptureSettings(), WebService.CaptureWebSettings(), Log.CaptureSettings());
 
     public async ValueTask DisposeAsync()
     {

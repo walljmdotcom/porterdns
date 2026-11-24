@@ -51,7 +51,7 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
         (await AsAdminAsync(HttpMethod.Post, "users", new { username = "ua-made", password = "x" }))
             .Expect(HttpStatusCode.Conflict, "conflict");
 
-        string session = await _web.ConsoleSignInAsync("ua-made", "made-password");
+        string session = await _web.WebSignInAsync("ua-made", "made-password");
         JsonElement listed = Assert.Single(
             Items(await AsAdminAsync(HttpMethod.Get, "users")),
             item => item.GetProperty("username").GetString() == "ua-made"
@@ -77,7 +77,7 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
         Assert.Equal(["Everyone"], Strings(changed.Json.GetProperty("groups")));
         (await AsAdminAsync(HttpMethod.Get, "users/ua-made")).Expect(HttpStatusCode.NotFound, "not-found");
         (await _web.V1Async(HttpMethod.Get, "me", session: session)).Expect(HttpStatusCode.Unauthorized);
-        string renamed = await _web.ConsoleSignInAsync("ua-renamed", "renamed-password");
+        string renamed = await _web.WebSignInAsync("ua-renamed", "renamed-password");
 
         (await AsAdminAsync(HttpMethod.Delete, "users/ua-renamed")).Expect(HttpStatusCode.NoContent);
         (await _web.V1Async(HttpMethod.Get, "me", session: renamed)).Expect(HttpStatusCode.Unauthorized);
@@ -105,7 +105,7 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
         string user = await _web.CreateUserAsync("ua-self-admin");
         (await AsAdminAsync(HttpMethod.Patch, "users/" + user, new { groups = new[] { "Administrators" } }))
             .Expect(HttpStatusCode.OK);
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
 
         (await _web.V1Async(HttpMethod.Delete, "users/" + user, session: session))
             .Expect(HttpStatusCode.Conflict, "conflict");
@@ -123,14 +123,14 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
     public async Task DisablingAUser_EndsTheirSessions_AndTheyCantSignIn()
     {
         string user = await _web.CreateUserAsync("ua-disabled");
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
 
         (await AsAdminAsync(HttpMethod.Patch, "users/" + user, new { disabled = true })).Expect(HttpStatusCode.OK);
 
         (await _web.V1Async(HttpMethod.Get, "me", session: session)).Expect(HttpStatusCode.Unauthorized);
         Assert.DoesNotContain(
             _web.AuthManager.Sessions,
-            s => (s.Type == UserSessionType.Console) && (s.User.Username == user)
+            s => (s.Type == UserSessionType.Web) && (s.User.Username == user)
         );
         (await _web.V1Async(
             HttpMethod.Post,
@@ -144,16 +144,16 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
     public async Task APasswordReset_EndsTheUsersSessions_AndKeepsTheirTokens()
     {
         string user = await _web.CreateUserAsync("ua-reset");
-        string console = await _web.ConsoleSignInAsync(user);
-        (_, string token) = await _web.CreateApiTokenAsync(console, new { dashboard = WebServiceHarness.Flags(true) });
+        string webUi = await _web.WebSignInAsync(user);
+        (_, string token) = await _web.CreateApiTokenAsync(webUi, new { dashboard = WebServiceHarness.Flags(true) });
 
         (await AsAdminAsync(HttpMethod.Patch, "users/" + user, new { password = "reset-password" }))
             .Expect(HttpStatusCode.OK);
 
-        (await _web.V1Async(HttpMethod.Get, "me", session: console)).Expect(HttpStatusCode.Unauthorized);
+        (await _web.V1Async(HttpMethod.Get, "me", session: webUi)).Expect(HttpStatusCode.Unauthorized);
         (await _web.V1WithTokenAsync(HttpMethod.Get, "me", token)).Expect(HttpStatusCode.OK);
         (await _web.V1Async(HttpMethod.Get, "me", session: await _web.AdminSessionAsync())).Expect(HttpStatusCode.OK);
-        await _web.ConsoleSignInAsync(user, "reset-password");
+        await _web.WebSignInAsync(user, "reset-password");
     }
 
     [Fact]
@@ -169,7 +169,7 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
         V1Reply on = await AsAdminAsync(HttpMethod.Patch, "users/" + user, new { totpEnabled = true });
         on.Expect(HttpStatusCode.UnprocessableEntity, "validation-failed");
         Assert.True(on.Json.GetProperty("errors").TryGetProperty("totpEnabled", out _));
-        await _web.ConsoleSignInAsync(user);
+        await _web.WebSignInAsync(user);
     }
 
     [Fact]
@@ -331,7 +331,7 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
         string user = await _web.CreateUserAsync("ua-grant-editor");
         string victim = await _web.CreateUserAsync("ua-grant-victim");
         _web.AuthManager.SetPermission(PermissionSection.Administration, UserNamed(user), PermissionFlag.ViewModify);
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
 
         (await _web.V1Async(HttpMethod.Get, "permissions", session: session)).Expect(HttpStatusCode.OK);
         (await _web.V1Async(HttpMethod.Get, "users", session: session)).Expect(HttpStatusCode.OK);
@@ -373,7 +373,7 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
         _web.AuthManager.SetPermission(PermissionSection.Zones, UserNamed(user), PermissionFlag.ViewModify);
         await ZoneCalls.CreatePrimaryAsync(_web, "ua-granted.test");
         await ZoneCalls.CreatePrimaryAsync(_web, "ua-withheld.test");
-        string session = await _web.ConsoleSignInAsync(user);
+        string session = await _web.WebSignInAsync(user);
         const string Granted = "zones/ua-granted.test/permissions";
 
         V1Reply before = await _web.V1Async(HttpMethod.Get, Granted, session: session);
@@ -409,7 +409,7 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task TheUsersEndpoints_NeedTheAdministrationSection()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("ua-plain"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("ua-plain"));
 
         foreach (string path in (string[])["users", "groups", "permissions", "settings/sign-in"])
             (await _web.V1Async(HttpMethod.Get, path, session: session)).Expect(HttpStatusCode.Forbidden, "forbidden");

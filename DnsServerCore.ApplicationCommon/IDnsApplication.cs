@@ -35,7 +35,7 @@ namespace DnsServerCore.ApplicationCommon
         Task InitializeAsync(IDnsServer dnsServer, string? config);
 
         /// <summary>
-        /// The description about this app to be shown in the Apps section of the DNS web console.
+        /// The description about this app to be shown in the Apps section of the DNS web UI.
         /// </summary>
         string? Description { get; }
     }

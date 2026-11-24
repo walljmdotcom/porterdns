@@ -246,7 +246,7 @@ public sealed class ZoneFileTests : IClassFixture<RunningWebService>
     private async Task<string> TextAsync(string zone)
     {
         using HttpRequestMessage request = new(HttpMethod.Get, "api/v1/zones/" + zone + "/file");
-        request.Headers.Add("Cookie", WebServiceHarness.ConsoleCookie + "=" + await _web.AdminSessionAsync());
+        request.Headers.Add("Cookie", WebServiceHarness.WebCookie + "=" + await _web.AdminSessionAsync());
         using HttpClient http = new() { BaseAddress = _web.BaseAddress };
         using HttpResponseMessage response = await http.SendAsync(request, TestContext.Current.CancellationToken);
         return await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);

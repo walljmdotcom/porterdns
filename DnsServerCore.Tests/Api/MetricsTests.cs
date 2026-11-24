@@ -21,7 +21,7 @@ public sealed class MetricsTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task TheEndpoint_GivesPrometheusText()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("metrics-viewer"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("metrics-viewer"));
         (_, string token) = await _web.CreateApiTokenAsync(session, new { dashboard = WebServiceHarness.Flags(true) });
 
         (string type, string text) = await GetAsync("api/v1/metrics", token);
@@ -44,7 +44,7 @@ public sealed class MetricsTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task Metrics_NeedDashboardView_FromASessionOrAToken()
     {
-        string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("metrics-session"));
+        string session = await _web.WebSignInAsync(await _web.CreateUserAsync("metrics-session"));
         (_, string noDashboard) = await _web.CreateApiTokenAsync(session, new { logs = WebServiceHarness.Flags(true) });
 
         (await _web.V1Async(HttpMethod.Get, "metrics", session: session)).Expect(HttpStatusCode.OK);

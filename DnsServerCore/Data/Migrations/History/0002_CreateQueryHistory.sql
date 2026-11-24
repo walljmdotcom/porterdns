@@ -1,4 +1,4 @@
--- The query log, and the statistics the console charts. Times are Unix milliseconds, in UTC.
+-- The query log, and the statistics the web UI charts. Times are Unix milliseconds, in UTC.
 
 -- There once the buckets hold what the older per-minute statistics held: they were copied in, or there were none.
 CREATE TABLE history_import (

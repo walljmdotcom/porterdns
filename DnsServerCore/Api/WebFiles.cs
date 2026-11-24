@@ -10,20 +10,18 @@ using Microsoft.Extensions.FileProviders;
 namespace DnsServerCore.Api;
 
 /// <summary>
-/// Serves the console from the console folder beside the app, at every path outside /api and /sso. Files under
-/// /assets/ are served as they are, and a missing one is a 404. Any other GET gets index.html, so the console's own
-/// router can read the path. /console/ is the console's former home and redirects to the same page at the root.
-/// Every console response carries the console's security headers.
+/// Serves the web UI from the ui folder beside the app, at every path outside /api and /sso. Files under /assets/
+/// are served as they are, and a missing one is a 404. Any other GET gets index.html, so the web UI's own router can
+/// read the path. Every web UI response carries the web UI's security headers.
 /// </summary>
-internal static class ConsoleFiles
+internal static class WebFiles
 {
-    public const string FolderName = "console";
+    public const string FolderName = "ui";
 
     private const string IndexFile = "index.html";
     private const string AssetsFolder = "assets";
 
     private static readonly PathString AssetsPath = "/" + AssetsFolder;
-    private static readonly PathString FormerRoot = "/console";
     private static readonly PathString[] ServerPaths = ["/api", "/sso"];
 
     /// <param name="frameAncestors">
@@ -43,13 +41,6 @@ internal static class ConsoleFiles
                     (context, next) =>
                     {
                         SetHeaders(context.Response, frameAncestors());
-
-                        if (context.Request.Path.StartsWithSegments(FormerRoot, out PathString rest))
-                        {
-                            context.Response.Redirect(FromFormerRoot(rest) + context.Request.QueryString);
-                            return Task.CompletedTask;
-                        }
-
                         return next(context);
                     }
                 );
@@ -61,7 +52,7 @@ internal static class ConsoleFiles
     }
 
     /// <summary>
-    /// The policy allows nothing the console doesn't load from its own origin, and no inline script or style.
+    /// The policy allows nothing the web UI doesn't load from its own origin, and no inline script or style.
     /// </summary>
     public static string ContentSecurityPolicy(string frameAncestors) =>
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
@@ -79,13 +70,6 @@ internal static class ConsoleFiles
 
         return false;
     }
-
-    /// <summary>
-    /// The root path for what followed /console. Leading slashes and backslashes are dropped, since a Location that
-    /// starts with two of them names another host.
-    /// </summary>
-    private static string FromFormerRoot(PathString rest) =>
-        new PathString("/" + (rest.Value ?? "").TrimStart('/', '\\')).ToUriComponent();
 
     private static IFileProvider OpenFolder(string path) =>
         Directory.Exists(path) ? new PhysicalFileProvider(path) : new NullFileProvider();
@@ -105,7 +89,7 @@ internal static class ConsoleFiles
             headers.XFrameOptions = "DENY";
     }
 
-    /// <summary>Answers a console route with index.html, and anything else that reached here with a 404.</summary>
+    /// <summary>Answers a web UI route with index.html, and anything else that reached here with a 404.</summary>
     private static Task ServeIndexAsync(HttpContext context, IFileProvider files)
     {
         HttpRequest request = context.Request;

@@ -116,7 +116,7 @@ internal sealed record BlockedDomainTotals(
 );
 
 /// <summary>
-/// The query log and the statistics the console charts, in history.db. Each answered query becomes a row, and every
+/// The query log and the statistics the web UI charts, in history.db. Each answered query becomes a row, and every
 /// query is counted in a bucket for its 15 minutes and device. The DNS server's statistics thread reports queries
 /// here, memory holds them for a moment, and a timer writes them in one transaction, so no query waits on the disk.
 /// </summary>
@@ -447,7 +447,7 @@ internal sealed class QueryHistory : IAsyncDisposable
     }
 
     /// <summary>
-    /// How many queries the filter matches, by result. The filter's own result is left out, so the console can show
+    /// How many queries the filter matches, by result. The filter's own result is left out, so the web UI can show
     /// every result's count beside the one picked. Reads every row in the time range.
     /// </summary>
     public async Task<Dictionary<QueryResult, long>> CountsAsync(

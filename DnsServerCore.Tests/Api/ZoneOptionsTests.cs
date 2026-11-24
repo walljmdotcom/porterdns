@@ -41,7 +41,7 @@ public sealed class ZoneOptionsTests : IClassFixture<RunningWebService>
         await CreatePrimaryAsync(_web, "options-defaults.test");
         await _web.CreateUserAsync("options-viewer");
         GrantZone(_web, "options-defaults.test", "options-viewer", PermissionFlag.View);
-        string session = await _web.ConsoleSignInAsync("options-viewer");
+        string session = await _web.WebSignInAsync("options-viewer");
 
         V1Reply reply = await _web.V1Async(HttpMethod.Get, "zones/options-defaults.test/options", session: session);
 

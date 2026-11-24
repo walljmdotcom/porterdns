@@ -159,7 +159,7 @@ internal static class BackupZip
 /// /api/v1/backup: a zip of the parts picked, and a restore from one. Every call needs settings: delete, and each
 /// part its own section's flag besides. A restore checks the file and stages it, and the whole service then restarts
 /// onto it, so nothing is replaced while the server is using it. Restoring porter.db replaces every user and
-/// session, which a token can't do, so it needs a console session.
+/// session, which a token can't do, so it needs a web UI session.
 /// </summary>
 internal sealed class BackupEndpoints
 {
@@ -229,7 +229,7 @@ internal sealed class BackupEndpoints
         return TypedResults.File(zip, "application/zip", name);
     }
 
-    /// <summary>The parts an uploaded backup holds, so the console can offer them for a restore.</summary>
+    /// <summary>The parts an uploaded backup holds, so the web UI can offer them for a restore.</summary>
     private async Task<IResult> InspectAsync(HttpContext context, CancellationToken cancellationToken)
     {
         IFormCollection form = await ZipUpload.ReadFormAsync(context, UploadLimits, cancellationToken);
@@ -336,7 +336,7 @@ internal sealed class BackupEndpoints
             return ApiProblem.Forbidden(section, flag);
         }
 
-        return restoring && parts.HasFlag(BackupParts.Porter) && (caller.Type != UserSessionType.Console)
+        return restoring && parts.HasFlag(BackupParts.Porter) && (caller.Type != UserSessionType.Web)
             ? ApiProblem.SessionRequired()
             : null;
     }

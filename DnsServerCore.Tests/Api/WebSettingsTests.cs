@@ -13,17 +13,17 @@ using Xunit;
 namespace DnsServerCore.Tests.Api;
 
 /// <summary>
-/// /api/v1/settings/console: where the console listens and how it serves HTTPS. These tests leave the console's
-/// address alone; <see cref="FormerAddressTests"/> moves it. No test turns HTTPS on, since that would load or make a
+/// /api/v1/settings/ui: where the web UI listens and how it serves HTTPS. These tests leave the web UI's address
+/// alone; <see cref="FormerAddressTests"/> moves it. No test turns HTTPS on, since that would load or make a
 /// certificate with a private key.
 /// </summary>
-public sealed class ConsoleSettingsTests : IClassFixture<RunningWebService>
+public sealed class WebSettingsTests : IClassFixture<RunningWebService>
 {
-    private const string Section = "console";
+    private const string Section = "ui";
 
     private readonly WebServiceHarness _web;
 
-    public ConsoleSettingsTests(RunningWebService running)
+    public WebSettingsTests(RunningWebService running)
     {
         _web = running.Harness;
     }
@@ -114,8 +114,8 @@ public sealed class ConsoleSettingsTests : IClassFixture<RunningWebService>
         { "httpsPort", 70000 },
         { "https", null },
         { "certificate", "sameAsDns" },
-        { "certificatePath", "console.pem" },
-        { "certificatePath", "no-such-folder/console.pfx" },
+        { "certificatePath", "ui.pem" },
+        { "certificatePath", "no-such-folder/ui.pfx" },
         { "certificatePassword", new string('x', 256) },
         { "trustedProxies", new[] { "nope" } },
         { "realIpHeader", "X Real IP" },

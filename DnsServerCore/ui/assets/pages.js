@@ -1,4 +1,4 @@
-// The console's pages, in rail order. `path` is the path's first segment, `key` the letter after G that
+// The web UI's pages, in rail order. `path` is the path's first segment, `key` the letter after G that
 // opens the page, and `sections` the permission sections whose view flag shows it; an empty list needs only a
 // session. `render(main, { page, route, me })`, when a page has one, draws it into the main area on every change of
 // URL; a page without one shows a placeholder. `commands(me)`, when present, returns the page's own command palette
