@@ -26,7 +26,9 @@ Work in progress, and not in production yet. [PLAN.md](PLAN.md) has the decision
 
 Built so far: the `/api/v1` API for sign-in, users and permissions, tokens, metrics, zones and records, DNSSEC, DHCP, devices, blocking, the query log, statistics, lookup, and settings, and the console's Overview, Queries, Users, System, Look up, Settings, Zones, Clients, DHCP, and Blocking pages. Blocking and the query log run in the core: blocking's lists, groups, and rules are imported once from upstream's files, and every query is kept in `history.db` with what blocked it.
 
-Still to come: per-forwarder settings, and then deleting the old API, the old console, and the DNS app system. Until that last step the old console and API still run beside the new ones.
+Forwarders each have their own protocol and a health check, and forwarding rules, rebinding protection, and made-up PTR answers, which upstream had as apps, are in the core.
+
+Still to come: deleting the old API, the old console, and the DNS app system. Until that last step the old console and API still run beside the new ones.
 
 ## Build and run
 
