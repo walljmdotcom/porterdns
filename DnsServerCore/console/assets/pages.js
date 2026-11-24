@@ -4,6 +4,7 @@
 // URL; a page without one shows a placeholder. `commands(me)`, when present, returns the page's own command palette
 // items.
 
+import { blockingCommands, renderBlocking } from "./blocking.js";
 import { clientsCommands, renderClients } from "./clients.js";
 import { dhcpCommands, renderDhcp } from "./dhcp.js";
 import { lookupCommands, renderLookup } from "./lookup.js";
@@ -34,6 +35,7 @@ export const pages = [
     {
         id: "blocking", path: "blocking", label: "Blocking", key: "b", sections: ["blocking"],
         title: "Blocking", blurb: "Block lists, the devices they apply to, and your own allowed and blocked domains. Changes take effect on the next query.",
+        render: renderBlocking, commands: blockingCommands,
     },
     {
         id: "zones", path: "zones", label: "Zones", key: "z", sections: ["zones"],

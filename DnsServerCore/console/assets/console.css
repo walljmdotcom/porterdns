@@ -1448,3 +1448,126 @@ details.more .more-body { display: grid; gap: 16px; }
 .plain-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 
 @media (max-width: 1000px) { .split { grid-template-columns: 1fr; } }
+
+/* Blocking page and the top bar's pause control */
+
+a.gate-state { text-decoration: none; color: inherit; }
+
+.subnav { margin-bottom: 18px; }
+
+.tester { padding: 18px 20px; margin-bottom: 28px; }
+
+.tester form { display: flex; gap: 10px; }
+
+.tester .input { flex: 1; font-size: 16px; padding: 10px 14px; }
+
+.verdicts { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-top: 14px; }
+
+.verdicts:empty { display: none; }
+
+.verdict { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+
+.verdict.blocked { border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); background: var(--bad-wash); }
+
+.verdict.allowed { background: var(--good-wash); border-color: transparent; }
+
+.verdict .who { font-weight: 650; display: flex; align-items: center; gap: 8px; }
+
+.verdict .who .chip { margin-left: auto; }
+
+.verdict p { margin: 6px 0 0; color: var(--ink-2); font-size: 13px; }
+
+.verdict .devices { margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+
+.rule {
+    font-family: var(--mono); font-size: 12.5px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+    padding: 1px 6px;
+    overflow-wrap: anywhere;
+}
+
+.bad-text { color: var(--bad); font-weight: 600; }
+
+.block-section { margin-bottom: 34px; scroll-margin-top: 80px; }
+
+.block-section > .section-title { font-size: 19px; margin-bottom: 4px; }
+
+.block-section > .lede { color: var(--ink-2); margin: 0 0 14px; max-width: 76ch; }
+
+.lists td .url {
+    color: var(--muted); font-size: 12.5px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    max-width: 46ch; display: block;
+}
+
+.lists tr.off td:not(:first-child) { opacity: .5; }
+
+.lists .name { font-weight: 600; }
+
+.add-form { display: grid; grid-template-columns: 2fr 2fr 1fr auto; gap: 10px; align-items: start; margin-top: 14px; }
+
+.add-form > .btn { margin-top: 25px; }
+
+.inline-form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+
+.inline-form .input { flex: 1; min-width: 180px; }
+
+.inline-form select.input { flex: 0 1 auto; }
+
+.list-matrix th.g, .list-matrix td.c { text-align: center; }
+
+.list-matrix th[scope="row"] { font-weight: 600; text-align: left; }
+
+.list-matrix input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--primary); cursor: pointer; }
+
+.list-matrix .gdev { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+
+.list-matrix th.g .btn { margin-top: 4px; }
+
+.rules { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+
+.rules .panel { overflow: hidden; }
+
+.rules header { padding: 16px 18px 12px; }
+
+.rules header h3 { margin: 0 0 10px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+
+.rules form { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.rules form .input { flex: 1; min-width: 140px; }
+
+.rules form select.input { flex: 0 1 auto; }
+
+.swatch.allow { background: var(--good); }
+
+.swatch.block { background: var(--bad); }
+
+.rule-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); max-height: 330px; overflow: auto; }
+
+.rule-list li { display: flex; align-items: center; gap: 10px; padding: 9px 18px; border-bottom: 1px solid var(--line); }
+
+.rule-list li:last-child { border-bottom: 0; }
+
+.rule-list li .scope { font-size: 12px; color: var(--muted); margin-right: auto; }
+
+.rule-tools { margin: 12px 0 18px; }
+
+.answers { display: grid; gap: 16px; }
+
+.answers fieldset { border: 0; padding: 0; margin: 0; }
+
+.answers legend { font-weight: 600; font-size: 13px; padding: 0; margin-bottom: 6px; }
+
+.err:empty { display: none; }
+
+@media (max-width: 1000px) {
+    .rules { grid-template-columns: 1fr; }
+    .add-form { grid-template-columns: 1fr; }
+    .add-form > .btn { margin-top: 0; }
+}
+
+.answers .err, .tester .err { color: var(--bad); font-size: 13px; margin: 0; }
+
+.device-blocking { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+.device-blocking select.input { width: auto; }

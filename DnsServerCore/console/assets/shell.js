@@ -4,6 +4,7 @@
 import { api, ApiError, apiUrl, lastActivity } from "./api.js";
 import { openPasswordSheet, openTotpSheet } from "./account.js";
 import { brandMark, esc, svg } from "./dom.js";
+import { setupGate } from "./gate.js";
 import { canSee, pageAt, pages, pageUrl } from "./pages.js";
 import { createPalette } from "./palette.js";
 import { LOGIN, isConsolePath, navigate, onNavigate, parseRoute } from "./router.js";
@@ -33,6 +34,7 @@ export function startShell(root, me) {
                         ${svg("search", 16)}<span class="hide-narrow">Find a page or an action</span><span class="show-narrow">Search</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd>
                     </button>
                     <div class="topbar-right">
+                        <div id="gate-slot"></div>
                         <button class="icon-btn" type="button" id="theme"></button>
                         <div class="user">
                             <button class="avatar" type="button" id="user-button" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu" aria-label="Account: ${esc(me.displayName || me.username)}">${esc(initials(me))}</button>
@@ -84,7 +86,8 @@ export function startShell(root, me) {
     onNavigate(render);
     render();
 
-    connectEvents();
+    const updateGate = setupGate(root.querySelector("#gate-slot"), me, wireMenu);
+    connectEvents(updateGate);
     watchIdle(me.idleTimeoutSeconds);
     showServer(root.querySelector("#rail-foot"));
 }
@@ -301,9 +304,19 @@ async function signOut() {
  * Shows the server's notices as toasts. The browser reconnects a dropped stream on its own; a stream it gave up on
  * means the server refused it, so /me finds out whether the session ended, which sends the tab to sign-in.
  */
-function connectEvents(delayMs = 0) {
+function connectEvents(onPause, delayMs = 0) {
     setTimeout(() => {
-        const source = new EventSource(apiUrl("/events?topics=notices"));
+        // The pause topic needs blocking: view, which is also what gives the shell something to show it in.
+        const source = new EventSource(apiUrl("/events?topics=" + (onPause ? "notices,pause" : "notices")));
+        if (onPause) {
+            source.addEventListener("pause", event => {
+                try {
+                    onPause(JSON.parse(event.data));
+                } catch {
+                    // A body that isn't JSON changes nothing.
+                }
+            });
+        }
         source.addEventListener("notice", event => {
             let notice;
             try {
@@ -321,10 +334,10 @@ function connectEvents(delayMs = 0) {
             if (source.readyState !== EventSource.CLOSED) return;
             try {
                 await api.get("/me");
-                connectEvents(Math.min(Math.max(delayMs * 2, 5000), 60000));
+                connectEvents(onPause, Math.min(Math.max(delayMs * 2, 5000), 60000));
             } catch {
                 // A 401 has already sent the tab to sign-in; anything else gets another try later.
-                connectEvents(60000);
+                connectEvents(onPause, 60000);
             }
         });
     }, delayMs);

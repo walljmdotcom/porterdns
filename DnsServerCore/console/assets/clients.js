@@ -172,7 +172,44 @@ async function showDevice(v, id) {
         return;
     }
     if (gen !== v.gen) return;
+
+    // The groups name the device's own. Without blocking: view the page shows no blocking controls.
+    if (v.groups === undefined) {
+        v.groups = null;
+        if (v.me.permissions.blocking?.view === true) {
+            try {
+                v.groups = (await api.get("/blocking/groups")).items;
+            } catch (error) {
+                if (!(error instanceof ApiError)) throw error;
+            }
+            if (gen !== v.gen) return;
+        }
+    }
+
     drawDevice(v, device);
+}
+
+/** The device's blocking group and its own pause, for a user who may view blocking. */
+function blockingHtml(v, device) {
+    if (!v.groups) return "";
+    const change = v.me.permissions.blocking?.modify === true;
+    const paused = device.pausedUntil !== null;
+    const until = paused ? new Date(device.pausedUntil).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "";
+
+    return `
+        <section class="panel panel-pad"><h2 class="section-title">Blocking</h2>
+            <div class="device-blocking">
+                <label for="device-group">Group</label>
+                <select class="input" id="device-group" ${change ? "" : "disabled"}>${v.groups.map(g => `<option value="${Number(g.id)}" ${g.id === device.groupId ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select>
+            </div>
+            <p class="muted">The group decides which block lists apply to this device.</p>
+            <div class="device-blocking">${paused
+                ? `<span>Blocking is paused for this device until ${esc(until)}.</span>${change ? `<button class="btn" type="button" id="device-resume">Resume</button>` : ""}`
+                : change
+                    ? `<label for="device-pause">Pause blocking for this device</label><select class="input" id="device-pause"><option value="">Choose how long…</option><option value="15">15 minutes</option><option value="60">1 hour</option><option value="240">4 hours</option></select>`
+                    : `<span class="muted">Blocking isn't paused for this device.</span>`}
+            </div>
+        </section>`;
 }
 
 function drawDevice(v, device) {
@@ -222,9 +259,42 @@ function drawDevice(v, device) {
                 ${device.addresses.length ? `<ul class="plain-list">${device.addresses.map(a => `<li class="mono">${esc(a)}</li>`).join("")}</ul>` : `<p class="muted">None yet.</p>`}
                 <p class="muted">Last seen ${esc(formatAgo(device.lastSeenAt))}.</p>
             </section>
+            ${blockingHtml(v, device)}
         </div>`;
 
     const redraw = () => showDevice(v, device.id);
+    const path = "/devices/" + encodeURIComponent(device.id);
+
+    v.root.querySelector("#device-group")?.addEventListener("change", async event => {
+        const groupId = Number(event.target.value);
+        const before = device.groupId;
+        try {
+            const moved = await api.patch(path, { groupId });
+            const name = v.groups.find(g => g.id === groupId)?.name ?? "the group";
+            undoToast(`Moved to ${name}.`, () => api.patch(path, { groupId: before }), redraw);
+            drawDevice(v, moved);
+        } catch (error) {
+            fail(error);
+            redraw();
+        }
+    });
+    v.root.querySelector("#device-pause")?.addEventListener("change", async event => {
+        if (!event.target.value) return;
+        try {
+            drawDevice(v, await api.put(path + "/pause", { minutes: Number(event.target.value) }));
+        } catch (error) {
+            fail(error);
+            redraw();
+        }
+    });
+    v.root.querySelector("#device-resume")?.addEventListener("click", async () => {
+        try {
+            drawDevice(v, await api.delete(path + "/pause"));
+        } catch (error) {
+            fail(error);
+            redraw();
+        }
+    });
     const input = v.root.querySelector("#device-name");
 
     const saveName = async name => {
