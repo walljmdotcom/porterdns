@@ -50,6 +50,8 @@ DHCP scopes are kept in `porter.db` too, not in the files under `scopes/`. A fix
 
 Statistics are kept in `history.db`, not in the files under `stats/`. A fix to how upstream reads a stat file goes into the stat file reader (the `BinaryReader` constructors of `HourlyStats` and `StatCounter` in `DnsServerCore/Dns/StatsManager.cs`), which still reads the files once at import and from backups. A fix to how upstream saves or loads statistics, or to what a counter holds, goes into `DnsServerCore/Dns/StatsManager.Storage.cs` and the `stat_*` tables, with a new migration when the schema changes. A fix to how queries are counted ports as any other server fix.
 
+Blocking is Porter's own code in `DnsServerCore/Blocking/`, with its lists, groups, and rules in `porter.db`. Nothing of upstream's built-in blocking (`AllowedZoneManager`, `BlockedZoneManager`, `BlockListZoneManager`) or of AdvancedBlockingApp is loaded for it, so no upstream fix to either applies as written. Read what the fix closes and port it by hand: a list download or URL fix into `BlockingManager`'s download, a list parsing fix into `BlockingNames.cs` and `ParsedBlockList.cs`, a matching or precedence fix into `BlockingSnapshot.cs`, and a fix to how a blocked query is answered into `DnsServerCore/Dns/DnsServer.Blocking.cs`. A fix to how upstream reads `allowed.config`, `blocked.config`, `blocklist.config`, or the app's config goes into the one-time import, `BlockingImport.cs`.
+
 **TechnitiumLibrary.** The vendored copy is kept close to upstream, so a library fix usually applies as its own commit's diff:
 
 ```

@@ -24,9 +24,9 @@ PorterDNS is a personal hard fork of [Technitium DNS Server](https://github.com/
 
 Work in progress, and not in production yet. [PLAN.md](PLAN.md) has the decisions and the phases still to do.
 
-Built so far: the `/api/v1` API for sign-in, users and permissions, tokens, metrics, zones and records, DNSSEC, DHCP, devices, lookup, and settings, and the console's Users, System, Look up, Settings, Zones, Clients, and DHCP pages.
+Built so far: the `/api/v1` API for sign-in, users and permissions, tokens, metrics, zones and records, DNSSEC, DHCP, devices, blocking, lookup, and settings, and the console's Users, System, Look up, Settings, Zones, Clients, DHCP, and Blocking pages. Blocking runs in the core, with its lists, groups, and rules imported once from upstream's files.
 
-Still to come: blocking and query logging in the core (they are DNS apps today), per-forwarder settings, and then deleting the old API, the old console, and the DNS app system. Until that last step the old console and API still run beside the new ones.
+Still to come: query logging in the core (it is a DNS app today), per-forwarder settings, and then deleting the old API, the old console, and the DNS app system. Until that last step the old console and API still run beside the new ones.
 
 ## Build and run
 
