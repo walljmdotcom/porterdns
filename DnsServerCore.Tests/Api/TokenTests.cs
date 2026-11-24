@@ -212,29 +212,6 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
         (await _web.V1Async(HttpMethod.Get, "metrics", session: secret)).Expect(HttpStatusCode.Unauthorized);
     }
 
-    /// <summary>Old-API tokens stay on the old API, and /api/v1 tokens and their stored hashes stay off it.</summary>
-    [Fact]
-    public async Task OldAndNewTokens_DontStandInForEachOther()
-    {
-        string user = await _web.CreateUserAsync("tok-crossing");
-        string session = await _web.ConsoleSignInAsync(user);
-        (_, string secret) = await _web.CreateApiTokenAsync(session, DashboardView);
-        string oldToken = (await _web.CallAsync(
-            "/api/user/createToken",
-            null,
-            ("user", user),
-            ("pass", WebServiceHarness.UserPassword),
-            ("tokenName", "old-script")
-        )).EnsureOk().Token;
-
-        Assert.Equal("invalid-token", (await _web.CallAsync("/api/user/session/get", secret)).Status);
-        string stored = StoredTokenOf(user).Token;
-        Assert.Equal("invalid-token", (await _web.CallAsync("/api/user/session/get", stored)).Status);
-        (await _web.CallAsync("/api/user/session/get", oldToken)).EnsureOk();
-        (await UseAsync(oldToken, "metrics")).Expect(HttpStatusCode.Unauthorized);
-        (await UseAsync(secret, "metrics")).Expect(HttpStatusCode.OK);
-    }
-
     [Fact]
     public async Task WithACookieAndAToken_TheTokenWins()
     {
@@ -355,6 +332,23 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
         (await _web.V1Async(HttpMethod.Delete, "sessions/" + id, session: admin)).Expect(HttpStatusCode.NoContent);
         (await _web.V1Async(HttpMethod.Get, "me", session: session)).Expect(HttpStatusCode.Unauthorized);
         (await _web.V1Async(HttpMethod.Get, "me", session: admin)).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Sessions_AUserMaySignOutTheirOtherSession()
+    {
+        string user = await _web.CreateUserAsync("ses-own-other");
+        string current = await _web.ConsoleSignInAsync(user);
+        string other = await _web.ConsoleSignInAsync(user);
+
+        JsonElement[] own = Items(await _web.V1Async(HttpMethod.Get, "sessions", session: current));
+        JsonElement listed = Assert.Single(own, static item => !item.GetProperty("current").GetBoolean());
+        string id = listed.GetProperty("id").GetString() ?? "";
+
+        (await _web.V1Async(HttpMethod.Delete, "sessions/" + id, session: current)).Expect(HttpStatusCode.NoContent);
+
+        (await _web.V1Async(HttpMethod.Get, "me", session: other)).Expect(HttpStatusCode.Unauthorized);
+        (await _web.V1Async(HttpMethod.Get, "me", session: current)).Expect(HttpStatusCode.OK);
     }
 
     private Task<V1Reply> UseAsync(string token, string path) => _web.V1WithTokenAsync(HttpMethod.Get, path, token);

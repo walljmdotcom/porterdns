@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,22 +10,22 @@ using System.Threading.Tasks;
 namespace DnsPerf;
 
 /// <summary>
-/// Reads the server's cache entry count once a second from the web console's dashboard stats, the
-/// same number the console shows, and keeps the highest.
+/// Reads the server's cache entry count once a second from the API's cache listing, the same number the console
+/// shows, and keeps the highest.
 /// </summary>
 internal sealed class CacheEntrySampler : IAsyncDisposable
 {
+    private const string CachePath = "/api/v1/cache?limit=1";
+
     private readonly HttpClient _http;
-    private readonly string _statsPath;
     private readonly bool _print;
     private readonly CancellationTokenSource _stop = new();
     private Task _loop = Task.CompletedTask;
     private long _max;
 
-    private CacheEntrySampler(HttpClient http, string token, bool print)
+    private CacheEntrySampler(HttpClient http, bool print)
     {
         _http = http;
-        _statsPath = "/api/dashboard/stats/get?type=LastHour&token=" + Uri.EscapeDataString(token);
         _print = print;
     }
 
@@ -38,19 +39,32 @@ internal sealed class CacheEntrySampler : IAsyncDisposable
         CancellationToken cancellationToken
     )
     {
+        string origin = $"http://127.0.0.1:{webPort}";
+
+        // The client's own cookie container keeps the session cookie the sign-in sets.
         HttpClient http = new()
         {
-            BaseAddress = new Uri($"http://127.0.0.1:{webPort}"),
+            BaseAddress = new Uri(origin),
             Timeout = TimeSpan.FromSeconds(10),
         };
         try
         {
-            string path = "/api/user/login?user=admin&pass=" + Uri.EscapeDataString(password);
-            using JsonDocument login = await GetJsonAsync(http, path, cancellationToken);
-            string token = login.RootElement.GetProperty("token").GetString()
-                ?? throw new InvalidOperationException("The login reply held no token.");
+            using HttpRequestMessage request = new(HttpMethod.Post, "/api/v1/auth/local")
+            {
+                Content = JsonContent.Create(new { username = "admin", password }),
+            };
 
-            return new CacheEntrySampler(http, token, print);
+            // The API refuses a cookie-authenticated write whose Origin isn't the console's own.
+            request.Headers.Add("Origin", origin);
+
+            using HttpResponseMessage response = await http.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                string reply = await response.Content.ReadAsStringAsync(cancellationToken);
+                throw new InvalidOperationException($"The sign-in was refused ({(int)response.StatusCode}): {reply}");
+            }
+
+            return new CacheEntrySampler(http, print);
         }
         catch
         {
@@ -61,8 +75,11 @@ internal sealed class CacheEntrySampler : IAsyncDisposable
 
     public async Task<long> ReadAsync(CancellationToken cancellationToken)
     {
-        using JsonDocument stats = await GetJsonAsync(_http, _statsPath, cancellationToken);
-        return stats.RootElement.GetProperty("response").GetProperty("stats").GetProperty("cachedEntries").GetInt64();
+        using HttpResponseMessage response = await _http.GetAsync(CachePath, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using Stream body = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using JsonDocument page = await JsonDocument.ParseAsync(body, cancellationToken: cancellationToken);
+        return page.RootElement.GetProperty("totalEntries").GetInt64();
     }
 
     /// <summary>Samples once a second until <see cref="StopAsync"/>.</summary>
@@ -110,25 +127,5 @@ internal sealed class CacheEntrySampler : IAsyncDisposable
                 Report.Line($"cache entries: read failed: {ex.Message}");
             }
         }
-    }
-
-    private static async Task<JsonDocument> GetJsonAsync(
-        HttpClient http,
-        string path,
-        CancellationToken cancellationToken
-    )
-    {
-        using HttpResponseMessage response = await http.GetAsync(path, cancellationToken);
-        response.EnsureSuccessStatusCode();
-        await using Stream body = await response.Content.ReadAsStreamAsync(cancellationToken);
-        JsonDocument document = await JsonDocument.ParseAsync(body, cancellationToken: cancellationToken);
-        if (document.RootElement.GetProperty("status").GetString() != "ok")
-        {
-            string reply = document.RootElement.GetRawText();
-            document.Dispose();
-            throw new InvalidOperationException("The web console refused " + path.Split('?')[0] + ": " + reply);
-        }
-
-        return document;
     }
 }

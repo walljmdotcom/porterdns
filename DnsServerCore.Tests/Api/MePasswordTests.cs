@@ -30,14 +30,7 @@ public sealed class MePasswordTests : IClassFixture<RunningWebService>
         string user = await _web.CreateUserAsync("me-pw-change");
         string session = await _web.ConsoleSignInAsync(user);
         string otherConsole = await _web.ConsoleSignInAsync(user);
-        string oldApi = await _web.SignInAsync(user);
-        string token = (await _web.CallAsync(
-            "/api/user/createToken",
-            null,
-            ("user", user),
-            ("pass", WebServiceHarness.UserPassword),
-            ("tokenName", "me-pw-script")
-        )).EnsureOk().Token;
+        (_, string token) = await _web.CreateApiTokenAsync(session, new { dashboard = WebServiceHarness.Flags(true) });
         string bystander = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("me-pw-bystander"));
 
         V1Reply change = await ChangeAsync(session, WebServiceHarness.UserPassword, NewPassword);
@@ -45,8 +38,7 @@ public sealed class MePasswordTests : IClassFixture<RunningWebService>
         change.Expect(HttpStatusCode.NoContent);
         (await _web.V1Async(HttpMethod.Get, "me", session: session)).Expect(HttpStatusCode.OK);
         (await _web.V1Async(HttpMethod.Get, "me", session: otherConsole)).Expect(HttpStatusCode.Unauthorized);
-        Assert.Equal("invalid-token", (await _web.CallAsync("/api/user/session/get", oldApi)).Status);
-        (await _web.CallAsync("/api/user/session/get", token)).EnsureOk();
+        (await _web.V1WithTokenAsync(HttpMethod.Get, "me", token)).Expect(HttpStatusCode.OK);
         (await _web.V1Async(HttpMethod.Get, "me", session: bystander)).Expect(HttpStatusCode.OK);
         await _web.ConsoleSignInAsync(user, NewPassword);
         (await SignInAsync(user, WebServiceHarness.UserPassword, Client(1)))
@@ -73,7 +65,7 @@ public sealed class MePasswordTests : IClassFixture<RunningWebService>
     public async Task WithTwoFactor_TheCurrentPasswordIsEnough()
     {
         string user = await _web.CreateUserAsync("me-pw-totp");
-        string secret = await _web.EnableTwoFactorAsync(user);
+        string secret = _web.EnableTwoFactor(user);
         string session = await _web.ConsoleSignInAsync(user, totp: Totp.Step(secret, 0));
 
         (await ChangeAsync(session, WebServiceHarness.UserPassword, NewPassword)).Expect(HttpStatusCode.NoContent);
@@ -95,14 +87,8 @@ public sealed class MePasswordTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task AKeycloakUser_HasNoPasswordToChange()
     {
-        (await _web.CallAsync(
-            "/api/admin/sso/set",
-            await _web.AdminTokenAsync(),
-            ("ssoAllowSignup", "true"),
-            ("ssoAllowSignupOnlyForMappedUsers", "false")
-        )).EnsureOk();
-        SsoOutcome sso = await _web.FinishConsoleSsoLoginAsync(
-            "/console/",
+        _web.ConfigureSso(allowSignup: true, onlyMappedUsers: false);
+        SsoOutcome sso = await _web.FinishSsoLoginAsync(
             new Claim("sub", "sub-me-pw-sso"),
             new Claim("email", "me-pw-sso@example.test")
         );

@@ -7,9 +7,8 @@ using Microsoft.AspNetCore.Http;
 namespace DnsServerCore.Api;
 
 /// <summary>
-/// Single sign-on for the new console. The OIDC handler and its /sso/callback path are shared with the old console;
-/// a sign-in started from /api/v1 carries its return path in the protected state, and that marks it as the new
-/// console's.
+/// Single sign-on for the console. A sign-in started from /api/v1 carries the console path to return to in the
+/// OIDC handler's protected state, and comes back through the handler's /sso/callback path.
 /// </summary>
 internal static class ConsoleSso
 {
@@ -17,12 +16,10 @@ internal static class ConsoleSso
 
     private const string ReturnItem = "porter.consoleReturn";
 
-    private static readonly object ReturnPathKey = new();
-
     public static void SetReturnPath(AuthenticationProperties properties, string returnPath) =>
         properties.Items[ReturnItem] = returnPath;
 
-    /// <summary>The console path a sign-in returns to, or null for a sign-in the old console started.</summary>
+    /// <summary>The console path a sign-in returns to, or null when the sign-in carries none.</summary>
     public static string? ReturnPathOf(AuthenticationProperties? properties) =>
         (properties is not null) && properties.Items.TryGetValue(ReturnItem, out string? returnPath)
         && IsConsolePath(returnPath)
@@ -30,20 +27,10 @@ internal static class ConsoleSso
             : null;
 
     /// <summary>
-    /// Keeps a callback's console return path for the rest of the request, since the authentication-failed event
-    /// gets no properties of its own.
+    /// Where a failed sign-in sends the browser: the console's first page, whatever page it came from, with the
+    /// message in the fragment.
     /// </summary>
-    public static void RememberReturnPath(HttpContext context, AuthenticationProperties? properties)
-    {
-        if (ReturnPathOf(properties) is string returnPath)
-            context.Items[ReturnPathKey] = returnPath;
-    }
-
-    public static string? RememberedReturnPath(HttpContext context) => context.Items[ReturnPathKey] as string;
-
-    /// <summary>Where a failed sign-in sends the browser, with the message in the fragment.</summary>
-    public static string ErrorLocation(string? consoleReturnPath, string message) =>
-        (consoleReturnPath is null ? "/" : ConsoleRoot) + "#error=" + Uri.EscapeDataString(message);
+    public static string ErrorLocation(string message) => ConsoleRoot + "#error=" + Uri.EscapeDataString(message);
 
     /// <summary>
     /// A same-origin path under /console/, with no scheme, host, backslash, or dot segment that could lead the

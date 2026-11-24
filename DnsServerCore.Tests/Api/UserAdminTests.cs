@@ -13,8 +13,8 @@ using Xunit;
 namespace DnsServerCore.Tests.Api;
 
 /// <summary>
-/// Users, groups, and grants through /api/v1, which keep the rules the old API enforces: built-in groups stay,
-/// administrators can't lock themselves out, and Keycloak and the group map own what they manage.
+/// Users, groups, and grants through /api/v1: built-in groups stay, administrators can't lock themselves out, and
+/// Keycloak and the group map own what they manage.
 /// </summary>
 public sealed class UserAdminTests : IClassFixture<RunningWebService>
 {
@@ -103,7 +103,8 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
     public async Task AnAdmin_CantDeleteOrDisableTheirOwnAccount_OrLeaveAdministrators()
     {
         string user = await _web.CreateUserAsync("ua-self-admin");
-        (await _web.SetUserAsync(user, ("memberOfGroups", "Administrators"))).EnsureOk();
+        (await AsAdminAsync(HttpMethod.Patch, "users/" + user, new { groups = new[] { "Administrators" } }))
+            .Expect(HttpStatusCode.OK);
         string session = await _web.ConsoleSignInAsync(user);
 
         (await _web.V1Async(HttpMethod.Delete, "users/" + user, session: session))
@@ -144,22 +145,12 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
     {
         string user = await _web.CreateUserAsync("ua-reset");
         string console = await _web.ConsoleSignInAsync(user);
-        string oldSession = await _web.SignInAsync(user);
-        string oldToken = (await _web.CallAsync(
-            "/api/user/createToken",
-            null,
-            ("user", user),
-            ("pass", WebServiceHarness.UserPassword),
-            ("tokenName", "ua-reset-script")
-        )).EnsureOk().Token;
         (_, string token) = await _web.CreateApiTokenAsync(console, new { dashboard = WebServiceHarness.Flags(true) });
 
         (await AsAdminAsync(HttpMethod.Patch, "users/" + user, new { password = "reset-password" }))
             .Expect(HttpStatusCode.OK);
 
         (await _web.V1Async(HttpMethod.Get, "me", session: console)).Expect(HttpStatusCode.Unauthorized);
-        Assert.Equal("invalid-token", (await _web.CallAsync("/api/user/session/get", oldSession)).Status);
-        (await _web.CallAsync("/api/user/session/get", oldToken)).EnsureOk();
         (await _web.V1WithTokenAsync(HttpMethod.Get, "me", token)).Expect(HttpStatusCode.OK);
         (await _web.V1Async(HttpMethod.Get, "me", session: await _web.AdminSessionAsync())).Expect(HttpStatusCode.OK);
         await _web.ConsoleSignInAsync(user, "reset-password");
@@ -169,7 +160,7 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
     public async Task TwoFactor_CanOnlyBeTurnedOffByAnAdmin()
     {
         string user = await _web.CreateUserAsync("ua-totp");
-        await _web.EnableTwoFactorAsync(user);
+        _web.EnableTwoFactor(user);
 
         (await AsAdminAsync(HttpMethod.Patch, "users/" + user, new { totpEnabled = true })).Expect(HttpStatusCode.OK);
         V1Reply off = await AsAdminAsync(HttpMethod.Patch, "users/" + user, new { totpEnabled = false });
@@ -184,13 +175,7 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task KeycloakOwnsAKeycloakUsersNamePasswordAndMappedGroups()
     {
-        (await _web.CallAsync(
-            "/api/admin/sso/set",
-            await _web.AdminTokenAsync(),
-            ("ssoAllowSignup", "true"),
-            ("ssoAllowSignupOnlyForMappedUsers", "false"),
-            ("ssoGroupMap", "porter-admins|Administrators")
-        )).EnsureOk();
+        _web.ConfigureSso(allowSignup: true, onlyMappedUsers: false, ("porter-admins", "Administrators"));
         SsoOutcome sso = await _web.FinishSsoLoginAsync(
             new Claim("sub", "sub-ua-sso"),
             new Claim("email", "ua-sso@example.test"),
@@ -219,7 +204,7 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
         }
         finally
         {
-            (await _web.CallAsync("/api/admin/sso/set", await _web.AdminTokenAsync(), ("ssoGroupMap", ""))).EnsureOk();
+            _web.ConfigureSso(allowSignup: true, onlyMappedUsers: false);
         }
     }
 
@@ -384,13 +369,10 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task AZoneGrant_LetsAUserReadAndChangeThatZonesGrantsOnly()
     {
-        string adminToken = await _web.AdminTokenAsync();
         string user = await _web.CreateUserAsync("ua-zone-editor");
         _web.AuthManager.SetPermission(PermissionSection.Zones, UserNamed(user), PermissionFlag.ViewModify);
-        (await _web.CallAsync("/api/zones/create", adminToken, ("zone", "ua-granted.test"), ("type", "Primary")))
-            .EnsureOk();
-        (await _web.CallAsync("/api/zones/create", adminToken, ("zone", "ua-withheld.test"), ("type", "Primary")))
-            .EnsureOk();
+        await ZoneCalls.CreatePrimaryAsync(_web, "ua-granted.test");
+        await ZoneCalls.CreatePrimaryAsync(_web, "ua-withheld.test");
         string session = await _web.ConsoleSignInAsync(user);
         const string Granted = "zones/ua-granted.test/permissions";
 
@@ -412,14 +394,16 @@ public sealed class UserAdminTests : IClassFixture<RunningWebService>
             .Expect(HttpStatusCode.OK);
         (await _web.V1Async(HttpMethod.Put, Granted, Grants(user, true, true, true), session))
             .Expect(HttpStatusCode.Forbidden, "forbidden");
-        (await _web.CallAsync(
-            "/api/zones/records/add",
-            await _web.SignInAsync(user),
-            ("zone", "ua-granted.test"),
-            ("domain", "host.ua-granted.test"),
-            ("type", "A"),
-            ("ipAddress", "192.0.2.1")
-        )).AssertError("Access was denied.");
+        ZoneCalls.AssertForbidden(
+            await _web.V1Async(
+                HttpMethod.Post,
+                "zones/ua-granted.test/records",
+                ZoneRecordTests.Body("host", "A", """{"address":"192.0.2.1"}"""),
+                session
+            ),
+            "modify",
+            "ua-granted.test"
+        );
     }
 
     [Fact]

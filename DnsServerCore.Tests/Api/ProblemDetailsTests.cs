@@ -95,15 +95,6 @@ public sealed class ProblemDetailsTests : IClassFixture<ProbedWebService>
         Assert.InRange(when, before, DateTime.UtcNow.AddSeconds(1));
     }
 
-    /// <summary>The old API keeps its own error format, and passes /api/v1 by.</summary>
-    [Fact]
-    public async Task TheOldApi_KeepsItsOwnErrors()
-    {
-        ApiReply reply = await _web.CallAsync("/api/zones/list", null);
-
-        Assert.Equal("invalid-token", reply.Status);
-    }
-
     /// <summary>
     /// The standard fields are always present, followed by any the code adds, and the response is never cached.
     /// </summary>

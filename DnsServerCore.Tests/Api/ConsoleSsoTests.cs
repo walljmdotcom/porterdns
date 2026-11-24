@@ -134,8 +134,7 @@ public sealed class ConsoleSsoTests : IClassFixture<OidcSignInTests.Running>
 }
 
 /// <summary>
-/// The claims step of a console SSO sign-in, which runs after the OIDC handler has validated the provider's
-/// tokens. It is shared with the old console, so the group-map rules are the same.
+/// The claims step of a console SSO sign-in, which runs after the OIDC handler has validated the provider's tokens.
 /// </summary>
 public sealed class ConsoleSsoClaimsTests : IClassFixture<RunningWebService>
 {
@@ -149,9 +148,9 @@ public sealed class ConsoleSsoClaimsTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task AMappedUser_GetsAConsoleSessionInTheirGroup()
     {
-        await ConfigureAsync(onlyMappedUsers: true);
+        Configure(onlyMappedUsers: true);
 
-        SsoOutcome outcome = await _web.FinishConsoleSsoLoginAsync(
+        SsoOutcome outcome = await _web.FinishSsoLoginAsync(
             "/console/settings",
             new Claim("sub", "sub-console-mapped"),
             new Claim("email", "console-mapped@example.test"),
@@ -174,23 +173,13 @@ public sealed class ConsoleSsoClaimsTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task AReturningUserInNoMappedGroup_IsRefused()
     {
-        await ConfigureAsync(onlyMappedUsers: true);
+        Configure(onlyMappedUsers: true);
         Claim subject = new("sub", "sub-console-lost-group");
         Claim email = new("email", "console-lost-group@example.test");
-        SsoOutcome first = await _web.FinishConsoleSsoLoginAsync(
-            "/console/",
-            subject,
-            email,
-            new Claim("groups", "dns-admins")
-        );
+        SsoOutcome first = await _web.FinishSsoLoginAsync(subject, email, new Claim("groups", "dns-admins"));
         Assert.Null(first.Error);
 
-        SsoOutcome outcome = await _web.FinishConsoleSsoLoginAsync(
-            "/console/",
-            subject,
-            email,
-            new Claim("groups", "not-mapped")
-        );
+        SsoOutcome outcome = await _web.FinishSsoLoginAsync(subject, email, new Claim("groups", "not-mapped"));
 
         Assert.StartsWith("/console/#error=", outcome.Location, StringComparison.Ordinal);
         Assert.StartsWith(
@@ -200,14 +189,6 @@ public sealed class ConsoleSsoClaimsTests : IClassFixture<RunningWebService>
         Assert.Null(outcome.Token);
     }
 
-    private async Task ConfigureAsync(bool onlyMappedUsers)
-    {
-        (await _web.CallAsync(
-            "/api/admin/sso/set",
-            await _web.AdminTokenAsync(),
-            ("ssoAllowSignup", "true"),
-            ("ssoAllowSignupOnlyForMappedUsers", onlyMappedUsers ? "true" : "false"),
-            ("ssoGroupMap", "dns-admins|DNS Administrators")
-        )).EnsureOk();
-    }
+    private void Configure(bool onlyMappedUsers) =>
+        _web.ConfigureSso(allowSignup: true, onlyMappedUsers, ("dns-admins", "DNS Administrators"));
 }

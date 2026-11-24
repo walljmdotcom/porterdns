@@ -51,6 +51,7 @@ public sealed class MeTotpTests : IClassFixture<RunningWebService>
         V1Reply wrong = await ConfirmAsync(session, Totp.Invalid(secret));
         wrong.Expect(HttpStatusCode.UnprocessableEntity, "validation-failed");
         Assert.True(wrong.Json.GetProperty("errors").TryGetProperty("code", out _));
+        Assert.False(await TotpEnabledAsync(session));
 
         (await ConfirmAsync(session, Totp.Step(secret, 0))).Expect(HttpStatusCode.NoContent);
 
@@ -65,7 +66,7 @@ public sealed class MeTotpTests : IClassFixture<RunningWebService>
     {
         await Totp.AwayFromAStepBoundaryAsync();
         string user = await _web.CreateUserAsync("totp-reset");
-        string oldSecret = await _web.EnableTwoFactorAsync(user);
+        string oldSecret = _web.EnableTwoFactor(user);
         string session = await _web.ConsoleSignInAsync(user, totp: Totp.Step(oldSecret, -1));
 
         string newSecret = (await _web.V1Async(HttpMethod.Post, "me/totp", session: session))
@@ -84,7 +85,7 @@ public sealed class MeTotpTests : IClassFixture<RunningWebService>
     public async Task TurningItOff_DropsTheSecret()
     {
         string user = await _web.CreateUserAsync("totp-off");
-        string secret = await _web.EnableTwoFactorAsync(user);
+        string secret = _web.EnableTwoFactor(user);
         await Totp.AwayFromAStepBoundaryAsync();
         string session = await _web.ConsoleSignInAsync(user, totp: Totp.Step(secret, 0));
 

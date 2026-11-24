@@ -27,22 +27,6 @@ public sealed class FormerAddressTests
     private delegate Task<bool> Mover(WebServiceHarness web, int port);
 
     [Fact]
-    public async Task TheOldPort_AnswersThroughTheWindow_ThenCloses()
-    {
-        await AssertMoveKeepsTheOldPortAsync(
-            static async (web, port) =>
-            {
-                (await web.CallAsync(
-                    "/api/settings/set",
-                    await web.AdminTokenAsync(),
-                    ("webServiceHttpPort", port.ToString(CultureInfo.InvariantCulture))
-                )).EnsureOk();
-                return true;
-            }
-        );
-    }
-
-    [Fact]
     public async Task AMoveThroughTheConsoleSettings_KeepsTheOldPortThroughTheWindow()
     {
         await AssertMoveKeepsTheOldPortAsync(

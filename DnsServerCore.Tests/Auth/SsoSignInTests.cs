@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -14,7 +15,8 @@ namespace DnsServerCore.Tests.Auth;
 /// </summary>
 public sealed class SsoSignInTests : IClassFixture<RunningWebService>
 {
-    private const string GroupMap = "dns-admins|DNS Administrators|dhcp-admins|DHCP Administrators";
+    private static readonly (string KeycloakGroup, string Group)[] GroupMap =
+        [("dns-admins", "DNS Administrators"), ("dhcp-admins", "DHCP Administrators")];
 
     private readonly WebServiceHarness _web;
 
@@ -29,7 +31,7 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
     [InlineData(ClaimTypes.Role)]
     public async Task FirstSignIn_InAMappedGroup_CreatesAnSsoUserInTheLocalGroup(string groupClaim)
     {
-        await ConfigureAsync(allowSignup: true, onlyMappedUsers: true);
+        Configure(allowSignup: true, onlyMappedUsers: true);
         string email = "mapped-" + groupClaim.Split('/').Last() + "@example.test";
 
         SsoOutcome outcome = await _web.FinishSsoLoginAsync(
@@ -42,26 +44,24 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
         );
 
         Assert.Null(outcome.Error);
-        Assert.Equal("/", outcome.Location);
+        Assert.Equal("/console/", outcome.Location);
         Assert.NotNull(outcome.Token);
 
-        ApiReply session = (await _web.CallAsync("/api/user/session/get", outcome.Token)).EnsureOk();
-        Assert.Equal(email, session.Root.GetProperty("username").GetString());
-        Assert.Equal("Mapped User", session.Root.GetProperty("displayName").GetString());
-        Assert.Equal("RemoteSSO", session.Root.GetProperty("type").GetString());
-        JsonElement permissions = session.Root.GetProperty("info").GetProperty("permissions");
-        Assert.True(permissions.GetProperty("Settings").GetProperty("canView").GetBoolean());
-        Assert.False(permissions.GetProperty("Administration").GetProperty("canView").GetBoolean());
+        JsonElement me = await MeAsync(outcome.Token);
+        Assert.Equal(email, me.GetProperty("username").GetString());
+        Assert.Equal("Mapped User", me.GetProperty("displayName").GetString());
+        Assert.Equal("keycloak", me.GetProperty("type").GetString());
+        JsonElement permissions = me.GetProperty("permissions");
+        Assert.True(permissions.GetProperty("settings").GetProperty("view").GetBoolean());
+        Assert.False(permissions.GetProperty("administration").GetProperty("view").GetBoolean());
 
-        JsonElement user = (await _web.GetUserAsync(email)).EnsureOk().Response;
-        Assert.Equal(["DNS Administrators"], Groups(user));
-        Assert.True(user.GetProperty("remotelyManagedGroups").GetBoolean());
+        Assert.Equal(["DNS Administrators", "Everyone"], Groups(await UserAsync(email)));
     }
 
     [Fact]
     public async Task FirstSignIn_WithSignupOff_CreatesNoUser()
     {
-        await ConfigureAsync(allowSignup: false, onlyMappedUsers: true);
+        Configure(allowSignup: false, onlyMappedUsers: true);
 
         SsoOutcome outcome = await _web.FinishSsoLoginAsync(
             new Claim("sub", "sub-signup-off"),
@@ -80,7 +80,7 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task FirstSignIn_OutsideMappedGroups_CreatesNoUser_WhenSignupIsForMappedUsersOnly()
     {
-        await ConfigureAsync(allowSignup: true, onlyMappedUsers: true);
+        Configure(allowSignup: true, onlyMappedUsers: true);
 
         SsoOutcome outcome = await _web.FinishSsoLoginAsync(
             new Claim("sub", "sub-unmapped"),
@@ -99,7 +99,7 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task FirstSignIn_WhenSignupIsOpen_CreatesAUserWithOnlyEveryonesPermissions()
     {
-        await ConfigureAsync(allowSignup: true, onlyMappedUsers: false);
+        Configure(allowSignup: true, onlyMappedUsers: false);
 
         SsoOutcome outcome = await _web.FinishSsoLoginAsync(
             new Claim("sub", "sub-open"),
@@ -107,17 +107,16 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
         );
 
         Assert.Null(outcome.Error);
-        JsonElement permissions = (await _web.CallAsync("/api/user/session/get", outcome.Token)).EnsureOk()
-            .Root.GetProperty("info").GetProperty("permissions");
-        Assert.True(permissions.GetProperty("Zones").GetProperty("canView").GetBoolean());
-        Assert.False(permissions.GetProperty("Settings").GetProperty("canView").GetBoolean());
-        Assert.Empty(Groups((await _web.GetUserAsync("open@example.test")).EnsureOk().Response));
+        JsonElement permissions = (await MeAsync(outcome.Token)).GetProperty("permissions");
+        Assert.True(permissions.GetProperty("zones").GetProperty("view").GetBoolean());
+        Assert.False(permissions.GetProperty("settings").GetProperty("view").GetBoolean());
+        Assert.Equal(["Everyone"], Groups(await UserAsync("open@example.test")));
     }
 
     [Fact]
     public async Task FirstSignIn_WithAnEmailThatIsNoUsername_UsesThePreferredUsername()
     {
-        await ConfigureAsync(allowSignup: true, onlyMappedUsers: false);
+        Configure(allowSignup: true, onlyMappedUsers: false);
 
         SsoOutcome outcome = await _web.FinishSsoLoginAsync(
             new Claim("sub", "sub-plus"),
@@ -126,14 +125,13 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
         );
 
         Assert.Null(outcome.Error);
-        ApiReply session = (await _web.CallAsync("/api/user/session/get", outcome.Token)).EnsureOk();
-        Assert.Equal("plus-user", session.Root.GetProperty("username").GetString());
+        Assert.Equal("plus-user", (await MeAsync(outcome.Token)).GetProperty("username").GetString());
     }
 
     [Fact]
     public async Task FirstSignIn_WhoseNamesAreTaken_CreatesNoUser()
     {
-        await ConfigureAsync(allowSignup: true, onlyMappedUsers: false);
+        Configure(allowSignup: true, onlyMappedUsers: false);
         await _web.CreateUserAsync("taken@example.test");
         await _web.CreateUserAsync("taken");
 
@@ -147,14 +145,13 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
             "SSO authentication succeeded but new user sign up failed due to unavailable username.",
             outcome.Error
         );
-        JsonElement user = (await _web.GetUserAsync("taken@example.test")).EnsureOk().Response;
-        Assert.Equal("Local", user.GetProperty("type").GetString());
+        Assert.Equal("local", (await UserAsync("taken@example.test")).GetProperty("type").GetString());
     }
 
     [Fact]
     public async Task SignIn_WithoutASubject_IsRefused()
     {
-        await ConfigureAsync(allowSignup: true, onlyMappedUsers: false);
+        Configure(allowSignup: true, onlyMappedUsers: false);
 
         SsoOutcome outcome = await _web.FinishSsoLoginAsync(new Claim("email", "no-subject@example.test"));
 
@@ -168,7 +165,7 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task NextSignIn_UpdatesUsernameDisplayNameAndGroups()
     {
-        await ConfigureAsync(allowSignup: true, onlyMappedUsers: true);
+        Configure(allowSignup: true, onlyMappedUsers: true);
         SsoOutcome first = await _web.FinishSsoLoginAsync(
             new Claim("sub", "sub-returning"),
             new Claim("email", "before@example.test"),
@@ -186,9 +183,9 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
 
         Assert.Null(outcome.Error);
         await AssertNoUserAsync("before@example.test");
-        JsonElement user = (await _web.GetUserAsync("after@example.test")).EnsureOk().Response;
+        JsonElement user = await UserAsync("after@example.test");
         Assert.Equal("After", user.GetProperty("displayName").GetString());
-        Assert.Equal(["DHCP Administrators"], Groups(user));
+        Assert.Equal(["DHCP Administrators", "Everyone"], Groups(user));
     }
 
     /// <summary>
@@ -200,11 +197,11 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
     [InlineData(false)]
     public async Task NextSignIn_OutsideMappedGroups_IsRefused_WhenSignupIsForMappedUsersOnly(bool allowSignup)
     {
-        await ConfigureAsync(allowSignup: true, onlyMappedUsers: true);
+        Configure(allowSignup: true, onlyMappedUsers: true);
         string email = "lost-group-" + allowSignup.ToString().ToLowerInvariant() + "@example.test";
         Claim subject = new("sub", "sub-" + email);
         await _web.FinishSsoLoginAsync(subject, new Claim("email", email), new Claim("groups", "dns-admins"));
-        await ConfigureAsync(allowSignup, onlyMappedUsers: true);
+        Configure(allowSignup, onlyMappedUsers: true);
 
         SsoOutcome unmapped = await _web.FinishSsoLoginAsync(
             subject,
@@ -224,19 +221,19 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
             Assert.Null(outcome.Token);
         }
 
-        Assert.Equal(["DNS Administrators"], Groups((await _web.GetUserAsync(email)).EnsureOk().Response));
+        Assert.Equal(["DNS Administrators", "Everyone"], Groups(await UserAsync(email)));
     }
 
     [Fact]
     public async Task NextSignIn_OutsideMappedGroups_SignsInWithEveryone_WhenSignupIsOpenToAll()
     {
-        await ConfigureAsync(allowSignup: true, onlyMappedUsers: true);
+        Configure(allowSignup: true, onlyMappedUsers: true);
         await _web.FinishSsoLoginAsync(
             new Claim("sub", "sub-open-lost-group"),
             new Claim("email", "open-lost-group@example.test"),
             new Claim("groups", "dns-admins")
         );
-        await ConfigureAsync(allowSignup: true, onlyMappedUsers: false);
+        Configure(allowSignup: true, onlyMappedUsers: false);
 
         SsoOutcome outcome = await _web.FinishSsoLoginAsync(
             new Claim("sub", "sub-open-lost-group"),
@@ -246,18 +243,18 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
 
         Assert.Null(outcome.Error);
         Assert.NotNull(outcome.Token);
-        Assert.Empty(Groups((await _web.GetUserAsync("open-lost-group@example.test")).EnsureOk().Response));
+        Assert.Equal(["Everyone"], Groups(await UserAsync("open-lost-group@example.test")));
     }
 
     [Fact]
     public async Task DisabledSsoUser_IsRefused()
     {
-        await ConfigureAsync(allowSignup: true, onlyMappedUsers: false);
+        Configure(allowSignup: true, onlyMappedUsers: false);
         await _web.FinishSsoLoginAsync(
             new Claim("sub", "sub-disabled"),
             new Claim("email", "sso-disabled@example.test")
         );
-        (await _web.SetUserAsync("sso-disabled@example.test", ("disabled", "true"))).EnsureOk();
+        (await _web.PatchUserAsync("sso-disabled@example.test", new { disabled = true })).Expect(HttpStatusCode.OK);
 
         SsoOutcome outcome = await _web.FinishSsoLoginAsync(
             new Claim("sub", "sub-disabled"),
@@ -268,38 +265,21 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
         Assert.Null(outcome.Token);
     }
 
-    [Fact]
-    public async Task SsoUser_CannotSignInWithAPassword()
-    {
-        await ConfigureAsync(allowSignup: true, onlyMappedUsers: false);
-        await _web.FinishSsoLoginAsync(
-            new Claim("sub", "sub-password"),
-            new Claim("email", "sso-password@example.test")
-        );
+    private void Configure(bool allowSignup, bool onlyMappedUsers) =>
+        _web.ConfigureSso(allowSignup, onlyMappedUsers, GroupMap);
 
-        ApiReply login = await _web.LoginAsync(
-            "sso-password@example.test",
-            "any-password",
-            client: IPAddress.Parse("203.0.113.1")
-        );
+    private async Task<JsonElement> MeAsync(string? session) =>
+        (await _web.V1Async(HttpMethod.Get, "me", session: session)).Expect(HttpStatusCode.OK).Json;
 
-        login.AssertError("Invalid username or password for user: sso-password@example.test");
-    }
+    private async Task<V1Reply> GetUserAsync(string username) =>
+        await _web.V1Async(HttpMethod.Get, "users/" + username, session: await _web.AdminSessionAsync());
 
-    private async Task ConfigureAsync(bool allowSignup, bool onlyMappedUsers)
-    {
-        (await _web.CallAsync(
-            "/api/admin/sso/set",
-            await _web.AdminTokenAsync(),
-            ("ssoAllowSignup", allowSignup ? "true" : "false"),
-            ("ssoAllowSignupOnlyForMappedUsers", onlyMappedUsers ? "true" : "false"),
-            ("ssoGroupMap", GroupMap)
-        )).EnsureOk();
-    }
+    private async Task<JsonElement> UserAsync(string username) =>
+        (await GetUserAsync(username)).Expect(HttpStatusCode.OK).Json;
 
     private async Task AssertNoUserAsync(string username) =>
-        (await _web.GetUserAsync(username)).AssertError("No such user exists: " + username);
+        (await GetUserAsync(username)).Expect(HttpStatusCode.NotFound, "not-found");
 
     private static string[] Groups(JsonElement user) =>
-        [.. user.GetProperty("memberOfGroups").EnumerateArray().Select(static group => group.GetString() ?? "")];
+        [.. user.GetProperty("groups").EnumerateArray().Select(static group => group.GetString() ?? "")];
 }

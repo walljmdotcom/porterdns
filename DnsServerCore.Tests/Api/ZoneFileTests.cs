@@ -155,6 +155,38 @@ public sealed class ZoneFileTests : IClassFixture<RunningWebService>
         Assert.True((Zones.GetAuthZoneInfo(zone)?.ApexZone.GetZoneSoaSerial() ?? 0) > serial);
     }
 
+    /// <summary>
+    /// An imported SOA replaces the zone's, but the file's serial is lower than the zone's, so the zone's serial only
+    /// moves up by one.
+    /// </summary>
+    [Fact]
+    public async Task AnImportedSoa_ReplacesTheSoa_AndALowerSerialCountsUpFromTheZones()
+    {
+        const string zone = "import-soa.test";
+        await SeedAsync(zone);
+        uint before = Zones.GetAuthZoneInfo(zone)?.ApexZone.GetZoneSoaSerial() ?? 0;
+        Assert.True(before > 1);
+        string file = "@ 3600 IN SOA ns1." + zone + ". admin." + zone + ". 1 7200 1800 1209600 600\n";
+
+        (await AsAdminAsync(_web, HttpMethod.Post, "zones/" + zone + "/import", ZoneFile(file)))
+            .Expect(HttpStatusCode.OK);
+
+        DnsSOARecordData soa = (DnsSOARecordData)Zones.GetRecords(zone, zone, DnsResourceRecordType.SOA)[0].RDATA;
+        Assert.Equal("ns1." + zone, soa.PrimaryNameServer);
+        Assert.Equal(7200u, soa.Refresh);
+        Assert.Equal(before + 1, soa.Serial);
+    }
+
+    /// <summary>A zone that doesn't exist answers as one the caller has no grant on, even to the admin.</summary>
+    [Fact]
+    public async Task ImportIntoAMissingZone_IsRefused()
+    {
+        V1Reply reply = await AsAdminAsync(_web, HttpMethod.Post, "zones/import-absent.test/import", ZoneFile(Imported));
+
+        AssertForbidden(reply, "modify", "import-absent.test");
+        Assert.Null(Zones.GetAuthZoneInfo("import-absent.test"));
+    }
+
     [Fact]
     public async Task BadRequests_GetTheirProblem()
     {

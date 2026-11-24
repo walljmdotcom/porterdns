@@ -21,7 +21,7 @@ using System;
 
 namespace DnsServerCore
 {
-    public class TwoFactorAuthRequiredWebServiceException : InvalidTokenWebServiceException
+    public class TwoFactorAuthRequiredWebServiceException : DnsWebServiceException
     {
         #region constructors
 

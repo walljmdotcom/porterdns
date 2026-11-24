@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -9,9 +8,7 @@ using Xunit;
 
 namespace DnsServerCore.Tests.Api;
 
-/// <summary>
-/// /api/v1/metrics, which Grafana moves to from /api/dashboard/metrics/text. Both must give the same Prometheus text.
-/// </summary>
+/// <summary>/api/v1/metrics, the Prometheus text Grafana scrapes.</summary>
 public sealed class MetricsTests : IClassFixture<RunningWebService>
 {
     private readonly WebServiceHarness _web;
@@ -22,19 +19,16 @@ public sealed class MetricsTests : IClassFixture<RunningWebService>
     }
 
     [Fact]
-    public async Task TheNewEndpoint_GivesTheOldEndpointsText()
+    public async Task TheEndpoint_GivesPrometheusText()
     {
         string session = await _web.ConsoleSignInAsync(await _web.CreateUserAsync("metrics-viewer"));
         (_, string token) = await _web.CreateApiTokenAsync(session, new { dashboard = WebServiceHarness.Flags(true) });
 
-        (string oldType, string oldText) = await GetAsync("api/dashboard/metrics/text", await _web.AdminTokenAsync());
-        (string newType, string newText) = await GetAsync("api/v1/metrics", token);
+        (string type, string text) = await GetAsync("api/v1/metrics", token);
 
-        Assert.Equal("text/plain; version=0.0.4", oldType);
-        Assert.Equal(oldType, newType);
-        Assert.Equal(WithoutUptime(oldText), WithoutUptime(newText));
-        Assert.Matches("(?m)^uptime_seconds [0-9]+$", newText);
-        Assert.Matches("(?m)^start_time [0-9]+$", newText);
+        Assert.Equal("text/plain; version=0.0.4", type);
+        Assert.Matches("(?m)^uptime_seconds [0-9]+$", text);
+        Assert.Matches("(?m)^start_time [0-9]+$", text);
 
         foreach (string counter in (string[])
             [
@@ -43,7 +37,7 @@ public sealed class MetricsTests : IClassFixture<RunningWebService>
                 "clients_total",
             ])
         {
-            Assert.Contains("# TYPE " + counter + " counter\n" + counter + " ", newText, StringComparison.Ordinal);
+            Assert.Contains("# TYPE " + counter + " counter\n" + counter + " ", text, StringComparison.Ordinal);
         }
     }
 
@@ -58,13 +52,6 @@ public sealed class MetricsTests : IClassFixture<RunningWebService>
         (await _web.V1WithTokenAsync(HttpMethod.Get, "metrics", noDashboard))
             .Expect(HttpStatusCode.Forbidden, "forbidden");
     }
-
-    /// <summary>The uptime line is the only one that moves between two reads a moment apart.</summary>
-    private static string WithoutUptime(string text) =>
-        string.Join(
-            '\n',
-            text.Split('\n').Where(static line => !line.StartsWith("uptime_seconds ", StringComparison.Ordinal))
-        );
 
     private async Task<(string ContentType, string Text)> GetAsync(string path, string token)
     {

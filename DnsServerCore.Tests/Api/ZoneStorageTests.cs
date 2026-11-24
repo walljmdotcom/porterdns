@@ -118,38 +118,6 @@ public sealed class ZoneStorageTests
         Assert.Null(web.DnsServer.AuthZoneManager.GetAuthZoneInfo("gone.test"));
     }
 
-    /// <summary>The old API's zone calls are in porter.db when they return, as the new API's are.</summary>
-    [Fact]
-    public async Task OldApiZoneChanges_AreInPorterDbWhenTheyReturn()
-    {
-        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
-        string folder = web.WebService.ConfigFolder;
-        string admin = await web.AdminTokenAsync();
-
-        (await web.CallAsync("/api/zones/create", admin, ("zone", "old-api.test"), ("type", "Primary"))).EnsureOk();
-        Assert.Contains("old-api.test", await ZoneStore.NamesAsync(folder));
-
-        (await web.CallAsync(
-            "/api/zones/records/add",
-            admin,
-            ("zone", "old-api.test"),
-            ("domain", "host.old-api.test"),
-            ("type", "A"),
-            ("ipAddress", "192.0.2.7"),
-            ("comments", "added the old way")
-        )).EnsureOk();
-        Assert.Equal(
-            "added the old way",
-            await ValueAsync(folder, RecordColumn("old-api.test", "host.old-api.test", 1, "comments"))
-        );
-
-        (await web.CallAsync("/api/zones/disable", admin, ("zone", "old-api.test"))).EnsureOk();
-        Assert.Equal(1L, await ValueAsync(folder, "SELECT disabled FROM zones WHERE name = 'old-api.test'"));
-
-        (await web.CallAsync("/api/zones/delete", admin, ("zone", "old-api.test"))).EnsureOk();
-        Assert.DoesNotContain("old-api.test", await ZoneStore.NamesAsync(folder));
-    }
-
     /// <summary>
     /// A secondary zone's copy, its primary servers, and how it fetches them are in porter.db once it is made, and a
     /// restart with the primary gone still serves the copy it kept.

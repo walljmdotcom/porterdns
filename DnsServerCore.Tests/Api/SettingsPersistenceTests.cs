@@ -6,7 +6,6 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading.Tasks;
-using DnsServerCore.Api;
 using DnsServerCore.Dns;
 using DnsServerCore.Tests.Auth;
 using TechnitiumLibrary.Net;
@@ -58,35 +57,6 @@ public sealed class SettingsPersistenceTests : IDisposable
 
         Assert.Equal("saved.home", web.DnsServer.ServerDomain);
         Assert.Equal(TransferKeySecret, Assert.Single(web.DnsServer.TsigKeys.Values).SharedSecret);
-    }
-
-    /// <summary>The old API's settings call puts DNS, console, and log settings in porter.db before it returns.</summary>
-    [Fact]
-    public async Task TheOldApisSettingsCall_IsInPorterDbWhenItReturns_AndSurvivesARestart()
-    {
-        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
-
-        (await web.CallAsync(
-            "/api/settings/set",
-            await web.AdminTokenAsync(),
-            ("dnsServerDomain", "old-api.home"),
-            ("maxLogFileDays", "42"),
-            ("webServiceRealIpHeader", "X-Old-Api-IP")
-        )).EnsureOk();
-
-        string folder = web.WebService.ConfigFolder;
-        Assert.Equal("old-api.home", await ValueAsync(folder, "SELECT server_domain FROM settings_server"));
-        Assert.Equal(42L, await ValueAsync(folder, "SELECT max_log_file_days FROM settings_server_log"));
-        Assert.Equal("X-Old-Api-IP", await ValueAsync(folder, "SELECT real_ip_header FROM settings_console"));
-
-        await web.WebService.StopAsync();
-        await web.WebService.StartAsync(throwIfBindFails: true);
-
-        JsonElement server = await SettingsCalls.GetAsync(web, "server");
-        JsonElement console = await SettingsCalls.GetAsync(web, "console");
-        Assert.Equal("old-api.home", server.GetProperty("serverName").GetString());
-        Assert.Equal("X-Old-Api-IP", console.GetProperty("realIpHeader").GetString());
-        Assert.Equal(42, ((IApiHost)web.WebService).Log.MaxLogFileDays);
     }
 
     /// <summary>A start over damaged settings fails, rather than run on defaults that would hide the damage.</summary>

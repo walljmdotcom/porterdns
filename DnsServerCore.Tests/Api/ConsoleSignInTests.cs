@@ -106,7 +106,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     public async Task DisabledUser_IsToldSoOnlyWithTheRightPassword()
     {
         string user = await _web.CreateUserAsync("console-disabled");
-        (await _web.SetUserAsync(user, ("disabled", "true"))).EnsureOk();
+        (await _web.PatchUserAsync(user, new { disabled = true })).Expect(HttpStatusCode.OK);
 
         V1Reply right = await SignInAsync(user, WebServiceHarness.UserPassword, Client(10));
         V1Reply wrong = await SignInAsync(user, "not-the-password", Client(10));
@@ -143,24 +143,20 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
         elsewhere.Expect(HttpStatusCode.NoContent);
     }
 
-    /// <summary>Both APIs sign in through one check, so failures in either count toward one lockout.</summary>
     [Fact]
-    public async Task FailuresThroughTheOldAndNewSignIn_CountTogether()
+    public async Task FailuresFromOneAddress_CountAcrossUsers()
     {
-        string user = await _web.CreateUserAsync("console-shared-count");
-        IPAddress client = Client(22);
+        string user = await _web.CreateUserAsync("console-shared-address");
+        IPAddress client = Client(24);
 
-        for (int i = 0; i < 3; i++)
-            await _web.LoginAsync(user, "not-the-password", client: client);
-
-        V1Reply fourth = await SignInAsync(user, "not-the-password", client);
-        await SignInAsync(user, "not-the-password", client);
+        await Task.WhenAll(
+            Enumerable.Range(1, 5).Select(i =>
+                SignInAsync("console-nobody-" + i.ToString(CultureInfo.InvariantCulture), "x", client)
+            )
+        );
         V1Reply locked = await SignInAsync(user, WebServiceHarness.UserPassword, client);
-        ApiReply oldLocked = await _web.LoginAsync(user, WebServiceHarness.UserPassword, client: client);
 
-        Assert.Equal(1, fourth.Json.GetProperty("attemptsLeft").GetInt32());
         locked.Expect(HttpStatusCode.TooManyRequests, "locked-out");
-        oldLocked.AssertError("Max limit of 5 attempts exceeded. Access blocked for 300 seconds.");
     }
 
     [Fact]
@@ -182,7 +178,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     public async Task WithTwoFactor_ACodeIsAskedFor_ThenSignsIn()
     {
         string user = await _web.CreateUserAsync("console-totp");
-        string secret = await _web.EnableTwoFactorAsync(user);
+        string secret = _web.EnableTwoFactor(user);
 
         V1Reply withoutCode = await SignInAsync(user, WebServiceHarness.UserPassword);
         V1Reply withCode = await SignInAsync(user, WebServiceHarness.UserPassword, totp: Totp.Step(secret, 0));
@@ -206,7 +202,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     public async Task ACode_WorksOnlyWithinOneStepOfNow(int steps, bool accepted, int client)
     {
         string user = await _web.CreateUserAsync("console-totp-step" + client.ToString(CultureInfo.InvariantCulture));
-        string secret = await _web.EnableTwoFactorAsync(user);
+        string secret = _web.EnableTwoFactor(user);
         await Totp.AwayFromAStepBoundaryAsync();
 
         string code = Totp.Step(secret, steps);
@@ -220,21 +216,31 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     }
 
     [Fact]
-    public async Task ACode_WorksOnce_InEitherApi()
+    public async Task ACode_WorksOnce()
     {
         string user = await _web.CreateUserAsync("console-totp-once");
-        string secret = await _web.EnableTwoFactorAsync(user);
+        string secret = _web.EnableTwoFactor(user);
         await Totp.AwayFromAStepBoundaryAsync();
         string code = Totp.Step(secret, 0);
 
         V1Reply first = await SignInAsync(user, WebServiceHarness.UserPassword, totp: code);
         V1Reply again = await SignInAsync(user, WebServiceHarness.UserPassword, Client(40), code);
-        ApiReply oldApi = await _web.LoginAsync(user, WebServiceHarness.UserPassword, code, Client(40));
 
         first.Expect(HttpStatusCode.NoContent);
         again.Expect(HttpStatusCode.Unauthorized, "invalid-credentials");
         Assert.Equal(4, again.Json.GetProperty("attemptsLeft").GetInt32());
-        oldApi.AssertError("Invalid time-based one-time password (TOTP) was attempted for user: " + user);
+    }
+
+    [Fact]
+    public async Task WithTwoFactor_ARightCodeWithAWrongPassword_IsRefused()
+    {
+        string user = await _web.CreateUserAsync("console-totp-wrong-password");
+        string secret = _web.EnableTwoFactor(user);
+
+        V1Reply reply = await SignInAsync(user, "not-the-password", Client(42), Totp.Step(secret, 0));
+
+        reply.Expect(HttpStatusCode.Unauthorized, "invalid-credentials");
+        Assert.Empty(reply.SetCookies);
     }
 
     /// <summary>Once a code is used, one from an earlier step is refused even while it is still near now.</summary>
@@ -242,7 +248,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     public async Task AnEarlierCode_AfterALaterOne_IsRefused()
     {
         string user = await _web.CreateUserAsync("console-totp-earlier");
-        string secret = await _web.EnableTwoFactorAsync(user);
+        string secret = _web.EnableTwoFactor(user);
         await Totp.AwayFromAStepBoundaryAsync();
 
         V1Reply later = await SignInAsync(user, WebServiceHarness.UserPassword, totp: Totp.Step(secret, 1));
@@ -279,26 +285,6 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
 
         reply.Expect(HttpStatusCode.Unauthorized, "unauthenticated");
         AssertCleared(reply);
-    }
-
-    /// <summary>
-    /// The server stores a console session under its ID's hash. Neither the ID nor the hash works as an old-API
-    /// token, and an old-API token doesn't work as a console cookie.
-    /// </summary>
-    [Fact]
-    public async Task ConsoleSessionsAndOldTokens_DontStandInForEachOther()
-    {
-        string user = await _web.CreateUserAsync("console-not-token");
-        string session = await _web.ConsoleSignInAsync(user);
-        string storedKey = _web.AuthManager.Sessions
-            .Single(static s => s.Type == UserSessionType.Console && s.User?.Username == "console-not-token")
-            .Token;
-        string oldToken = await _web.SignInAsync(user);
-
-        Assert.Equal("invalid-token", (await _web.CallAsync("/api/user/session/get", session)).Status);
-        Assert.Equal("invalid-token", (await _web.CallAsync("/api/user/session/get", storedKey)).Status);
-        (await _web.V1Async(HttpMethod.Get, "me", session: oldToken)).Expect(HttpStatusCode.Unauthorized);
-        (await _web.V1Async(HttpMethod.Get, "me", session: session)).Expect(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -340,12 +326,7 @@ public sealed class ConsoleSignInTests : IClassFixture<RunningWebService>
     /// <summary>A user that SSO created, who has no password to sign in with.</summary>
     private async Task<string> SsoUserAsync(string email)
     {
-        (await _web.CallAsync(
-            "/api/admin/sso/set",
-            await _web.AdminTokenAsync(),
-            ("ssoAllowSignup", "true"),
-            ("ssoAllowSignupOnlyForMappedUsers", "false")
-        )).EnsureOk();
+        _web.ConfigureSso(allowSignup: true, onlyMappedUsers: false);
 
         SsoOutcome outcome = await _web.FinishSsoLoginAsync(
             new Claim("sub", "sub-" + email),

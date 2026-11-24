@@ -11,6 +11,7 @@ using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
+using DnsServerCore.Api;
 using DnsServerCore.Auth;
 using DnsServerCore.Devices;
 using DnsServerCore.Dns;
@@ -23,6 +24,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using TechnitiumLibrary.IO;
 using TechnitiumLibrary.Net;
+using TechnitiumLibrary.Security.OTP;
 using Xunit;
 
 namespace DnsServerCore.Tests.Auth;
@@ -47,7 +49,6 @@ internal sealed class WebServiceHarness : IAsyncDisposable
 
     private readonly ConfigFolder _folder;
     private readonly HttpClient _http;
-    private string? _adminToken;
     private string? _adminSession;
 
     private readonly Func<DnsWebService> _create;
@@ -76,7 +77,6 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         await WebService.DisposeAsync();
         WebService = _create();
         await WebService.StartAsync(throwIfBindFails: true);
-        _adminToken = null;
         _adminSession = null;
     }
 
@@ -156,105 +156,81 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         }
     }
 
-    /// <summary>Posts form parameters to an API path, with the token as a bearer token.</summary>
-    public Task<ApiReply> CallAsync(string path, string? token, params (string Name, string Value)[] parameters) =>
-        CallFromAsync(null, path, token, parameters);
-
-    /// <summary><see cref="CallAsync"/>, as if from another client address.</summary>
-    public async Task<ApiReply> CallFromAsync(
-        IPAddress? client,
-        string path,
-        string? token,
-        params (string Name, string Value)[] parameters
-    )
-    {
-        using HttpRequestMessage request = new(HttpMethod.Post, path)
-        {
-            Content = new FormUrlEncodedContent(parameters.Select(static p => KeyValuePair.Create(p.Name, p.Value))),
-        };
-
-        if (token is not null)
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-        if (client is not null)
-            request.Headers.Add(RealIpHeader, client.ToString());
-
-        using HttpResponseMessage response = await _http.SendAsync(request, TestContext.Current.CancellationToken);
-        response.EnsureSuccessStatusCode();
-
-        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        using JsonDocument document = JsonDocument.Parse(body);
-        return new ApiReply(document.RootElement.Clone());
-    }
-
-    public Task<ApiReply> LoginAsync(string username, string password, string? totp = null, IPAddress? client = null)
-    {
-        List<(string, string)> parameters = [("user", username), ("pass", password)];
-        if (totp is not null)
-            parameters.Add(("totp", totp));
-
-        return CallFromAsync(client, "/api/user/login", null, [.. parameters]);
-    }
-
-    /// <summary>Signs in with <see cref="UserPassword"/> and returns the session token.</summary>
-    public async Task<string> SignInAsync(string username) =>
-        (await LoginAsync(username, UserPassword)).EnsureOk().Token;
-
-    public async Task<string> AdminTokenAsync()
-    {
-        _adminToken ??= (await LoginAsync("admin", AdminPassword)).EnsureOk().Token;
-        return _adminToken;
-    }
-
     /// <summary>Creates a local user with <see cref="UserPassword"/>, as the admin.</summary>
     public async Task<string> CreateUserAsync(string username)
     {
-        (await CallAsync(
-            "/api/admin/users/create",
-            await AdminTokenAsync(),
-            ("user", username),
-            ("pass", UserPassword)
-        )).EnsureOk();
+        V1Reply reply = await V1Async(
+            HttpMethod.Post,
+            "users",
+            new { username, password = UserPassword },
+            await AdminSessionAsync()
+        );
+        reply.Expect(HttpStatusCode.Created);
 
         return username;
     }
 
-    /// <summary>Turns on two-factor sign-in for a user and returns the shared secret.</summary>
-    public async Task<string> EnableTwoFactorAsync(string username)
-    {
-        string token = await SignInAsync(username);
-
-        ApiReply init = (await CallAsync("/api/user/2fa/init", token)).EnsureOk();
-        Assert.False(init.Response.GetProperty("totpEnabled").GetBoolean());
-        string secret = Secret(init);
-
-        (await CallAsync("/api/user/2fa/enable", token, ("totp", Totp.At(secret, DateTime.UtcNow)))).EnsureOk();
-        return secret;
-    }
-
-    /// <summary>The secret a 2FA init call handed out.</summary>
-    public static string Secret(ApiReply init) =>
-        init.Response.GetProperty("secret").GetString() ?? throw new InvalidOperationException("No secret.");
-
-    public async Task<ApiReply> SetUserAsync(string username, params (string Name, string Value)[] parameters) =>
-        await CallAsync("/api/admin/users/set", await AdminTokenAsync(), [("user", username), .. parameters]);
-
-    public async Task<ApiReply> GetUserAsync(string username) =>
-        await CallAsync("/api/admin/users/get", await AdminTokenAsync(), ("user", username));
+    /// <summary>Changes a user through PATCH /api/v1/users/{username}, as the admin.</summary>
+    public async Task<V1Reply> PatchUserAsync(string username, object changes) =>
+        await V1Async(HttpMethod.Patch, "users/" + username, changes, await AdminSessionAsync());
 
     /// <summary>
-    /// Runs the step the web service takes after its OIDC handler has validated a sign-in, with the
-    /// given claims. That step is private to the web service and has no route of its own, so it is
-    /// reached by reflection rather than through a real identity provider.
+    /// Turns on two-factor sign-in for a local user and returns the shared secret. The secret is set directly rather
+    /// than confirmed with a code, so no code is used up and the test may sign in with any code near now.
+    /// </summary>
+    public string EnableTwoFactor(string username)
+    {
+        User user = AuthManager.GetUser(username) ?? throw new InvalidOperationException("No user " + username + ".");
+        AuthenticatorKeyUri keyUri = AuthenticatorKeyUri.Generate("porter-tests", user.Username);
+        user.ReplaceTOTP(keyUri);
+        return keyUri.Secret;
+    }
+
+    /// <summary>Sets who single sign-on lets in, and the Keycloak groups that map to local groups.</summary>
+    public void ConfigureSso(
+        bool allowSignup,
+        bool onlyMappedUsers,
+        params (string KeycloakGroup, string Group)[] groupMap
+    )
+    {
+        AuthManager.SsoAllowSignup = allowSignup;
+        AuthManager.SsoAllowSignupOnlyForMappedUsers = onlyMappedUsers;
+        AuthManager.SsoGroupMap = groupMap.ToDictionary(
+            static entry => entry.KeycloakGroup,
+            static entry => entry.Group,
+            StringComparer.Ordinal
+        );
+    }
+
+    /// <summary>
+    /// Runs the step the web service takes after its OIDC handler has validated a sign-in, with the given claims,
+    /// rather than going through a real identity provider. A sign-in that succeeds returns to the console's first page.
     /// </summary>
     public Task<SsoOutcome> FinishSsoLoginAsync(params Claim[] claims) => FinishSsoLoginAsync(null, claims);
 
-    /// <summary>
-    /// <see cref="FinishSsoLoginAsync(Claim[])"/> for a sign-in the new console started, which returns to
-    /// <paramref name="returnPath"/> with a console session cookie.
-    /// </summary>
-    public Task<SsoOutcome> FinishConsoleSsoLoginAsync(string returnPath, params Claim[] claims) =>
-        FinishSsoLoginAsync(returnPath, claims);
+    /// <summary><see cref="FinishSsoLoginAsync(Claim[])"/> for a sign-in that returns to a console path.</summary>
+    public async Task<SsoOutcome> FinishSsoLoginAsync(string? returnPath, params Claim[] claims)
+    {
+        DefaultHttpContext context = new();
+        context.Connection.RemoteIpAddress = IPAddress.Loopback;
+        context.Request.Headers.UserAgent = "porter-tests";
+
+        ClaimsPrincipal principal = new(new ClaimsIdentity(claims, "oidc"));
+        IPEndPoint client = new(IPAddress.Loopback, 0);
+        SsoSignIn signIn = new(AuthManager, ((IApiHost)WebService).Log, _ => client);
+
+        await signIn.FinishAsync(context, principal, returnPath);
+
+        const string CookiePrefix = ConsoleCookie + "=";
+        string? session = null;
+        foreach (string? cookie in context.Response.Headers.SetCookie)
+        {
+            if (cookie is not null && cookie.StartsWith(CookiePrefix, StringComparison.Ordinal))
+                session = cookie[CookiePrefix.Length..].Split(';')[0];
+        }
+
+        return new SsoOutcome(context.Response.Headers.Location.ToString(), session);
+    }
 
     /// <summary>
     /// Signs a local user in to the console through /api/v1/auth/local and returns the session cookie's value.
@@ -360,36 +336,6 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     /// <summary>A section's flags in the shape /api/v1 sends them.</summary>
     public static object Flags(bool view, bool modify = false, bool delete = false) => new { view, modify, delete };
 
-    private async Task<SsoOutcome> FinishSsoLoginAsync(string? consoleReturnPath, Claim[] claims)
-    {
-        DefaultHttpContext context = new();
-        context.Connection.RemoteIpAddress = IPAddress.Loopback;
-        context.Request.Headers.UserAgent = "porter-tests";
-
-        ClaimsPrincipal principal = new(new ClaimsIdentity(claims, "oidc"));
-
-        const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
-        object authApi = typeof(DnsWebService).GetField("_authApi", Private)?.GetValue(WebService)
-            ?? throw new InvalidOperationException("DnsWebService no longer has an _authApi field.");
-        MethodInfo finish = authApi.GetType().GetMethod("SsoLoginFinalizeAsync")
-            ?? throw new InvalidOperationException("The auth API no longer has SsoLoginFinalizeAsync.");
-
-        if (finish.Invoke(authApi, [context, principal, consoleReturnPath]) is not Task task)
-            throw new InvalidOperationException("SsoLoginFinalizeAsync no longer returns a task.");
-
-        await task;
-
-        string cookieName = (consoleReturnPath is null ? "token" : ConsoleCookie) + "=";
-        string? token = null;
-        foreach (string? cookie in context.Response.Headers.SetCookie)
-        {
-            if (cookie is not null && cookie.StartsWith(cookieName, StringComparison.Ordinal))
-                token = cookie[cookieName.Length..].Split(';')[0];
-        }
-
-        return new SsoOutcome(context.Response.Headers.Location.ToString(), token);
-    }
-
     public async ValueTask DisposeAsync()
     {
         _http.Dispose();
@@ -471,41 +417,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     }
 }
 
-/// <summary>
-/// An API response. Most endpoints put their data under "response", and sign-in endpoints put it at
-/// the top.
-/// </summary>
-internal readonly record struct ApiReply(JsonElement Root)
-{
-    public string Status => Root.GetProperty("status").GetString() ?? "";
-
-    public string? ErrorMessage =>
-        Root.TryGetProperty("errorMessage", out JsonElement message) ? message.GetString() : null;
-
-    public JsonElement Response => Root.GetProperty("response");
-
-    public string Token => Root.GetProperty("token").GetString() ?? throw new InvalidOperationException("Null token.");
-
-    public ApiReply EnsureOk()
-    {
-        Assert.True(Status == "ok", Root.GetRawText());
-        return this;
-    }
-
-    /// <summary>Asserts an "error" status with this message.</summary>
-    public void AssertError(string message)
-    {
-        Assert.True(Status == "error", Root.GetRawText());
-        Assert.Equal(message, ErrorMessage);
-    }
-
-    public override string ToString() => Root.GetRawText();
-}
-
-/// <summary>
-/// Where an SSO sign-in redirected the browser, and the session cookie it set, if any: the old console's token, or
-/// the new console's session ID.
-/// </summary>
+/// <summary>Where an SSO sign-in redirected the browser, and the console session cookie it set, if any.</summary>
 internal readonly record struct SsoOutcome(string Location, string? Token)
 {
     private const string ErrorMarker = "#error=";
