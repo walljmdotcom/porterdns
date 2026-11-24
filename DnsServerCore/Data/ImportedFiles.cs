@@ -9,13 +9,14 @@ namespace DnsServerCore.Data;
 
 /// <summary>
 /// Moves upstream's files out of the config folder once porter.db and history.db hold what they held: the auth,
-/// settings, zone, scope, and statistics files. Nothing reads them after their import, and left in place they look
-/// like live config. They go to the imported folder under their old paths, where a move back restores them for
-/// upstream.
+/// settings, zone, scope, statistics, and blocking files. Nothing reads them after their import, and left in place
+/// they look like live config. They go to the imported folder under their old paths, where a move back restores them
+/// for upstream.
 /// </summary>
 /// <remarks>
-/// The block list files and the apps folder stay, since the server still reads and writes them. So do certificate
-/// files, which are read again when they change.
+/// The apps folder stays, since the server still runs the apps in it, and the downloaded block lists under
+/// blocklists stay, since nothing was imported from them. So do certificate files, which are read again when they
+/// change.
 /// </remarks>
 internal static class ImportedFiles
 {
@@ -28,6 +29,9 @@ internal static class ImportedFiles
         "dns.config",
         "webservice.config",
         "log.config",
+        "allowed.config",
+        "blocked.config",
+        "blocklist.config",
     ];
 
     // Each folder upstream kept files in, with the patterns of the files it kept there. Zone files were in the

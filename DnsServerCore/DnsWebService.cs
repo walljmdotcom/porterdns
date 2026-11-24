@@ -2303,22 +2303,20 @@ namespace DnsServerCore
                 // can't read is logged and skipped.
                 await _dnsServer.StatsManager.OpenAsync(data.History, CancellationToken.None);
 
+                // Opens the core blocking before DNS answers, so no query slips past a block, importing upstream's
+                // allowed, blocked, and block list files and the Advanced Blocking app's config the first time. It
+                // fails the start on one it can't read. Upstream's built-in allowed and blocked zones and block
+                // lists are no longer loaded: the core holds what they held.
+                await StartBlockingAsync(data);
+
                 // Every import has run by now, so upstream's files move out of the way.
                 ImportedFiles.MoveAside(_configFolder, _log);
-
-                //load allowed zone and blocked zone files
-                _dnsServer.AllowedZoneManager.LoadAllowedZoneFile();
-                _dnsServer.BlockedZoneManager.LoadBlockedZoneFile();
-                _dnsServer.BlockListZoneManager.LoadConfigFile();
 
                 //start web service
                 if (throwIfBindFails)
                     await StartWebServiceAsync(false);
                 else
                     await TryStartWebServiceAsync([IPAddress.Any, IPAddress.IPv6Any], 5380, 53443);
-
-                // Before DNS answers, so no query slips past a block.
-                await StartBlockingAsync(data);
 
                 //start dns and dhcp
                 await _dnsServer.StartAsync(throwIfBindFails);

@@ -346,6 +346,7 @@ public sealed class BlockingManagerTests
             DataStore data = _data ?? throw new InvalidOperationException("The rig isn't open.");
             _manager = await BlockingManager.OpenAsync(
                 data.Porter,
+                null,
                 _log,
                 () => new FakeWeb(Web),
                 address => address.Equals(Laptop) ? "laptop" : address.Equals(Tablet) ? "tablet" : null,

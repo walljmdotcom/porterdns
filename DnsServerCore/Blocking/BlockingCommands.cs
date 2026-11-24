@@ -54,6 +54,21 @@ internal sealed record BlockingDevicePauseRow(string DeviceId, DateTimeOffset Un
 [CommandDatabase(DatabaseName.Porter)]
 internal static partial class BlockingCommands
 {
+    /// <summary>When upstream's blocking files were imported; no row before that.</summary>
+    [DatabaseCommand("Sql/SelectBlockingImport.sql")]
+    public static partial IAsyncEnumerable<DateTimeOffset> SelectBlockingImportAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Records the import. A later call changes nothing.</summary>
+    [DatabaseCommand("Sql/InsertBlockingImport.sql")]
+    public static partial IAsyncEnumerable<NoRows> InsertBlockingImportAsync(
+        SqliteConnection connection,
+        DateTimeOffset importedAt,
+        CancellationToken cancellationToken
+    );
+
     /// <summary>The hours a list's download is good for; 0 never downloads again.</summary>
     [DatabaseCommand("Sql/SelectBlockingOptions.sql")]
     public static partial IAsyncEnumerable<long> SelectBlockingOptionsAsync(

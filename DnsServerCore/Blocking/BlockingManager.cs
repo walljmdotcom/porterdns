@@ -149,8 +149,13 @@ internal sealed class BlockingManager : IAsyncDisposable
     public event Action<BlockingPauseView>? PauseChanged;
 
     /// <summary>Loads blocking from porter.db and reads each list's stored download.</summary>
+    /// <param name="configFolder">
+    /// Where upstream's blocking files are, read once when porter.db doesn't hold blocking yet. Null imports nothing.
+    /// </param>
+    /// <exception cref="InvalidDataException">One of upstream's files can't be read. Nothing was imported.</exception>
     public static async Task<BlockingManager> OpenAsync(
         SqliteDataSource database,
+        string? configFolder,
         LogManager log,
         BlockListHttpHandlerFactory createHandler,
         DeviceOfAddress deviceOf,
@@ -159,6 +164,7 @@ internal sealed class BlockingManager : IAsyncDisposable
     )
     {
         BlockingManager manager = new(database, log, createHandler, deviceOf, time);
+        await manager.ImportAsync(configFolder, cancellationToken);
         await manager.LoadAsync(cancellationToken);
         return manager;
     }
@@ -1182,6 +1188,107 @@ internal sealed class BlockingManager : IAsyncDisposable
                 _groups.ToDictionary(static g => g.Key, static g => (IReadOnlyCollection<long>)g.Value.ListIds)
             );
         }
+    }
+
+    /// <summary>
+    /// Imports upstream's blocking into porter.db in one transaction, the first time only: its lists, each into the
+    /// groups that used it, its groups, and their rules. The lists download once the loop starts.
+    /// </summary>
+    private async Task ImportAsync(string? configFolder, CancellationToken cancellationToken)
+    {
+        await using SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken);
+        SqliteConnection c = connection;
+        CancellationToken ct = cancellationToken;
+
+        if ((await BlockingCommands.SelectBlockingImportAsync(c, ct).ToListAsync(ct)).Count > 0)
+            return;
+
+        ImportedBlocking imported = configFolder is null
+            ? new ImportedBlocking([], [], null, [], [])
+            : BlockingImport.Read(configFolder);
+
+        await using SqliteTransaction transaction = connection.BeginTransaction();
+
+        Dictionary<string, long> listIds = new(StringComparer.Ordinal);
+        foreach ((string url, BlockingAction action) in imported.Lists)
+        {
+            string name = new Uri(url).Host;
+            listIds[url] = await BlockingCommands.InsertBlockingListAsync(c, name, url, (long)action, true, ct)
+                .SingleAsync(ct);
+        }
+
+        Dictionary<string, long> groupIds = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<(long? Group, BlockingAction Action, BlockingRuleKind Kind, string Value)> seen = [];
+        int rules = 0;
+        foreach (ImportedGroup group in imported.Groups)
+        {
+            long groupId = EveryoneGroupId;
+            if (group.Name is string name)
+            {
+                string groupName = CheckedImportName(name);
+                if (!groupIds.TryGetValue(groupName, out groupId))
+                {
+                    groupId = await BlockingCommands.InsertBlockingGroupAsync(c, groupName, ct).SingleAsync(ct);
+                    groupIds.Add(groupName, groupId);
+                }
+            }
+
+            foreach (string url in group.ListUrls)
+                await BlockingCommands.InsertBlockingGroupListAsync(c, groupId, listIds[url], ct).ExecuteAsync(ct);
+
+            // A rule of Everyone's is for everyone, with no group named.
+            long? scope = group.Name is null ? null : groupId;
+            foreach (ImportedRule rule in group.Rules)
+            {
+                if (!seen.Add((scope, rule.Action, rule.Kind, rule.Value)))
+                    continue;
+
+                await BlockingCommands.InsertBlockingRuleAsync(
+                    c,
+                    (long)rule.Action,
+                    (long)rule.Kind,
+                    rule.Value,
+                    scope,
+                    null,
+                    "Imported",
+                    _time.GetUtcNow(),
+                    ct
+                ).ExecuteAsync(ct);
+                rules++;
+            }
+        }
+
+        if (imported.UpdateIntervalHours is int hours)
+        {
+            int clamped = Math.Clamp(hours, 0, MaxUpdateIntervalHours);
+            await BlockingCommands.UpdateBlockingOptionsAsync(c, clamped, ct).ExecuteAsync(ct);
+        }
+
+        await BlockingCommands.InsertBlockingImportAsync(c, _time.GetUtcNow(), ct).ExecuteAsync(ct);
+        await transaction.CommitAsync(ct);
+
+        if (imported.Files.Count == 0)
+        {
+            _log.Write("Blocking found no upstream files to import. porter.db holds blocking from now on.");
+            return;
+        }
+
+        _log.Write(
+            "Blocking imported " + imported.Lists.Count + " lists, " + groupIds.Count + " groups, and " + rules
+            + " rules into porter.db from: " + string.Join(", ", imported.Files) + ". They are no longer read."
+        );
+        foreach (string note in imported.Notes)
+            _log.Write("Blocking import: " + note);
+    }
+
+    /// <summary>An imported group's name, cut to what a group name may hold.</summary>
+    private static string CheckedImportName(string name)
+    {
+        string cleaned = new string([.. name.Where(static ch => !char.IsControl(ch))]).Trim();
+        if (cleaned.Length == 0)
+            cleaned = "Imported group";
+
+        return cleaned.Length > MaxNameLength ? cleaned[..MaxNameLength] : cleaned;
     }
 
     private async Task LoadAsync(CancellationToken cancellationToken)

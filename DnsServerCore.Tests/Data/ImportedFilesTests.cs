@@ -28,6 +28,9 @@ public sealed class ImportedFilesTests
         "dns.config",
         "webservice.config",
         "log.config",
+        "allowed.config",
+        "blocked.config",
+        "blocklist.config",
         "old.example.zone",
         "zones/example.test.zone",
         "scopes/Lan.scope",
@@ -37,9 +40,6 @@ public sealed class ImportedFilesTests
 
     private static readonly string[] StillUsed =
     [
-        "allowed.config",
-        "blocked.config",
-        "blocklist.config",
         "resetadmin.config",
         "porter.db",
         "console.pfx",
