@@ -2261,8 +2261,9 @@ namespace DnsServerCore
 
             try
             {
-                // Migrates the databases before anything reads them, and fails the start when a migration fails.
-                DataStore data = await DataStore.OpenAsync(_configFolder, CancellationToken.None);
+                // Swaps in a staged restore, then migrates the databases before anything reads them. A swap or a
+                // migration that fails fails the start.
+                DataStore data = await OpenDataAsync();
 
                 //init dns server
                 _dnsServer = new DnsServer(_configFolder, Path.Combine(_appFolder, "dohwww"), _log);
@@ -2279,6 +2280,7 @@ namespace DnsServerCore
                 // start on damaged settings. It goes first so everything after logs where the settings say.
                 _settings = new SettingsStorage(_configFolder, _log, _dnsServer, this);
                 await _settings.OpenAsync(data.Porter, CancellationToken.None);
+                LogRestore();
 
                 // Imports upstream's auth.config the first time, and fails the start on damaged auth data.
                 await _authManager.OpenAsync(data.Porter, CancellationToken.None);

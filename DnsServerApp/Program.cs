@@ -27,6 +27,9 @@ namespace DnsServerApp
 {
     class Program
     {
+        private static volatile bool s_stopping;
+        private static volatile bool s_restart;
+
         static async Task Main(string[] args)
         {
             bool throwIfBindFails = false;
@@ -65,17 +68,16 @@ namespace DnsServerApp
                 if (!isPortableApp)
                     isPortableApp = configFolder is null; //no config folder specified so run as portable app
 
-                service = new DnsWebService(isPortableApp, configFolder);
-                await service.StartAsync(throwIfBindFails);
-
                 Console.CancelKeyPress += delegate (object? sender, ConsoleCancelEventArgs e)
                 {
                     e.Cancel = true;
+                    s_stopping = true;
                     waitHandle.Set();
                 };
 
                 AppDomain.CurrentDomain.ProcessExit += delegate (object? sender, EventArgs e)
                 {
+                    s_stopping = true;
                     waitHandle.Set();
                     exitHandle.WaitOne();
                 };
@@ -84,21 +86,52 @@ namespace DnsServerApp
                 {
                     psr = PosixSignalRegistration.Create(PosixSignal.SIGTERM, delegate (PosixSignalContext context)
                     {
+                        s_stopping = true;
                         waitHandle.Set();
                         exitHandle.WaitOne();
                     });
                 }
 
-                string serviceUrl;
+                // A restore stages its files and asks for a restart. Disposing the service and starting a new one
+                // on the same folder is that restart: the new one swaps the staged files in before it opens them.
+                while (true)
+                {
+                    s_restart = false;
+                    service = new DnsWebService(isPortableApp, configFolder);
+                    service.RestartRequested += delegate ()
+                    {
+                        s_restart = true;
+                        waitHandle.Set();
+                    };
 
-                if (service.IsWebServiceTlsEnabled)
-                    serviceUrl = $"https://{Environment.MachineName.ToLowerInvariant()}:{service.WebServiceTlsPort}";
-                else
-                    serviceUrl = $"http://{Environment.MachineName.ToLowerInvariant()}:{service.WebServiceHttpPort}";
+                    await service.StartAsync(throwIfBindFails);
 
-                Console.WriteLine($"Technitium DNS Server v{service.Version} was started successfully.\r\nStarted on: {service.UpTimeStamp.ToLocalTime()} Local Time\r\nUsing config folder: {service.ConfigFolder}\r\n\r\nNote: Open {serviceUrl} in web browser to access web console.\r\n\r\nPress [CTRL + C] to stop...");
+                    string serviceUrl;
 
-                waitHandle.WaitOne();
+                    if (service.IsWebServiceTlsEnabled)
+                        serviceUrl = $"https://{Environment.MachineName.ToLowerInvariant()}:{service.WebServiceTlsPort}";
+                    else
+                        serviceUrl = $"http://{Environment.MachineName.ToLowerInvariant()}:{service.WebServiceHttpPort}";
+
+                    Console.WriteLine($"Technitium DNS Server v{service.Version} was started successfully.\r\nStarted on: {service.UpTimeStamp.ToLocalTime()} Local Time\r\nUsing config folder: {service.ConfigFolder}\r\n\r\nNote: Open {serviceUrl} in web browser to access web console.\r\n\r\nPress [CTRL + C] to stop...");
+
+                    waitHandle.WaitOne();
+
+                    if (s_stopping || !s_restart)
+                        break;
+
+                    Console.WriteLine("\r\nTechnitium DNS Server is restarting to apply a restored backup...");
+                    service.Dispose();
+                    service = null;
+
+                    // A stop signal that arrived during the dispose set the handle again, and must not be lost.
+                    if (s_stopping)
+                        break;
+
+                    waitHandle.Reset();
+                    if (s_stopping)
+                        break;
+                }
             }
             catch (Exception ex)
             {

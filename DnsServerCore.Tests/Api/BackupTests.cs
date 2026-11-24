@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -8,69 +10,83 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using DnsServerCore.Api;
 using DnsServerCore.Auth;
+using DnsServerCore.Data;
 using DnsServerCore.Tests.Auth;
+using DnsServerCore.Tests.Fixtures;
 using Xunit;
 
 namespace DnsServerCore.Tests.Api;
 
 /// <summary>
 /// /api/v1/backup: what each part's zip holds, who may download or restore each part, and the uploads a restore
-/// refuses before it changes anything. Restores that change the server are in <see cref="BackupRestoreTests"/>.
+/// refuses before it stages anything. Restores that go through are in <see cref="BackupRestoreTests"/>.
 /// </summary>
 public sealed class BackupTests : IClassFixture<RunningWebService>
 {
-    private const string Zone = "backup-content.test";
-
     private readonly WebServiceHarness _web;
 
     public BackupTests(RunningWebService running)
     {
         _web = running.Harness;
-
-        if (_web.DnsServer.AuthZoneManager.GetAuthZoneInfo(Zone) is null)
-            _web.DnsServer.AuthZoneManager.CreatePrimaryZone(Zone, false);
     }
 
-    /// <summary>Each part, a file every backup of it holds, and the test every entry in it passes.</summary>
-    public static readonly TheoryData<string, string[], string> Parts = new()
-    {
-        { "settings", ["dns.config", "webservice.config"], "config files" },
-        { "zones", ["zones/" + Zone + ".zone"], "zones/" },
-        { "dhcp", ["scopes/Default.scope"], "scopes/" },
-        { "apps", [], "apps/" },
-        { "signIn", ["auth.config", "signin.config"], "auth" },
-    };
-
     [Theory]
-    [MemberData(nameof(Parts))]
-    public async Task EachPart_HoldsItsFiles_AndNoOthers(string part, string[] required, string kind)
+    [InlineData("porter", "porter.db")]
+    [InlineData("history", "history.db")]
+    [InlineData("porter, history", "porter.db,history.db")]
+    public async Task EachPart_IsItsDatabase_AndNoOther(string parts, string files)
     {
-        BackupDownload download = await BackupCalls.DownloadAsync(_web, part);
+        BackupDownload download = await BackupCalls.DownloadAsync(_web, parts);
 
         Assert.Equal(HttpStatusCode.OK, download.Status);
         Assert.Equal("application/zip", download.ContentType);
         Assert.EndsWith("_backup.zip", download.FileName, StringComparison.Ordinal);
-        string[] entries = download.Entries;
-        Assert.All(required, file => Assert.Contains(file, entries));
-        Assert.All(entries, entry => Assert.True(BelongsTo(kind, entry), part + " holds " + entry));
+        Assert.Equal(files.Split(',').Order(StringComparer.Ordinal), download.Entries);
     }
 
     [Fact]
-    public async Task SeveralParts_AreOneZip()
+    public async Task TheAppsPart_HoldsOnlyTheAppsFolder()
     {
-        string[] entries = (await BackupCalls.DownloadAsync(_web, "settings, zones,signIn")).Entries;
+        string[] entries = (await BackupCalls.DownloadAsync(_web, "apps")).Entries;
 
-        Assert.Contains("dns.config", entries);
-        Assert.Contains("zones/" + Zone + ".zone", entries);
-        Assert.Contains("auth.config", entries);
-        Assert.DoesNotContain(entries, static entry => entry.StartsWith("scopes/", StringComparison.Ordinal));
+        Assert.All(entries, static entry => Assert.StartsWith("apps/", entry, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The copy is a whole database a server could start on, taken while this one runs, with a zone made a moment
+    /// ago and not yet saved by its timer in it. No copy is left in the config folder.
+    /// </summary>
+    [Fact]
+    public async Task ThePorterCopy_HoldsWhatTheServerHolds_IncludingChangesNotYetSaved()
+    {
+        const string zone = "backup-content.test";
+        if (_web.DnsServer.AuthZoneManager.GetAuthZoneInfo(zone) is null)
+        {
+            _web.DnsServer.AuthZoneManager.CreatePrimaryZone(zone, false);
+            _web.DnsServer.AuthZoneManager.SaveZoneSoon(zone);
+        }
+
+        byte[] zip = await BackupCalls.TakeAsync(_web, "porter");
+
+        using ConfigFolder copy = new();
+        await File.WriteAllBytesAsync(
+            copy.PathOf("porter.db"),
+            EntryOf(zip, "porter.db"),
+            TestContext.Current.CancellationToken
+        );
+        List<object?[]> zones = await AuthStore.RowsAsync(copy.Path, "SELECT name FROM zones");
+        Assert.Contains(zones, static row => (string?)row[0] == zone);
+        List<object?[]> check = await AuthStore.RowsAsync(copy.Path, "PRAGMA integrity_check");
+        Assert.Equal("ok", check[0][0]);
+
+        Assert.Empty(Directory.GetFiles(_web.WebService.ConfigFolder, "backup-copy-*"));
     }
 
     [Theory]
     [InlineData("", "Pick at least one part.")]
-    [InlineData("blocking", "isn't in backups yet")]
-    [InlineData("queryHistory", "isn't in backups yet")]
-    [InlineData("zones,nope", "isn't a part")]
+    [InlineData("porter,nope", "isn't a part")]
+    [InlineData("zones", "isn't a part")]
+    [InlineData("signIn", "isn't a part")]
     public async Task BadParts_AreRefused(string parts, string message)
     {
         BackupDownload download = await BackupCalls.DownloadAsync(_web, parts);
@@ -81,7 +97,7 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
             Assert.Contains(message, first, StringComparison.Ordinal);
         }
 
-        V1Reply restore = await BackupCalls.RestoreAsync(_web, Zips.Of(("dns.config", "DC"u8.ToArray())), parts);
+        V1Reply restore = await BackupCalls.RestoreAsync(_web, Zips.Of(("porter.db", "x"u8.ToArray())), parts);
         Assert.Contains(message, BackupCalls.FieldErrors(restore, "parts")[0], StringComparison.Ordinal);
     }
 
@@ -91,10 +107,14 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
         string admin = await _web.AdminSessionAsync();
         (_, string modifier) = await _web.CreateApiTokenAsync(
             admin,
-            new { settings = WebServiceHarness.Flags(view: true, modify: true) }
+            new
+            {
+                settings = WebServiceHarness.Flags(view: true, modify: true),
+                administration = WebServiceHarness.Flags(view: true, modify: true, delete: true),
+            }
         );
 
-        BackupDownload download = await BackupCalls.DownloadAsync(_web, "settings", token: modifier);
+        BackupDownload download = await BackupCalls.DownloadAsync(_web, "porter", token: modifier);
         Assert.Equal(HttpStatusCode.Forbidden, download.Status);
         AssertRequired(download.Body, "settings", "delete");
 
@@ -102,25 +122,25 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
             HttpMethod.Post,
             "backup/inspect",
             modifier,
-            BackupCalls.Upload(Zips.Of(("dns.config", "DC"u8.ToArray())), null)
+            BackupCalls.Upload(Zips.Of(("porter.db", "x"u8.ToArray())), null)
         );
         inspect.Expect(HttpStatusCode.Forbidden, "forbidden");
 
-        (await _web.V1Async(HttpMethod.Get, "backup?parts=settings"))
+        (await _web.V1Async(HttpMethod.Get, "backup?parts=porter"))
             .Expect(HttpStatusCode.Unauthorized, "unauthenticated");
     }
 
     /// <summary>
-    /// A part that another section owns needs that section's flag on top of settings: delete. A caller with
-    /// settings: delete alone is refused, naming the section and flag; with the flag added, the call gets past the
-    /// check. The restore uses a file without the part, so it ends in a 422 and changes nothing.
+    /// Each part needs its own section's flag on top of settings: delete. porter.db, which holds password hashes,
+    /// sessions, and keys, needs administration: delete even to download. A caller with settings: delete alone is
+    /// refused, naming the section and flag; with the flag added, the call gets past the check. The restore uses a
+    /// file without the part, so it ends in a 422 and stages nothing.
     /// </summary>
     [Theory]
-    [InlineData("zones", "zones", "view", "delete")]
-    [InlineData("dhcp", "dhcp", "view", "delete")]
+    [InlineData("porter", "administration", "delete", "delete")]
+    [InlineData("history", "logs", "view", "delete")]
     [InlineData("apps", "apps", "view", "delete")]
-    [InlineData("signIn", "administration", "delete", "delete")]
-    public async Task AnOwnedPart_NeedsItsSectionsFlag(string part, string section, string download, string restore)
+    public async Task APart_NeedsItsSectionsFlag(string part, string section, string download, string restore)
     {
         string user = await _web.CreateUserAsync("backup-" + part);
         User holder = _web.AuthManager.GetUser(user) ?? throw new InvalidOperationException("No user.");
@@ -134,7 +154,9 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
             new { settings = WebServiceHarness.Flags(view: true, modify: true, delete: true) },
             "settings only " + part
         );
-        byte[] other = Zips.Of(("log.config", "LS"u8.ToArray()));
+        byte[] other = part == "apps"
+            ? Zips.Of(("history.db", "x"u8.ToArray()))
+            : Zips.Of(("apps/Example/dnsApp.config", "x"u8.ToArray()));
 
         BackupDownload refused = await BackupCalls.DownloadAsync(_web, part, token: settingsOnly);
         Assert.Equal(HttpStatusCode.Forbidden, refused.Status);
@@ -162,10 +184,12 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
         _web.AuthManager.SetPermission(owner, holder, PermissionFlag.ViewModifyDelete);
         V1Reply allowed = await BackupCalls.RestoreAsync(_web, other, part, session);
         Assert.Contains("holds no", BackupCalls.FieldErrors(allowed, "parts")[0], StringComparison.Ordinal);
+        AssertNothingStaged();
     }
 
+    /// <summary>Restoring porter.db replaces every user and session, which a token can't do.</summary>
     [Fact]
-    public async Task RestoringSignIn_NeedsAConsoleSession()
+    public async Task RestoringPorter_NeedsAConsoleSession()
     {
         (_, string token) = await _web.CreateApiTokenAsync(
             await _web.AdminSessionAsync(),
@@ -174,58 +198,41 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
                 settings = WebServiceHarness.Flags(view: true, modify: true, delete: true),
                 administration = WebServiceHarness.Flags(view: true, modify: true, delete: true),
             },
-            "sign-in restorer"
+            "porter restorer"
         );
-        byte[] zip = Zips.Of(("auth.config", "AS"u8.ToArray()));
+        byte[] zip = await BackupCalls.TakeAsync(_web, "porter");
 
         V1Reply reply = await _web.V1WithTokenAsync(
             HttpMethod.Post,
             "backup/restore",
             token,
-            BackupCalls.Upload(zip, "signIn")
+            BackupCalls.Upload(zip, "porter")
         );
 
         reply.Expect(HttpStatusCode.Forbidden, "forbidden");
         Assert.Equal(JsonValueKind.Null, reply.Json.GetProperty("required").ValueKind);
+        AssertNothingStaged();
     }
 
     [Theory]
     [InlineData("../evil.config")]
-    [InlineData("zones/../../evil.zone")]
-    [InlineData("zones\\..\\..\\evil.zone")]
-    [InlineData("/tmp/evil.zone")]
-    [InlineData("C:/evil.zone")]
+    [InlineData("apps/../../evil.dll")]
+    [InlineData("apps\\..\\..\\evil.dll")]
+    [InlineData("/tmp/evil.dll")]
+    [InlineData("C:/evil.dll")]
     public async Task AZipWithAPathOutsideTheConfigFolder_IsRefused_AndNothingIsWritten(string entry)
     {
         string folder = _web.WebService.ConfigFolder;
         string parent = Path.GetDirectoryName(folder) ?? folder;
-        byte[] zip = Zips.Of(("zones/kept.zone", "zone"u8.ToArray()), (entry, "planted"u8.ToArray()));
+        byte[] zip = Zips.Of(("apps/Kept/dnsApp.config", "kept"u8.ToArray()), (entry, "planted"u8.ToArray()));
 
-        V1Reply reply = await BackupCalls.RestoreAsync(_web, zip, "zones");
+        V1Reply reply = await BackupCalls.RestoreAsync(_web, zip, "apps");
 
         Assert.Contains("outside", BackupCalls.FieldErrors(reply, "file")[0], StringComparison.Ordinal);
-        Assert.False(File.Exists(Path.Combine(parent, "evil.zone")));
+        Assert.False(File.Exists(Path.Combine(parent, "evil.dll")));
         Assert.False(File.Exists(Path.Combine(parent, "evil.config")));
-        Assert.False(File.Exists(Path.Combine(folder, "zones", "kept.zone")));
-        Assert.NotNull(_web.DnsServer.AuthZoneManager.GetAuthZoneInfo(Zone));
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AnUploadOverTheLimit_IsTooLarge(bool declaresLength)
-    {
-        long size = ZipUploadLimits.Default.MaxBytes + (1024 * 1024);
-        HttpContent file = new StreamContent(new ZeroStream(size, declaresLength));
-
-        V1Reply reply = await _web.V1Async(
-            HttpMethod.Post,
-            "backup/restore",
-            BackupCalls.Upload(file, "zones"),
-            await _web.AdminSessionAsync()
-        );
-
-        reply.Expect(HttpStatusCode.RequestEntityTooLarge, "too-large");
+        Assert.False(Directory.Exists(Path.Combine(folder, "apps", "Kept")));
+        AssertNothingStaged();
     }
 
     [Fact]
@@ -234,7 +241,7 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
         V1Reply reply = await _web.V1Async(
             HttpMethod.Post,
             "backup/restore",
-            new { parts = "zones" },
+            new { parts = "porter" },
             await _web.AdminSessionAsync()
         );
 
@@ -243,16 +250,18 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
 
     public static readonly TheoryData<string, byte[], string, string> Refusals = new()
     {
-        { "file", Encoding.UTF8.GetBytes("not a zip"), "zones", "isn't a zip" },
-        { "file", Zips.Of(("README.md", "hello"u8.ToArray())), "zones", "isn't a Porter backup" },
-        { "file", Zips.Of(("dns.config", "XX not a config"u8.ToArray())), "settings", "isn't a file Porter wrote" },
-        { "file", Zips.Of(("scopes/x.scope", "XX"u8.ToArray())), "dhcp", "isn't a file Porter wrote" },
-        { "parts", Zips.Of(("zones/a.zone", "zone"u8.ToArray())), "settings,zones", "holds no settings" },
+        { "file", Encoding.UTF8.GetBytes("not a zip"), "porter", "isn't a zip" },
+        { "file", Zips.Of(("README.md", "hello"u8.ToArray())), "porter", "isn't a Porter backup" },
+        { "file", Zips.Of(("dns.config", "DC"u8.ToArray())), "porter", "isn't a Porter backup" },
+        { "file", Zips.Of(("porter.db", new byte[2048])), "porter", "isn't a database Porter wrote" },
+        { "file", Zips.Of(("porter.db", "garbage, not SQLite"u8.ToArray())), "porter", "Porter wrote" },
+        { "file", Zips.Of(("history.db", Array.Empty<byte>())), "history", "isn't a history.db Porter wrote" },
+        { "parts", Zips.Of(("history.db", "x"u8.ToArray())), "porter,history", "holds no porter" },
     };
 
     [Theory]
     [MemberData(nameof(Refusals))]
-    public async Task ABackupThatDoesntFit_IsRefused_BeforeAnythingChanges(
+    public async Task ABackupThatDoesntFit_IsRefused_AndNothingIsStaged(
         string field,
         byte[] zip,
         string parts,
@@ -262,13 +271,43 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
         V1Reply reply = await BackupCalls.RestoreAsync(_web, zip, parts);
 
         Assert.Contains(message, BackupCalls.FieldErrors(reply, field)[0], StringComparison.Ordinal);
-        Assert.NotNull(_web.DnsServer.AuthZoneManager.GetAuthZoneInfo(Zone));
+        AssertNothingStaged();
+    }
+
+    /// <summary>A real database of the wrong kind, or one with a migration this build doesn't know, is refused.
+    /// </summary>
+    [Fact]
+    public async Task TheWrongDatabase_OrOneFromANewerPorter_IsRefused()
+    {
+        byte[] zip = await BackupCalls.TakeAsync(_web, "porter,history");
+
+        byte[] swapped = Zips.Of(("porter.db", EntryOf(zip, "history.db")));
+        V1Reply wrong = await BackupCalls.RestoreAsync(_web, swapped, "porter");
+        Assert.Contains("isn't a porter.db", BackupCalls.FieldErrors(wrong, "file")[0], StringComparison.Ordinal);
+
+        using ConfigFolder edit = new();
+        await File.WriteAllBytesAsync(
+            edit.PathOf("porter.db"),
+            EntryOf(zip, "porter.db"),
+            TestContext.Current.CancellationToken
+        );
+        await AuthStore.ExecuteAsync(
+            edit.Path,
+            "INSERT INTO schemaversions (scriptname, applied) VALUES ('9999_FromTheFuture.sql', 0)"
+        );
+        byte[] newer = Zips.Of(
+            ("porter.db", await File.ReadAllBytesAsync(edit.PathOf("porter.db"), TestContext.Current.CancellationToken))
+        );
+
+        V1Reply refused = await BackupCalls.RestoreAsync(_web, newer, "porter");
+        Assert.Contains("newer Porter", BackupCalls.FieldErrors(refused, "file")[0], StringComparison.Ordinal);
+        AssertNothingStaged();
     }
 
     [Fact]
     public async Task Inspect_ListsThePartsAFileHolds()
     {
-        byte[] zip = await BackupCalls.TakeAsync(_web, "signIn,zones,settings");
+        byte[] zip = await BackupCalls.TakeAsync(_web, "history,porter");
 
         V1Reply reply = await _web.V1Async(
             HttpMethod.Post,
@@ -279,20 +318,27 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
 
         reply.Expect(HttpStatusCode.OK);
         Assert.Equal(
-            ["settings", "zones", "signIn"],
+            ["porter", "history"],
             reply.Json.GetProperty("parts").EnumerateArray().Select(static part => part.GetString())
         );
     }
 
-    private static bool BelongsTo(string kind, string entry) =>
-        kind switch
-        {
-            "config files" => entry is "dns.config" or "webservice.config" or "log.config"
-                || entry.EndsWith(".pfx", StringComparison.Ordinal)
-                || entry.EndsWith(".p12", StringComparison.Ordinal),
-            "auth" => entry is "auth.config" or "signin.config",
-            _ => entry.StartsWith(kind, StringComparison.Ordinal),
-        };
+    internal static byte[] EntryOf(byte[] zip, string name)
+    {
+        using ZipArchive archive = new(new MemoryStream(zip), ZipArchiveMode.Read);
+        ZipArchiveEntry entry = archive.GetEntry(name) ?? throw new InvalidOperationException("No " + name + ".");
+        using Stream source = entry.Open();
+        using MemoryStream content = new();
+        source.CopyTo(content);
+        return content.ToArray();
+    }
+
+    private void AssertNothingStaged()
+    {
+        string folder = _web.WebService.ConfigFolder;
+        Assert.False(Directory.Exists(Path.Combine(folder, DatabaseBackup.StagedFolder)));
+        Assert.False(Directory.Exists(Path.Combine(folder, "restore-incoming")));
+    }
 
     private static SectionFlags Flags(string flag) =>
         flag == "view" ? new SectionFlags(true, false, false) : new SectionFlags(true, true, true);

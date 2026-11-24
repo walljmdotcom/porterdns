@@ -62,7 +62,9 @@ internal static class ZipUpload
 
         try
         {
-            return await request.ReadFormAsync(cancellationToken);
+            // The form reader has a limit of its own, 128 MiB unless told otherwise, which a backup can pass.
+            FormOptions options = new() { MultipartBodyLengthLimit = maxBody };
+            return await request.ReadFormAsync(options, cancellationToken);
         }
         catch (InvalidDataException)
         {

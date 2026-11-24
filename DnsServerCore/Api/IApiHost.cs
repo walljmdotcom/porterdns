@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
 using DnsServerCore.Blocking;
@@ -110,14 +111,22 @@ internal interface IApiHost
     /// </summary>
     Task SaveSettingsAsync();
 
-    /// <summary>Writes a backup zip of <paramref name="parts"/> to <paramref name="zip"/>.</summary>
-    Task BackupAsync(Stream zip, BackupParts parts);
+    /// <summary>
+    /// Writes a backup zip of <paramref name="parts"/> to <paramref name="zip"/>, each database as one consistent
+    /// copy.
+    /// </summary>
+    Task BackupAsync(Stream zip, BackupParts parts, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Replaces each of <paramref name="parts"/> with the backup's copy, then restarts the services the restored
-    /// settings need, after the response. With <paramref name="caller"/> set, the restored users keep the caller's
-    /// user and session, and the caller joins Administrators.
+    /// Checks each of <paramref name="parts"/> in the backup and stages it beside the live files. Nothing the
+    /// server is using changes until the restart that swaps the staged files in.
     /// </summary>
-    /// <returns>Whether a service restarts.</returns>
-    Task<bool> RestoreAsync(Stream zip, BackupParts parts, UserSession? caller);
+    /// <exception cref="InvalidDataException">
+    /// A database in the backup is damaged, isn't Porter's, or is from a newer Porter. Nothing was staged, and the
+    /// message is fit to show the caller.
+    /// </exception>
+    Task StageRestoreAsync(Stream zip, BackupParts parts, CancellationToken cancellationToken);
+
+    /// <summary>Restarts the whole service a moment from now, after the response in flight is delivered.</summary>
+    void RestartSoon();
 }

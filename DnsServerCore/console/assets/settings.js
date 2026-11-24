@@ -27,22 +27,22 @@ const BACKUP_ACCESS = { section: "settings", sectionLabel: "Settings", view: "vi
 const FLAG_LABELS = { view: "View", modify: "Modify", delete: "Delete" };
 
 /**
- * A backup's parts, the section that owns each, and the flag it needs there to download and to restore. Settings'
- * own flag is the one every backup call needs.
+ * A backup's parts, the section that owns each, the flag it needs there to download and to restore on top of the
+ * settings flag every backup call needs, and whether a new backup includes it unless the user says otherwise.
  */
 const BACKUP_PARTS = [
-    { id: "settings", label: "Settings", hint: "DNS, web console, and log settings, with certificate files in the config folder.", section: "settings", sectionLabel: "Settings", download: "delete", restore: "delete" },
-    { id: "zones", label: "Zones", hint: "Every zone and its records.", section: "zones", sectionLabel: "Zones", download: "view", restore: "delete" },
-    { id: "dhcp", label: "DHCP scopes and leases", hint: "Scopes with their leases and reservations.", section: "dhcp", sectionLabel: "DHCP", download: "view", restore: "delete" },
-    { id: "apps", label: "Apps and their settings", hint: "Installed DNS apps, their code, and their configs.", section: "apps", sectionLabel: "Apps", download: "view", restore: "delete" },
-    { id: "signIn", label: "Sign-in, users, and API tokens", hint: "Users, groups, permissions, sessions, tokens, and the Keycloak settings.", section: "administration", sectionLabel: "Administration", download: "delete", restore: "delete" },
+    { id: "porter", label: "Everything Porter keeps", hint: "Settings, users and sign-in, zones and their keys, DHCP, devices, blocking, and certificates. It holds password hashes and keys, so keep the file somewhere safe.", section: "administration", sectionLabel: "Administration", download: "delete", restore: "delete", included: true },
+    { id: "history", label: "Charts and history", hint: "Statistics and query history, which can be large.", section: "logs", sectionLabel: "Logs", download: "view", restore: "delete", included: false },
+    { id: "apps", label: "Apps and their settings", hint: "Installed DNS apps, their code, and their configs.", section: "apps", sectionLabel: "Apps", download: "view", restore: "delete", included: true },
 ];
 
-const LATER_PARTS = [
-    { label: "Block lists, groups, and your rules", hint: "Arrives with blocking in the core." },
-    { label: "Charts", hint: "Arrives with the new statistics." },
-    { label: "Query history", hint: "Arrives with query logging in the core." },
-];
+/** The largest backup file a restore takes, as the server limits it. */
+const RESTORE_LIMIT = "1 GiB";
+
+/** How long after a restore the page first looks for the restarted server, how often after, and when it gives up. */
+const RESTART_FIRST_LOOK_MS = 4000;
+const RESTART_LOOK_EVERY_MS = 1000;
+const RESTART_GIVE_UP_MS = 120000;
 
 const TSIG_ALGORITHMS = [
     "hmac-sha256", "hmac-sha512", "hmac-sha384", "hmac-sha224", "hmac-sha1", "hmac-md5",
@@ -652,13 +652,12 @@ const SECTIONS = [
     { group: "Keeping records", id: "logging", title: "Logging", later: "Query history, chart retention, and log shipping arrive with phase 7." },
     {
         group: "Keeping records", id: "backup", title: "Backup and restore", kind: "actions", access: BACKUP_ACCESS,
-        blurb: "One file with the parts you pick. Restoring shows what a file holds and lets you pick which parts to put back.",
+        blurb: "One file with the parts you pick, each a whole copy taken while Porter runs. Restoring shows what a file holds, lets you pick which parts to put back, and restarts Porter onto them.",
         html: (d, me) => `
             <fieldset class="field">
                 <legend>Parts to include</legend>
                 <div class="check-list">
-                    ${BACKUP_PARTS.map(part => partCheckHtml("backup-part", part, me, "download", true)).join("")}
-                    ${LATER_PARTS.map(part => `<label class="check locked"><input type="checkbox" disabled><span><b>${esc(part.label)}</b><small>${esc(part.hint)}</small></span></label>`).join("")}
+                    ${BACKUP_PARTS.map(part => partCheckHtml("backup-part", part, me, "download", part.included)).join("")}
                 </div>
             </fieldset>
             <div class="button-row">
@@ -1104,19 +1103,44 @@ function follow(target) {
 }
 
 /**
+ * Reloads the page once the restarted server answers. The restart begins a moment after the restore's response, so
+ * the first look waits, and a look that fails means the server is still down.
+ */
+function reloadAfterRestart() {
+    const started = Date.now();
+    const look = async () => {
+        try {
+            const response = await fetch(location.href, { cache: "no-store", credentials: "same-origin" });
+            if (response.ok) {
+                location.reload();
+                return;
+            }
+        } catch {
+            // Still restarting.
+        }
+        if (Date.now() - started > RESTART_GIVE_UP_MS) {
+            toast("Porter hasn't come back yet. Reload this page to try again, and check the server log if it stays down.", { level: "error" });
+            return;
+        }
+        setTimeout(look, RESTART_LOOK_EVERY_MS);
+    };
+    setTimeout(look, RESTART_FIRST_LOOK_MS);
+}
+
+/**
  * Restoring from a file: the user picks a backup, the server says which parts it holds, the user picks which to
- * restore, and a confirm step says what restoring replaces and restarts.
+ * restore, and a confirm step says what restoring replaces and that Porter restarts.
  */
 function openRestoreSheet(me) {
     const dialog = sheet(
         RESTORE_SHEET,
         "Restore from a backup",
         `
-        <p class="muted">Restoring replaces each part you pick with the file's copy, and can't be undone. Restoring settings restarts the DNS service and the web console, as the old console's restore did. Restoring sign-in replaces every user, group, permission, session, and token with the file's; you stay signed in, and join Administrators so you can't be locked out.</p>
+        <p class="muted">Restoring replaces each part you pick with the file's copy. Porter checks the file first, then restarts onto it, which takes a few seconds and interrupts DNS while it does. Restoring everything Porter keeps replaces every user, session, and token with the file's, so you sign in again as a user the backup holds. What a restore replaced stays in the config folder until that part is restored again.</p>
         <div class="field">
             <label for="restore-file">Backup file</label>
             <input class="input" id="restore-file" type="file" accept=".zip,application/zip" aria-describedby="restore-file-hint restore-file-error">
-            <span class="hint" id="restore-file-hint">A zip Porter made, of at most 64 MiB.</span>
+            <span class="hint" id="restore-file-hint">A zip Porter made, of at most ${RESTORE_LIMIT}.</span>
             <p class="err" id="restore-file-error"></p>
         </div>
         <fieldset class="field" id="restore-parts" hidden aria-describedby="restore-parts-error">
@@ -1140,7 +1164,7 @@ function openRestoreSheet(me) {
         const partsError = error instanceof ApiError ? error.fieldError("parts") : null;
         if (fileError) setError(dialog, "restore-file-error", fileError);
         else if (partsError) setError(dialog, "restore-parts-error", partsError);
-        else setError(dialog, "restore-error", error instanceof ApiError && error.code === "too-large" ? "The file is larger than 64 MiB." : errorText(error));
+        else setError(dialog, "restore-error", error instanceof ApiError && error.code === "too-large" ? `The file is larger than ${RESTORE_LIMIT}.` : errorText(error));
     };
 
     file.addEventListener("change", async () => {
@@ -1175,12 +1199,11 @@ function openRestoreSheet(me) {
             return;
         }
 
-        const labels = BACKUP_PARTS.filter(part => parts.includes(part.id)).map(part => part.label.toLowerCase());
-        const restarts = parts.includes("settings") ? " Porter then restarts the DNS service and the web console, so this page reloads." : "";
-        const signIn = parts.includes("signIn") ? " Everyone else's sessions and tokens become the file's." : "";
+        const labels = BACKUP_PARTS.filter(part => parts.includes(part.id)).map(part => part.label[0].toLowerCase() + part.label.slice(1));
+        const signIn = parts.includes("porter") ? " Every user, session, and token becomes the file's, so you sign in again." : "";
         const confirmed = await confirmDialog({
             title: "Restore from this backup?",
-            text: `This replaces ${labels.join(", ")} with the file's copy and can't be undone.${signIn}${restarts}`,
+            text: `This replaces ${labels.join(", ")} with the file's copy, and Porter restarts onto it, interrupting DNS for a few seconds.${signIn}`,
             confirmLabel: "Restore",
         });
         if (!confirmed) return;
@@ -1190,15 +1213,10 @@ function openRestoreSheet(me) {
         form.append("file", chosen, chosen.name);
         submit.disabled = true;
         try {
-            const restored = await api.upload("POST", "/backup/restore", form);
+            await api.upload("POST", "/backup/restore", form);
             dialog.close();
-            toast(`Restored ${BACKUP_PARTS.filter(part => restored.parts.includes(part.id)).map(part => part.label.toLowerCase()).join(", ")}.`);
-            if (restored.restarting || restored.parts.includes("signIn")) {
-                toast("Porter is restarting. This page reloads in a few seconds.", { level: "warning" });
-                setTimeout(() => location.reload(), FOLLOW_DELAY_MS);
-            } else {
-                for (const state of view.states.values()) if (!state.dirty) state.data = null;
-            }
+            toast("The backup checked out. Porter is restarting onto it, and this page reloads when it's back.", { level: "warning" });
+            reloadAfterRestart();
         } catch (error) {
             submit.disabled = false;
             showFailure(error);

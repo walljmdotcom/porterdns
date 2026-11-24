@@ -10,6 +10,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
+using DnsServerCore.Data;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -23,53 +24,46 @@ internal enum BackupParts : byte
 {
     None = 0,
 
-    /// <summary>dns.config, webservice.config, log.config, and certificate files in the config folder.</summary>
-    Settings = 1,
+    /// <summary>
+    /// porter.db: settings, users and sessions, zones and their keys, DHCP, devices, blocking, and certificates.
+    /// </summary>
+    Porter = 1,
 
-    Zones = 2,
-
-    /// <summary>DHCP scopes, with their leases and reservations.</summary>
-    Dhcp = 4,
+    /// <summary>history.db: statistics and the query log.</summary>
+    History = 2,
 
     /// <summary>Installed DNS apps and their configs.</summary>
-    Apps = 8,
-
-    /// <summary>auth.config and signin.config: users, groups, grants, sessions, tokens, and sign-in settings.</summary>
-    SignIn = 16,
+    Apps = 4,
 }
 
 internal sealed record BackupInspectResponse(IReadOnlyList<string> Parts);
 
-/// <param name="Restarting">Whether the DNS service or the web console restarts after the response.</param>
-internal sealed record BackupRestoreResponse(IReadOnlyList<string> Parts, bool Restarting);
+internal sealed record BackupRestoreResponse(IReadOnlyList<string> Parts);
 
 /// <summary>The parts' API names, and which files in a backup zip belong to each.</summary>
 internal static class BackupZip
 {
     private const string Field = "parts";
-    private const string PartList = "Use settings, zones, dhcp, apps, or signIn.";
+    private const string PartList = "Use porter, history, or apps.";
 
     private static readonly (string Name, BackupParts Part)[] Parts =
     [
-        ("settings", BackupParts.Settings),
-        ("zones", BackupParts.Zones),
-        ("dhcp", BackupParts.Dhcp),
+        ("porter", BackupParts.Porter),
+        ("history", BackupParts.History),
         ("apps", BackupParts.Apps),
-        ("signIn", BackupParts.SignIn),
     ];
 
     /// <summary>
-    /// The section each part belongs to, and the flag it needs there: to download it, since the zip carries that
-    /// section's data, and to restore it, since a restore replaces what that section owns. Settings needs no more
-    /// than the settings: delete every backup call holds.
+    /// The section each part belongs to, and the flag it needs there on top of the settings: delete every backup
+    /// call holds. porter.db holds password hashes, sessions, and keys, so it needs administration: delete to
+    /// download as well as to restore. The others need view to download and delete to restore, since a restored app
+    /// runs its own code.
     /// </summary>
     private static readonly PartOwner[] Owners =
     [
-        new(BackupParts.Settings, PermissionSection.Settings, PermissionFlag.Delete, PermissionFlag.Delete),
-        new(BackupParts.Zones, PermissionSection.Zones, PermissionFlag.View, PermissionFlag.Delete),
-        new(BackupParts.Dhcp, PermissionSection.DhcpServer, PermissionFlag.View, PermissionFlag.Delete),
+        new(BackupParts.Porter, PermissionSection.Administration, PermissionFlag.Delete, PermissionFlag.Delete),
+        new(BackupParts.History, PermissionSection.Logs, PermissionFlag.View, PermissionFlag.Delete),
         new(BackupParts.Apps, PermissionSection.Apps, PermissionFlag.View, PermissionFlag.Delete),
-        new(BackupParts.SignIn, PermissionSection.Administration, PermissionFlag.Delete, PermissionFlag.Delete),
     ];
 
     /// <summary>
@@ -99,27 +93,6 @@ internal static class BackupZip
         PermissionFlag Restore
     );
 
-    /// <summary>Parts the API names that a later phase adds.</summary>
-    private static readonly string[] LaterParts = ["blocking", "stats", "queryHistory"];
-
-    /// <summary>The config files each part restores, and the two bytes the engine's format starts with.</summary>
-    private static readonly (string Entry, BackupParts Part, string Format)[] ConfigFiles =
-    [
-        ("dns.config", BackupParts.Settings, "DC"),
-        ("webservice.config", BackupParts.Settings, "WC"),
-        ("log.config", BackupParts.Settings, "LS"),
-        ("auth.config", BackupParts.SignIn, "AS"),
-        ("signin.config", BackupParts.SignIn, "SI"),
-    ];
-
-    /// <summary>The folders each part restores.</summary>
-    private static readonly (string Prefix, BackupParts Part)[] Folders =
-    [
-        ("zones/", BackupParts.Zones),
-        ("scopes/", BackupParts.Dhcp),
-        ("apps/", BackupParts.Apps),
-    ];
-
     /// <summary>A comma-separated list of part names, with each bad name reported under <c>parts</c>.</summary>
     public static BackupParts Parse(string? text, Dictionary<string, string[]> errors)
     {
@@ -138,8 +111,6 @@ internal static class BackupZip
 
             if (part != BackupParts.None)
                 parts |= part;
-            else if (LaterParts.Contains(name, StringComparer.Ordinal))
-                problems.Add("'" + name + "' isn't in backups yet.");
             else
                 problems.Add("'" + FieldErrors.Shorten(name) + "' isn't a part. " + PartList);
         }
@@ -163,17 +134,12 @@ internal static class BackupZip
 
         foreach (ZipArchiveEntry entry in archive.Entries)
         {
-            foreach ((string name, BackupParts part, string _) in ConfigFiles)
-            {
-                if (entry.FullName == name)
-                    parts |= part;
-            }
-
-            foreach ((string prefix, BackupParts part) in Folders)
-            {
-                if (entry.FullName.StartsWith(prefix, StringComparison.Ordinal) && (entry.Name.Length > 0))
-                    parts |= part;
-            }
+            if (entry.FullName == DataStore.FileName(DatabaseName.Porter))
+                parts |= BackupParts.Porter;
+            else if (entry.FullName == DataStore.FileName(DatabaseName.History))
+                parts |= BackupParts.History;
+            else if (IsAppFile(entry))
+                parts |= BackupParts.Apps;
         }
 
         return parts;
@@ -182,77 +148,36 @@ internal static class BackupZip
     /// <summary>Refuses a zip that holds no part, for <see cref="ZipUpload.OpenAsync"/>.</summary>
     public static string? HasParts(ZipArchive archive) =>
         PartsIn(archive) == BackupParts.None
-            ? "The file isn't a Porter backup: it holds no settings, zones, DHCP scopes, apps, or sign-in."
+            ? "The file isn't a Porter backup: it holds no porter.db, history.db, or apps."
             : null;
 
-    /// <summary>
-    /// Why a part of <paramref name="parts"/> can't be restored from the zip: a config file or scope that isn't in
-    /// the engine's format. Null when each one starts as it should.
-    /// </summary>
-    public static string? FormatProblem(ZipArchive archive, BackupParts parts)
-    {
-        foreach (ZipArchiveEntry entry in archive.Entries)
-        {
-            string? format = null;
-
-            foreach ((string name, BackupParts part, string expected) in ConfigFiles)
-            {
-                if ((entry.FullName == name) && parts.HasFlag(part))
-                    format = expected;
-            }
-
-            if (parts.HasFlag(BackupParts.Dhcp) && entry.FullName.StartsWith("scopes/", StringComparison.Ordinal)
-                && entry.FullName.EndsWith(".scope", StringComparison.Ordinal))
-            {
-                format = "SC";
-            }
-
-            if ((format is not null) && !StartsWith(entry, format))
-                return "The backup's " + FieldErrors.Shorten(entry.FullName) + " isn't a file Porter wrote.";
-        }
-
-        return null;
-    }
-
-    private static bool StartsWith(ZipArchiveEntry entry, string format)
-    {
-        Span<byte> start = stackalloc byte[2];
-
-        try
-        {
-            using Stream stream = entry.Open();
-            return (stream.ReadAtLeast(start, start.Length, throwOnEndOfStream: false) == start.Length)
-                && start.SequenceEqual(Encoding.ASCII.GetBytes(format));
-        }
-        catch (InvalidDataException)
-        {
-            return false;
-        }
-    }
+    private static bool IsAppFile(ZipArchiveEntry entry) =>
+        entry.FullName.StartsWith(DatabaseBackup.AppsFolder + "/", StringComparison.Ordinal) && (entry.Name.Length > 0);
 }
 
 /// <summary>
-/// /api/v1/backup: a zip of the parts picked, and a restore from one. Every call needs settings: delete, since a
-/// backup holds secrets. Each part also needs its own section's flag: view to download zones, DHCP, or apps, and
-/// delete to restore them, since a restored app runs its own code; sign-in needs administration: delete for both. A
-/// restore replaces each part it is given, and restoring sign-in needs a console session, which the restored users
-/// keep.
+/// /api/v1/backup: a zip of the parts picked, and a restore from one. Every call needs settings: delete, and each
+/// part its own section's flag besides. A restore checks the file and stages it, and the whole service then restarts
+/// onto it, so nothing is replaced while the server is using it. Restoring porter.db replaces every user and
+/// session, which a token can't do, so it needs a console session.
 /// </summary>
 internal sealed class BackupEndpoints
 {
+    /// <summary>A backup holds whole databases, so it may be far larger than an app's zip.</summary>
+    internal static ZipUploadLimits UploadLimits { get; } =
+        new(1024L * 1024 * 1024, 8L * 1024 * 1024 * 1024, 10_000);
+
     private readonly IApiHost _host;
-    private readonly ZipUploadLimits _limits;
     private readonly SemaphoreSlim _restoring = new(1, 1);
 
-    private BackupEndpoints(IApiHost host, ZipUploadLimits limits)
+    private BackupEndpoints(IApiHost host)
     {
         _host = host;
-        _limits = limits;
     }
 
     public static void Map(RouteGroupBuilder api, IApiHost host)
     {
-        BackupEndpoints endpoints = new(host, ZipUploadLimits.Default);
+        BackupEndpoints endpoints = new(host);
         RouteGroupBuilder backup = api.MapGroup("/backup")
             .RequirePermission(PermissionSection.Settings, PermissionFlag.Delete);
 
@@ -284,9 +209,7 @@ internal sealed class BackupEndpoints
 
         try
         {
-            // The engine's backup can't be stopped part way, so a client that left is noticed once it ends.
-            await _host.BackupAsync(zip, parts);
-            cancellationToken.ThrowIfCancellationRequested();
+            await _host.BackupAsync(zip, parts, cancellationToken);
         }
         catch
         {
@@ -309,7 +232,7 @@ internal sealed class BackupEndpoints
     /// <summary>The parts an uploaded backup holds, so the console can offer them for a restore.</summary>
     private async Task<IResult> InspectAsync(HttpContext context, CancellationToken cancellationToken)
     {
-        IFormCollection form = await ZipUpload.ReadFormAsync(context, _limits, cancellationToken);
+        IFormCollection form = await ZipUpload.ReadFormAsync(context, UploadLimits, cancellationToken);
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
         await using Stream? zip = await OpenAsync(form, errors, cancellationToken);
 
@@ -323,7 +246,7 @@ internal sealed class BackupEndpoints
     private async Task<IResult> RestoreAsync(HttpContext context, CancellationToken cancellationToken)
     {
         UserSession caller = ApiCaller.Require(context);
-        IFormCollection form = await ZipUpload.ReadFormAsync(context, _limits, cancellationToken);
+        IFormCollection form = await ZipUpload.ReadFormAsync(context, UploadLimits, cancellationToken);
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
 
         StringValues named = form["parts"];
@@ -342,28 +265,24 @@ internal sealed class BackupEndpoints
         {
             BackupParts missing = parts & ~BackupZip.PartsIn(archive);
             if (missing != BackupParts.None)
+            {
                 errors["parts"] = ["The file holds no " + string.Join(", ", BackupZip.Names(missing)) + "."];
-            else if (BackupZip.FormatProblem(archive, parts) is string problem)
-                errors["file"] = [problem];
+                return ApiProblem.ValidationFailed(errors);
+            }
         }
-
-        if (errors.Count > 0)
-            return ApiProblem.ValidationFailed(errors);
 
         zip.Position = 0;
         if (!await _restoring.WaitAsync(0, cancellationToken))
             return ApiProblem.Conflict("Another restore is running.");
 
-        bool restarting;
         try
         {
-            restarting = await _host.RestoreAsync(zip, parts, parts.HasFlag(BackupParts.SignIn) ? caller : null);
+            await _host.StageRestoreAsync(zip, parts, cancellationToken);
         }
-        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
+        catch (InvalidDataException ex)
         {
-            _host.Log.Write(_host.GetClientEndPoint(context), "A backup couldn't be restored.", ex);
-            errors["file"] =
-                ["Part of the backup couldn't be read, after the parts before it were restored. See the server log."];
+            _host.Log.Write(_host.GetClientEndPoint(context), "A backup was refused, and nothing changed.", ex);
+            errors["file"] = [ex.Message];
             return ApiProblem.ValidationFailed(errors);
         }
         finally
@@ -375,24 +294,29 @@ internal sealed class BackupEndpoints
         string restored = string.Join(", ", names);
         _host.Log.Write(
             _host.GetClientEndPoint(context),
-            "[" + caller.User.Username + "] A backup was restored: " + restored + "."
+            "[" + caller.User.Username + "] A backup was staged to restore: " + restored + "."
         );
         _host.Events.PublishNotice(
             PermissionSection.Settings,
-            new NoticeEvent(NoticeLevel.Info, "A backup was restored: " + restored + ".", "/console/settings/backup")
+            new NoticeEvent(
+                NoticeLevel.Warning,
+                "Porter is restarting onto a restored backup: " + restored + ".",
+                "/console/settings/backup"
+            )
         );
 
-        return ApiJson.Ok(new BackupRestoreResponse(names, restarting));
+        _host.RestartSoon();
+        return ApiJson.Ok(new BackupRestoreResponse(names));
     }
 
-    private Task<Stream?> OpenAsync(
+    private static Task<Stream?> OpenAsync(
         IFormCollection form,
         Dictionary<string, string[]> errors,
         CancellationToken cancellationToken
     ) =>
         ZipUpload.OpenAsync(
             ZipUpload.FileOf(form),
-            _limits,
+            UploadLimits,
             BackupZip.HasParts,
             "Choose a backup file.",
             errors,
@@ -400,8 +324,8 @@ internal sealed class BackupEndpoints
         );
 
     /// <summary>
-    /// Refuses a part whose own section the caller lacks the flag for, naming the first. Restoring sign-in changes
-    /// who has access, which a token can't, and keeps the caller's own session, so it needs a console session too.
+    /// Refuses a part whose own section the caller lacks the flag for, naming the first, and a restore of porter.db
+    /// by a token.
     /// </summary>
     private ApiProblem? Refused(UserSession caller, BackupParts parts, bool restoring)
     {
@@ -412,7 +336,7 @@ internal sealed class BackupEndpoints
             return ApiProblem.Forbidden(section, flag);
         }
 
-        return restoring && parts.HasFlag(BackupParts.SignIn) && (caller.Type != UserSessionType.Console)
+        return restoring && parts.HasFlag(BackupParts.Porter) && (caller.Type != UserSessionType.Console)
             ? ApiProblem.SessionRequired()
             : null;
     }

@@ -50,9 +50,12 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     private string? _adminToken;
     private string? _adminSession;
 
-    private WebServiceHarness(ConfigFolder folder, DnsWebService webService, int httpPort)
+    private readonly Func<DnsWebService> _create;
+
+    private WebServiceHarness(ConfigFolder folder, DnsWebService webService, int httpPort, Func<DnsWebService> create)
     {
         _folder = folder;
+        _create = create;
         WebService = webService;
 
         // Cookies and redirects are handled by hand, so tests see each Set-Cookie and Location as sent.
@@ -62,7 +65,20 @@ internal sealed class WebServiceHarness : IAsyncDisposable
         };
     }
 
-    public DnsWebService WebService { get; }
+    public DnsWebService WebService { get; private set; }
+
+    /// <summary>
+    /// Disposes the service and starts a new one on the same folder, as the host program does when a restore asks
+    /// for a restart. Sessions and tokens made before are forgotten here, since the new service may not hold them.
+    /// </summary>
+    public async Task RestartAsync()
+    {
+        await WebService.DisposeAsync();
+        WebService = _create();
+        await WebService.StartAsync(throwIfBindFails: true);
+        _adminToken = null;
+        _adminSession = null;
+    }
 
     public Uri BaseAddress => _http.BaseAddress ?? throw new InvalidOperationException("No base address.");
 
@@ -109,18 +125,21 @@ internal sealed class WebServiceHarness : IAsyncDisposable
             int httpPort = LoopbackPorts.Free();
             await WriteConfigAsync(folder, httpPort, LoopbackPorts.Free(), configureAuth);
 
-            DnsWebService webService = new(false, folder.Path)
-            {
-                ConfigureApiV1 = configureApi,
-                ArpSource = arp ?? new FakeArpSource(),
-                VendorRegistryHttpHandler = vendorHttp ?? FakeIeee.Unreachable,
-                BlockListHttpHandler = () => new FakeWeb(blockLists ?? new ConcurrentDictionary<string, string>()),
-                DhcpNetwork = dhcpNetwork ?? new FakeDhcpNetwork(),
-            };
+            Func<DnsWebService> create = () =>
+                new DnsWebService(false, folder.Path)
+                {
+                    ConfigureApiV1 = configureApi,
+                    ArpSource = arp ?? new FakeArpSource(),
+                    VendorRegistryHttpHandler = vendorHttp ?? FakeIeee.Unreachable,
+                    BlockListHttpHandler = () => new FakeWeb(blockLists ?? new ConcurrentDictionary<string, string>()),
+                    DhcpNetwork = dhcpNetwork ?? new FakeDhcpNetwork(),
+                };
+
+            DnsWebService webService = create();
             try
             {
                 await webService.StartAsync(throwIfBindFails: true);
-                return new WebServiceHarness(folder, webService, httpPort);
+                return new WebServiceHarness(folder, webService, httpPort, create);
             }
             catch (Exception ex) when ((ex is IOException or SocketException) && (attempt < StartAttempts))
             {
