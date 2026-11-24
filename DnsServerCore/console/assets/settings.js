@@ -649,7 +649,70 @@ const SECTIONS = [
             return { oidc, idleTimeoutSeconds: Math.round(minutes * 60) };
         },
     },
-    { group: "Keeping records", id: "logging", title: "Logging", later: "Query history, chart retention, and log shipping arrive with phase 7." },
+    {
+        group: "Keeping records", id: "logging", title: "Logging", saveLabel: "Save logging", undo: true,
+        blurb: "What Porter remembers about the queries it answers, for how long, and where its own log goes.",
+        html: (d, me) => {
+            const s = "logging";
+            const canDelete = holds(me, "logs", "delete") && holds(me, "dashboard", "delete");
+            return `
+                <h3 class="settings-sub">Query history</h3>
+                ${toggleField(s, "queryHistory.enabled", "Keep every query", "The Queries page lists them. With this off, the charts still count.", d.queryHistory.enabled)}
+                <div class="kv-grid">
+                    ${textField(s, "queryHistory.retentionDays", "Keep queries for (days)", d.queryHistory.retentionDays, { numeric: true, hint: "From 1 to 3650." })}
+                    ${textField(s, "statsRetentionDays", "Keep charts for (days)", d.statsRetentionDays ?? "", { numeric: true, hint: "Leave empty to keep them forever." })}
+                </div>
+                ${toggleField(s, "queryHistory.hideAddresses", "Hide who asked", "Stores a scrambled stand-in for each device and address from now on. Queries already kept stay as they are, and per-device charts stop.", d.queryHistory.hideAddresses)}
+                <h3 class="settings-sub">Server log</h3>
+                <div class="kv-grid">
+                    ${textField(s, "serverLog.retentionDays", "Keep log files for (days)", d.serverLog.retentionDays, { numeric: true, hint: "0 keeps every file." })}
+                    ${textField(s, "serverLog.folder", "Log folder", d.serverLog.folder, { hint: "Inside the config folder unless it starts with a slash." })}
+                </div>
+                ${toggleField(s, "serverLog.localTime", "Write times in the server's time zone", "Otherwise the log is in UTC.", d.serverLog.localTime)}
+                ${toggleField(s, "serverLog.logQueries", "Also write every query into the server log", "Query history already keeps them. This makes the log files large.", d.serverLog.logQueries)}
+                ${textField(s, "loki.url", "Send the log to Loki at", d.loki.url, { wide: true, placeholder: "https://loki.example/loki/api/v1/push", hint: "Loki's push address. Leave empty to send the log nowhere." })}
+                <h3 class="settings-sub">Start over</h3>
+                <div class="button-row">
+                    <button class="btn danger" type="button" data-delete-history ${canDelete ? "" : "disabled"}>Delete all charts and history</button>
+                </div>
+                ${canDelete ? "" : `<p class="hint">Needs ${esc(FLAG_LABELS.delete)} on Logs and on Dashboard.</p>`}`;
+        },
+        read: r => {
+            const stats = r.text("statsRetentionDays");
+            return {
+                queryHistory: {
+                    enabled: r.flag("queryHistory.enabled"),
+                    retentionDays: r.int("queryHistory.retentionDays"),
+                    hideAddresses: r.flag("queryHistory.hideAddresses"),
+                },
+                statsRetentionDays: stats === "" ? null : r.int("statsRetentionDays"),
+                serverLog: {
+                    retentionDays: r.int("serverLog.retentionDays"),
+                    folder: r.text("serverLog.folder"),
+                    localTime: r.flag("serverLog.localTime"),
+                    logQueries: r.flag("serverLog.logQueries"),
+                },
+                loki: { url: r.text("loki.url") },
+            };
+        },
+        wire: form => {
+            form.querySelector("[data-delete-history]")?.addEventListener("click", async () => {
+                const confirmed = await confirmDialog({
+                    title: "Delete all charts and history?",
+                    text: "Every stored query and every chart's counts are deleted, and can't be brought back. Porter keeps counting from now.",
+                    confirmLabel: "Delete everything",
+                });
+                if (!confirmed) return;
+                try {
+                    await api.delete("/queries");
+                    await api.delete("/stats");
+                    toast("Deleted all charts and history.");
+                } catch (error) {
+                    toast(errorText(error), { level: "error" });
+                }
+            });
+        },
+    },
     {
         group: "Keeping records", id: "backup", title: "Backup and restore", kind: "actions", access: BACKUP_ACCESS,
         blurb: "One file with the parts you pick, each a whole copy taken while Porter runs. Restoring shows what a file holds, lets you pick which parts to put back, and restarts Porter onto them.",

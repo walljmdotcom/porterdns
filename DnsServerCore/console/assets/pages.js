@@ -8,6 +8,8 @@ import { blockingCommands, renderBlocking } from "./blocking.js";
 import { clientsCommands, renderClients } from "./clients.js";
 import { dhcpCommands, renderDhcp } from "./dhcp.js";
 import { lookupCommands, renderLookup } from "./lookup.js";
+import { overviewCommands, renderOverview } from "./overview.js";
+import { queriesCommands, renderQueries } from "./queries.js";
 import { renderSettings, settingsCommands } from "./settings.js";
 import { renderSystem, systemCommands } from "./system.js";
 import { renderUsers, usersCommands } from "./users.js";
@@ -17,10 +19,12 @@ export const pages = [
     {
         id: "overview", path: "", label: "Overview", key: "o", sections: ["dashboard"],
         title: "Overview", blurb: "What the network asked for, and what was blocked.",
+        render: renderOverview, commands: overviewCommands,
     },
     {
         id: "queries", path: "queries", label: "Queries", key: "q", sections: ["logs"],
         title: "Queries", blurb: "Every lookup your network made. Open a row to see why it was answered or blocked, and change that in one step.",
+        render: renderQueries, commands: queriesCommands,
     },
     {
         id: "clients", path: "clients", label: "Clients", key: "c", sections: ["devices"],
