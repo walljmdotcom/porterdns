@@ -72,8 +72,6 @@ namespace DnsServerCore.Auth
 
         readonly ConcurrentDictionary<string, Group> _memberOfGroups;
 
-        bool? _hasDefaultCredentials; //only used for 'admin' user to cache hashing result
-
         #endregion
 
         #region constructor
@@ -337,61 +335,6 @@ namespace DnsServerCore.Auth
             RandomNumberGenerator.Fill(_salt);
 
             _passwordHash = GetPasswordHashFor(newPassword);
-            _hasDefaultCredentials = null; //reset
-        }
-
-        public bool HasDefaultCredentials()
-        {
-            if (!_username.Equals("admin", StringComparison.OrdinalIgnoreCase))
-                return false; //function is only for 'admin' user to cache hashing result
-
-            if (_hasDefaultCredentials is null)
-                _hasDefaultCredentials = _passwordHash.Equals(GetPasswordHashFor("admin"), StringComparison.Ordinal);
-
-            return _hasDefaultCredentials.Value;
-        }
-
-        public AuthenticatorKeyUri InitializedTOTP(string issuer)
-        {
-            switch (_type)
-            {
-                case UserType.Local:
-                case UserType.RemoteLDAP:
-                    if (_totpEnabled)
-                        throw new InvalidOperationException("Time-based one-time password (TOTP) is already enabled for user: " + _username);
-
-                    _totpKeyUri = AuthenticatorKeyUri.Generate(issuer, _username);
-
-                    return _totpKeyUri;
-
-                default:
-                    throw new InvalidOperationException("Time-based one-time password (TOTP) feature is only available for Local and LDAP users.");
-            }
-        }
-
-        public void EnableTOTP(string totp)
-        {
-            switch (_type)
-            {
-                case UserType.Local:
-                case UserType.RemoteLDAP:
-                    if (_totpKeyUri is null)
-                        throw new InvalidOperationException("Time-based one-time password (TOTP) was not initialized for user: " + _username);
-
-                    if (_totpEnabled)
-                        throw new InvalidOperationException("Time-based one-time password (TOTP) is already enabled for user: " + _username);
-
-                    Authenticator authenticator = new Authenticator(_totpKeyUri);
-
-                    if (!authenticator.IsTOTPValid(totp))
-                        throw new Exception("Invalid time-based one-time password (TOTP) was attempted for user: " + _username);
-
-                    _totpEnabled = true;
-                    break;
-
-                default:
-                    throw new InvalidOperationException("Time-based one-time password (TOTP) feature is only available for Local and LDAP users.");
-            }
         }
 
         /// <summary>Switches two-factor sign-in to a secret the user has already confirmed with a code.</summary>

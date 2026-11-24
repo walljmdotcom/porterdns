@@ -207,12 +207,6 @@ sealed partial class AuthManager
         }
     }
 
-    /// <summary>Writes users, groups, grants, sessions, and SSO settings as auth.config, for a backup.</summary>
-    public void WriteAuthBackupTo(Stream authConfig) => WriteConfigTo(authConfig);
-
-    /// <summary>Writes the sign-in settings in signin.config's format, for a backup.</summary>
-    public void WriteSignInBackupTo(Stream signInConfig) => WriteSignInConfigTo(signInConfig);
-
     private void ImportOrCreateDefault(string? resetAdminFile)
     {
         _groups = new ConcurrentDictionary<string, Group>(1, 4);

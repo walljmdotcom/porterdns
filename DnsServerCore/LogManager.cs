@@ -188,23 +188,6 @@ namespace DnsServerCore
             ApplySettings();
         }
 
-        /// <summary>Replaces the settings with a backup's log.config. A file that doesn't read is written to the console.</summary>
-        internal void RestoreConfig(Stream logConfig)
-        {
-            try
-            {
-                ReadConfigFrom(logConfig);
-            }
-            catch (Exception ex)
-            {
-                //log to console since logger failed to load
-                Console.Write(ex.ToString());
-                return;
-            }
-
-            ApplySettings();
-        }
-
         /// <summary>The settings log.config held.</summary>
         internal ServerLogSettingsRow CaptureSettings() =>
             new((long)_loggingType, _logFolder, _noStackTrace, _maxLogFileDays, _useLocalTime);
@@ -404,24 +387,6 @@ namespace DnsServerCore
             }
 
             _isRunning = false;
-        }
-
-        internal void BulkManipulateLogFiles(Action action)
-        {
-            lock (_logFileLock)
-            {
-                CloseCurrentLogFile();
-
-                try
-                {
-                    action();
-                }
-                finally
-                {
-                    if (_loggingType.HasFlag(LoggingType.File))
-                        StartNewLogFile();
-                }
-            }
         }
 
         private void ApplyLoggingType()

@@ -640,21 +640,6 @@ namespace DnsServerCore.Auth
             adminUser.AddToGroup(adminGroup);
         }
 
-        private async Task<User> AuthenticateUserAsync(string username, string password, string totp, IPAddress remoteAddress)
-        {
-            SignInResult result = await SignInLocalAsync(username, password, totp, remoteAddress, true, CancellationToken.None);
-
-            return result.Outcome switch
-            {
-                SignInOutcome.SignedIn => result.User,
-                SignInOutcome.LockedOut => throw new DnsWebServiceException("Max limit of " + MAX_LOGIN_ATTEMPTS + " attempts exceeded. Access blocked for " + (BLOCK_NETWORK_INTERVAL / 1000) + " seconds."),
-                SignInOutcome.TotpRequired => throw new TwoFactorAuthRequiredWebServiceException("A time-based one-time password (TOTP) is required for user: " + username),
-                SignInOutcome.InvalidTotp => throw new DnsWebServiceException("Invalid time-based one-time password (TOTP) was attempted for user: " + username),
-                SignInOutcome.Disabled => throw new DnsWebServiceException("User account is disabled. Please contact your administrator."),
-                _ => throw new DnsWebServiceException("Invalid username or password for user: " + username)
-            };
-        }
-
         private static IPAddress GetClientNetwork(IPAddress address)
         {
             switch (address.AddressFamily)
@@ -792,13 +777,6 @@ namespace DnsServerCore.Auth
             throw new DnsWebServiceException("User already exists: " + username);
         }
 
-        public bool HasDefaultCredentials()
-        {
-            User user = GetUser("admin");
-
-            return (user is not null) && user.HasDefaultCredentials();
-        }
-
         public void ChangeUsername(User user, string newUsername)
         {
             if (user.Username.Equals(newUsername, StringComparison.OrdinalIgnoreCase))
@@ -815,16 +793,6 @@ namespace DnsServerCore.Auth
 
             _users.TryRemove(oldUsername, out _);
             RekeyGrants();
-        }
-
-        public async Task<User> ChangePasswordAsync(string username, string password, string totp, IPAddress remoteAddress, string newPassword, int iterations, UserSession currentSession)
-        {
-            User user = await AuthenticateUserAsync(username, password, totp, remoteAddress);
-
-            user.ChangePassword(newPassword, iterations);
-            EndSignedInSessions(user, currentSession);
-
-            return user;
         }
 
         public bool DeleteUser(string username)
@@ -998,20 +966,6 @@ namespace DnsServerCore.Auth
             }
 
             return userSessions;
-        }
-
-        public async Task<UserSession> CreateSessionAsync(UserSessionType type, string tokenName, string username, string password, string totp, IPAddress remoteAddress, string userAgent)
-        {
-            User user = await AuthenticateUserAsync(username, password, totp, remoteAddress);
-
-            UserSession session = new UserSession(type, tokenName, user, remoteAddress, userAgent);
-
-            if (!_sessions.TryAdd(session.Token, session))
-                throw new DnsWebServiceException("Error while creating session. Please try again.");
-
-            user.LoggedInFrom(remoteAddress);
-
-            return session;
         }
 
         public UserSession CreateSession(UserSessionType type, string tokenName, string username, IPAddress remoteAddress, string userAgent)

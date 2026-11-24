@@ -248,7 +248,7 @@ internal sealed class ZoneEndpoints
         {
             try
             {
-                Zones.ImportRecords(zone.Name, records, true, false, false);
+                Zones.ImportRecords(zone.Name, records, true, false);
             }
             catch (Exception ex) when (ex is DnsServerException or InvalidOperationException or ArgumentException)
             {

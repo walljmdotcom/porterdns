@@ -52,14 +52,6 @@ public sealed partial class DnsWebService
         ReadSelfSignedCertificateFile();
     }
 
-    /// <summary>Replaces the console settings with a backup's webservice.config and loads its certificate.</summary>
-    internal void RestoreConsoleConfig(Stream webServiceConfig)
-    {
-        ReadConfigFrom(webServiceConfig);
-        ReadConsoleCertificateFile();
-        LoadConsoleCertificates(fromPorterDb: false);
-    }
-
     /// <summary>Writes the console settings in webservice.config's format, for a backup.</summary>
     internal void WriteConsoleBackupTo(Stream s) => WriteConfigTo(s);
 

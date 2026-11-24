@@ -178,66 +178,6 @@ public sealed partial class AuthZoneManager
         }
     }
 
-    /// <summary>
-    /// Loads the zone files of a backup into memory, replacing zones of the same names, and writes every zone to
-    /// porter.db in one transaction. A file that can't be read is logged and skipped, as upstream's restore did.
-    /// </summary>
-    /// <param name="zoneFiles">Each file's name in the backup, for the log, and its bytes.</param>
-    /// <param name="deleteExisting">Drop every zone first, so only the backup's remain.</param>
-    internal async Task RestoreZonesAsync(IReadOnlyList<(string Name, byte[] Bytes)> zoneFiles, bool deleteExisting)
-    {
-        await _storeGate.WaitAsync();
-        try
-        {
-            if (deleteExisting)
-                Flush();
-
-            foreach ((string name, byte[] bytes) in zoneFiles)
-            {
-                try
-                {
-                    if (GetAuthZoneInfo(ReadZoneName(bytes)) is AuthZoneInfo existing)
-                        DeleteZone(existing);
-
-                    using MemoryStream mS = new(bytes, false);
-                    AddLoaded(LoadZoneFrom(mS, DateTime.UtcNow));
-                    _dnsServer.LogManager.Write("DNS Server restored the zone file: " + name);
-                }
-                catch (Exception ex)
-                {
-                    _dnsServer.LogManager.Write("DNS Server failed to restore the zone file: " + name, ex);
-                }
-            }
-
-            SortIndex();
-
-            if (_database is not null)
-            {
-                await using SqliteConnection connection = await _database.OpenConnectionAsync(CancellationToken.None);
-                await StoredZone.WriteAllAsync(connection, CaptureAll(), imported: false, CancellationToken.None);
-            }
-        }
-        finally
-        {
-            _storeGate.Release();
-        }
-    }
-
-    /// <summary>Each zone in upstream's zone file format, under the name its zone file had, for a backup.</summary>
-    internal List<(string Name, byte[] Bytes)> BackupZoneFiles()
-    {
-        List<(string Name, byte[] Bytes)> files = [];
-        foreach (AuthZoneInfo zone in GetAllZones())
-        {
-            using MemoryStream mS = new();
-            WriteZoneTo(zone.Name, mS);
-            if (mS.Length > 0)
-                files.Add((zone.Name.ToLowerInvariant() + ZoneFileExtension, mS.ToArray()));
-        }
-
-        return files;
-    }
-
     private async Task WriteZonesAsync(IReadOnlyCollection<string> names)
     {
         await _storeGate.WaitAsync();

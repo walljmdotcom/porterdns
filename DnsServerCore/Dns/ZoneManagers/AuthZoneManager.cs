@@ -2561,7 +2561,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             return condensedRecords;
         }
 
-        internal void ImportRecords(string zoneName, IReadOnlyList<DnsResourceRecord> records, bool overwriteRecords, bool overwriteZone, bool overwriteSoaSerial)
+        internal void ImportRecords(string zoneName, IReadOnlyList<DnsResourceRecord> records, bool overwriteRecords, bool overwriteZone)
         {
             _ = _root.FindZone(zoneName, out _, out _, out ApexZone apexZone, out _);
             if ((apexZone is null) || !apexZone.Name.Equals(zoneName, StringComparison.OrdinalIgnoreCase))
@@ -2578,8 +2578,6 @@ namespace DnsServerCore.Dns.ZoneManagers
                 overwriteRecords = true; //set to true for optimization
             }
 
-            List<DnsResourceRecord> soaRRSet = null;
-
             foreach (KeyValuePair<string, Dictionary<DnsResourceRecordType, List<DnsResourceRecord>>> zoneEntry in DnsResourceRecord.GroupRecords(records))
             {
                 if (zoneName.Equals(zoneEntry.Key, StringComparison.OrdinalIgnoreCase))
@@ -2594,11 +2592,9 @@ namespace DnsServerCore.Dns.ZoneManagers
                                 break;
 
                             case DnsResourceRecordType.SOA:
-                                if (!overwriteSoaSerial)
-                                    rrsetEntry.Value[0].GetAuthSOARecordInfo().UseSoaSerialDateScheme = apexZone.GetRecords(DnsResourceRecordType.SOA)[0].GetAuthSOARecordInfo().UseSoaSerialDateScheme;
+                                rrsetEntry.Value[0].GetAuthSOARecordInfo().UseSoaSerialDateScheme = apexZone.GetRecords(DnsResourceRecordType.SOA)[0].GetAuthSOARecordInfo().UseSoaSerialDateScheme;
 
                                 apexZone.SetRecords(rrsetEntry.Key, rrsetEntry.Value);
-                                soaRRSet = rrsetEntry.Value;
                                 break;
 
                             default:
@@ -2650,9 +2646,6 @@ namespace DnsServerCore.Dns.ZoneManagers
                 }
             }
 
-            if (overwriteSoaSerial && (soaRRSet is not null) && ((apexZone is PrimaryZone) || (apexZone is ForwarderZone)))
-                apexZone.SetSoaSerial((soaRRSet[0].RDATA as DnsSOARecordData).Serial);
-
             SaveZoneSoon(apexZone.Name);
         }
 
@@ -2673,7 +2666,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             try
             {
-                ImportRecords(zoneName, records, overwriteRecords, overwriteZone, false);
+                ImportRecords(zoneName, records, overwriteRecords, overwriteZone);
             }
             catch (Exception ex) when (ex is DnsServerException or InvalidOperationException or ArgumentException)
             {
