@@ -1313,23 +1313,6 @@ namespace DnsServerCore
                 UsePollingFileWatcher = true
             };
 
-            string wwwFolderPath = Environment.GetEnvironmentVariable("DNS_SERVER_WEB_SERVICE_WWW_FOLDER_PATH");
-            if (string.IsNullOrEmpty(wwwFolderPath))
-            {
-                wwwFolderPath = Path.Combine(_appFolder, "www");
-            }
-            else if (!Directory.Exists(wwwFolderPath))
-            {
-                _log.Write("Web Service is falling back to the default web root folder since the folder configured by the DNS_SERVER_WEB_SERVICE_WWW_FOLDER_PATH environment variable does not exist: " + wwwFolderPath);
-                wwwFolderPath = Path.Combine(_appFolder, "www");
-            }
-
-            builder.Environment.WebRootFileProvider = new PhysicalFileProvider(wwwFolderPath)
-            {
-                UseActivePolling = true,
-                UsePollingFileWatcher = true
-            };
-
             builder.Services.AddResponseCompression(delegate (ResponseCompressionOptions options)
             {
                 options.EnableForHttps = true;
@@ -1452,29 +1435,14 @@ namespace DnsServerCore
 
             ConsoleFiles.Map(app, _appFolder, () => _webServiceCspFrameAncestorsHeader);
 
-            app.UseDefaultFiles();
-            app.UseStaticFiles(new StaticFileOptions()
-            {
-                OnPrepareResponse = delegate (StaticFileResponseContext ctx)
-                {
-                    ctx.Context.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
-                    ctx.Context.Response.Headers.CacheControl = "no-cache";
-                    ctx.Context.Response.Headers.XContentTypeOptions = "nosniff";
-                    ctx.Context.Response.Headers["Referrer-Policy"] = "same-origin";
-                    ctx.Context.Response.Headers.ContentSecurityPolicy =
-                        "default-src 'self'; " +
-                        "script-src 'self' 'unsafe-inline' 'unsafe-eval'; " +
-                        "style-src 'self' 'unsafe-inline'; " +
-                        "img-src 'self' data:; " +
-                        $"frame-ancestors {_webServiceCspFrameAncestorsHeader};";
-
-                    if (_webServiceCspFrameAncestorsHeader.Equals("'none'", StringComparison.OrdinalIgnoreCase))
-                        ctx.Context.Response.Headers.XFrameOptions = "DENY";
-                },
-                ServeUnknownFileTypes = true
-            });
-
             ConfigureWebServiceRoutes(app);
+
+            //the console is the only site here, so the bare address goes to it
+            app.MapGet("/", static context =>
+            {
+                context.Response.Redirect("/console/");
+                return Task.CompletedTask;
+            });
 
             if (formerEndPoints is not null)
             {
@@ -1810,6 +1778,10 @@ namespace DnsServerCore
 
             switch (request.Path)
             {
+                case "/":
+                    await next(context);
+                    return;
+
                 case "/api/status":
                 case "/api/sso/status":
                 case "/api/user/login":

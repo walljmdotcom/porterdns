@@ -13,14 +13,10 @@ namespace DnsServerCore.Tests.Api;
 
 /// <summary>
 /// The new console at /console/: its files, the index page every client-side route gets, the 404 for a missing
-/// asset, and its security headers, beside the old console at /, which stays as it was.
+/// asset, and its security headers. The bare address goes to it, and the old console's files are gone.
 /// </summary>
 public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
 {
-    private const string OldConsolePolicy =
-        "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; "
-        + "img-src 'self' data:; frame-ancestors 'none';";
-
     private static readonly string ConsoleFolder = Path.Combine(AppContext.BaseDirectory, "console");
 
     private readonly WebServiceHarness _web;
@@ -139,22 +135,17 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     }
 
     [Fact]
-    public async Task TheOldConsole_KeepsItsPageAndPolicy()
+    public async Task TheBareAddress_GoesToTheConsole_AndTheOldConsolesFilesAreGone()
     {
-        PageReply index = await _web.PageAsync(HttpMethod.Get, "");
-        PageReply script = await _web.PageAsync(HttpMethod.Get, "js/main.js");
+        PageReply root = await _web.PageAsync(HttpMethod.Get, "");
 
-        Assert.True(index.Status == HttpStatusCode.OK, index.ToString());
-        Assert.Equal(
-            await File.ReadAllTextAsync(
-                Path.Combine(AppContext.BaseDirectory, "www", "index.html"),
-                TestContext.Current.CancellationToken
-            ),
-            index.Body
-        );
-        Assert.Equal(OldConsolePolicy, index.Header("Content-Security-Policy"));
-        Assert.Equal(HttpStatusCode.OK, script.Status);
-        Assert.Equal(OldConsolePolicy, script.Header("Content-Security-Policy"));
+        Assert.True(root.Status == HttpStatusCode.Redirect, root.ToString());
+        Assert.Equal("/console/", root.Header("Location"));
+
+        foreach (string old in (string[])["index.html", "js/main.js", "css/main.css", "json/readme.txt"])
+            Assert.Equal(HttpStatusCode.NotFound, (await _web.PageAsync(HttpMethod.Get, old)).Status);
+
+        Assert.False(Directory.Exists(Path.Combine(AppContext.BaseDirectory, "www")));
     }
 
     [Theory]
