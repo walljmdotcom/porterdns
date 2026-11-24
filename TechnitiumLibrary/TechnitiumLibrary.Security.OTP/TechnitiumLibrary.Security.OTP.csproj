@@ -24,10 +24,6 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="QRCoder" Version="1.8.1" />
-	</ItemGroup>
-
-	<ItemGroup>
 		<ProjectReference Include="..\TechnitiumLibrary\TechnitiumLibrary.csproj" />
 	</ItemGroup>
 

@@ -17,7 +17,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 */
 
-using QRCoder;
 using System;
 using System.Security.Cryptography;
 using System.Web;
@@ -158,20 +157,6 @@ namespace TechnitiumLibrary.Security.OTP
         #endregion
 
         #region public
-
-        public byte[] GetQRCodePngImage(int pixelsPerModule = 5)
-        {
-            using (QRCodeGenerator qrGenerator = new QRCodeGenerator())
-            {
-                using (QRCodeData qrCodeData = qrGenerator.CreateQrCode(ToString(), QRCodeGenerator.ECCLevel.Q))
-                {
-                    using (PngByteQRCode qrCode = new PngByteQRCode(qrCodeData))
-                    {
-                        return qrCode.GetGraphic(pixelsPerModule);
-                    }
-                }
-            }
-        }
 
         public override string ToString()
         {

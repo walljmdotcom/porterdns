@@ -61,7 +61,6 @@
 	<ItemGroup>
 		<PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
 		<PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.13" />
-		<PackageReference Include="QRCoder" Version="1.8.1" />
 	</ItemGroup>
 
 	<!-- porter.db and history.db: typed commands from .sql files, and migrations embedded in this assembly. -->
