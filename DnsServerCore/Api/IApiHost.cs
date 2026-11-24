@@ -12,6 +12,7 @@ using DnsServerCore.Devices;
 using DnsServerCore.Dhcp;
 using DnsServerCore.Dns;
 using DnsServerCore.Dns.Applications;
+using DnsServerCore.History;
 using Microsoft.AspNetCore.Http;
 
 namespace DnsServerCore.Api;
@@ -38,10 +39,13 @@ internal interface IApiHost
     /// <summary>The DHCP server and its scopes.</summary>
     DhcpServer Dhcp { get; }
 
-    /// <summary>The devices seen on the network.</summary>
     /// <summary>The core blocking: lists, groups, rules, and pauses.</summary>
     BlockingManager Blocking { get; }
 
+    /// <summary>The query log and the 15-minute statistics.</summary>
+    QueryHistory History { get; }
+
+    /// <summary>The devices seen on the network.</summary>
     DeviceRegistry Devices { get; }
 
     /// <summary>The IEEE registries device vendors come from.</summary>

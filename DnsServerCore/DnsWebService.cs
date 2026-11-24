@@ -2311,6 +2311,9 @@ namespace DnsServerCore
                 // lists are no longer loaded: the core holds what they held.
                 await StartBlockingAsync(data);
 
+                // The query log and the 15-minute statistics, which the first start fills from the statistics above.
+                await StartHistoryAsync(data);
+
                 // Every import has run by now, so upstream's files move out of the way.
                 ImportedFiles.MoveAside(_configFolder, _log);
 
@@ -2368,6 +2371,8 @@ namespace DnsServerCore
                 //stop dns & save cache to disk
                 if (_dnsServer is not null)
                     await _dnsServer.DisposeAsync();
+
+                await StopHistoryAsync();
 
                 // Writes last-seen times and any grants DHCP or startup made.
                 await _authManager.FlushAsync();

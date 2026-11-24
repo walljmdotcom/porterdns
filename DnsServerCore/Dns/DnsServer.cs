@@ -2513,6 +2513,7 @@ namespace DnsServerCore.Dns
         private async Task<DnsDatagram> ProcessRequestAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, bool isRecursionAllowed)
         {
             ClientQueried?.Invoke(remoteEP.Address);
+            TraceRequest(request);
 
             foreach (IDnsRequestController requestController in _dnsApplicationManager.DnsRequestControllers)
             {

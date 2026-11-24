@@ -127,6 +127,37 @@ public sealed class CoreBlockingEndToEndTests
         Assert.Equal([Upstream], Addresses(await rig.Harness.QueryAsync("e." + Blocked)));
     }
 
+    /// <summary>
+    /// Each finished query is reported once, with how it ended and how long it took, and a blocked one with the
+    /// rule that blocked it. The query history is built on this.
+    /// </summary>
+    [Fact]
+    public async Task AFinishedQuery_IsReportedWithHowItEnded_AndWhatBlockedIt()
+    {
+        await using Rig rig = await Rig.StartAsync();
+        rig.Harness.Upstream.AnswerEveryName(Upstream, 0);
+        ConcurrentQueue<AnsweredQuery> answered = new();
+        rig.Server.QueryAnswered = answered.Enqueue;
+
+        await rig.Harness.QueryAsync("X." + Blocked);
+        await rig.Harness.QueryAsync("fine.example");
+        await DnsRequest.WaitUntilAsync(() => Task.FromResult(answered.Count >= 2), "both queries to be reported");
+        rig.Server.QueryAnswered = null;
+
+        Assert.Equal(2, answered.Count);
+        AnsweredQuery blocked = answered.Single(static query => query.Blocked.Blocked);
+        long ruleId = rig.Blocking.Rules().Single(static rule => rule.Value == Blocked).Id;
+        Assert.Equal(new BlockingVerdict(true, BlockingSource.Rule, ruleId, null, Blocked), blocked.Blocked);
+        Assert.Equal(DnsServerCore.ApplicationCommon.DnsServerResponseType.Blocked, blocked.ResponseType);
+        Assert.Equal("X." + Blocked, blocked.Request?.Question[0].Name);
+        Assert.True(blocked.Elapsed > TimeSpan.Zero);
+
+        AnsweredQuery resolved = answered.Single(static query => !query.Blocked.Blocked);
+        Assert.Equal(DnsServerCore.ApplicationCommon.DnsServerResponseType.Recursive, resolved.ResponseType);
+        Assert.Equal(DnsResponseCode.NoError, resolved.Response?.RCODE);
+        Assert.True(resolved.Elapsed > TimeSpan.Zero);
+    }
+
     private static string[] Addresses(DnsDatagram response) =>
     [
         .. response.Answer.Select(

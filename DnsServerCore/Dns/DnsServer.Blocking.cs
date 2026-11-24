@@ -59,6 +59,9 @@ public sealed partial class DnsServer
     /// </summary>
     private DnsDatagram CoreBlockedResponse(DnsDatagram request, BlockingVerdict verdict)
     {
+        if (request.Tag is QueryTrace trace)
+            trace.Blocked = verdict;
+
         DnsQuestionRecord question = request.Question[0];
         string by = verdict.Source == BlockingSource.Rule ? "rule=" : "list=" + verdict.ListId + "; entry=";
         string report = "source=porter; " + by + verdict.Rule;

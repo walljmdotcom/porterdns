@@ -1,0 +1,2 @@
+SELECT CAST(max(id) AS INTEGER)
+FROM queries

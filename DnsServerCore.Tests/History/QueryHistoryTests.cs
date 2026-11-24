@@ -1,0 +1,617 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Net;
+using System.Threading.Tasks;
+using DnsServerCore.ApplicationCommon;
+using DnsServerCore.Blocking;
+using DnsServerCore.Data;
+using DnsServerCore.Dns;
+using DnsServerCore.History;
+using DnsServerCore.Tests.Auth;
+using DnsServerCore.Tests.Devices;
+using TechnitiumLibrary.Net.Dns;
+using TechnitiumLibrary.Net.Dns.ResourceRecords;
+using Xunit;
+
+namespace DnsServerCore.Tests.History;
+
+/// <summary>
+/// The query history: what a recorded query's row holds, how rows are found again, the 15-minute counts and what is
+/// read from them, hidden addresses, how long things are kept, and the copy of the older statistics.
+/// </summary>
+public sealed class QueryHistoryTests
+{
+    private const string DeviceA = "dev-a";
+    private const string DeviceB = "dev-b";
+    private const string ClientA = "192.0.2.10";
+    private const string ClientB = "192.0.2.11";
+    private const string Stranger = "198.51.100.7";
+
+    private static readonly DateTime Noon = new(2026, 3, 1, 12, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public async Task ARow_HoldsWhatWasAskedAndHowItEnded_AndPagesReadNewestFirst()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        List<QueryRow> logged = [];
+        rig.History.Logged += logged.Add;
+
+        rig.Record(Query(Noon, ClientA, "WWW.Example.com", DnsServerResponseType.Authoritative, answer: "192.0.2.1"));
+        rig.Record(
+            Query(
+                Noon.AddSeconds(1),
+                Stranger,
+                "ads.tracker.test",
+                DnsServerResponseType.Blocked,
+                DnsResponseCode.NxDomain,
+                blocked: new BlockingVerdict(true, BlockingSource.Rule, 7, null, "tracker.test")
+            )
+        );
+        rig.Record(
+            Query(
+                Noon.AddSeconds(2),
+                ClientA,
+                "cdn.example.com",
+                DnsServerResponseType.Cached,
+                type: DnsResourceRecordType.AAAA,
+                protocol: DnsTransportProtocol.Tcp
+            )
+        );
+        rig.Record(Query(Noon.AddSeconds(3), ClientB, "up.test", DnsServerResponseType.UpstreamBlocked));
+        rig.Record(
+            Query(
+                Noon.AddSeconds(4),
+                ClientB,
+                "x.ads.test",
+                DnsServerResponseType.Blocked,
+                blocked: new BlockingVerdict(true, BlockingSource.List, null, 3, "||ads.test^")
+            )
+        );
+        rig.Record(
+            Query(
+                Noon.AddSeconds(5),
+                ClientB,
+                "telemetry.vendor.test",
+                DnsServerResponseType.Blocked,
+                blocked: new BlockingVerdict(true, BlockingSource.Rule, 9, null, "(?i)^telemetry\\.", true)
+            )
+        );
+        rig.Record(Query(Noon.AddSeconds(6), ClientB, "resolved.test", DnsServerResponseType.Recursive));
+
+        QueryPage first = await rig.History.PageAsync(Everything, null, 4, TestContext.Current.CancellationToken);
+        QueryPage second = await rig.History.PageAsync(
+            Everything,
+            first.NextBefore,
+            4,
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Equal(
+            [
+                "resolved.test Resolved dev=dev-b client=192.0.2.11 A NoError Udp by=//",
+                "telemetry.vendor.test Blocked dev=dev-b client=192.0.2.11 A NoError Udp by=Pattern//9 "
+                    + "(?i)^telemetry\\.",
+                "x.ads.test Blocked dev=dev-b client=192.0.2.11 A NoError Udp by=List/3/ ||ads.test^",
+                "up.test Blocked dev=dev-b client=192.0.2.11 A NoError Udp by=Upstream//",
+            ],
+            first.Items.Select(Describe)
+        );
+        Assert.Equal(
+            [
+                "cdn.example.com Cached dev=dev-a client=192.0.2.10 AAAA NoError Tcp by=//",
+                "ads.tracker.test Blocked dev= client=198.51.100.7 A NxDomain Udp by=Rule//7 tracker.test",
+                "www.example.com Local dev=dev-a client=192.0.2.10 A NoError Udp by=//",
+            ],
+            second.Items.Select(Describe)
+        );
+        Assert.Null(second.NextBefore);
+
+        QueryRow local = second.Items[^1];
+        Assert.Equal("""[{"type":"A","ttl":300,"data":"192.0.2.1"}]""", local.Answer);
+        Assert.Equal(new DateTimeOffset(Noon), local.At);
+        Assert.Null(first.Items[0].Answer);
+
+        // A listener hears each row with the id it is stored under.
+        Assert.Equal(
+            second.Items.Concat(first.Items).Select(static row => row.Id).Order(),
+            logged.Select(static row => row.Id)
+        );
+    }
+
+    [Fact]
+    public async Task Filters_FindQueriesByDeviceNameResultTypeCodeProtocolAndTime()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        rig.Record(Query(Noon, ClientA, "example.com", DnsServerResponseType.Authoritative));
+        rig.Record(Query(Noon.AddMinutes(1), ClientA, "ad.example.com", DnsServerResponseType.Blocked));
+        rig.Record(Query(Noon.AddMinutes(2), ClientB, "deep.ad.example.com", DnsServerResponseType.Recursive));
+        rig.Record(Query(Noon.AddMinutes(3), ClientB, "notexample.com", DnsServerResponseType.Recursive));
+        rig.Record(
+            Query(
+                Noon.AddMinutes(4),
+                ClientB,
+                "other.test",
+                DnsServerResponseType.Recursive,
+                DnsResponseCode.ServerFailure,
+                DnsResourceRecordType.AAAA,
+                DnsTransportProtocol.Https
+            )
+        );
+
+        Assert.Equal(["ad.example.com", "example.com"], await rig.NamesAsync(Everything with { DeviceId = DeviceA }));
+        Assert.Equal(
+            ["deep.ad.example.com", "ad.example.com", "example.com"],
+            await rig.NamesAsync(Everything with { Domain = "Example.COM." })
+        );
+        Assert.Equal(
+            ["deep.ad.example.com", "ad.example.com"],
+            await rig.NamesAsync(Everything with { Domain = "ad.example.com" })
+        );
+        Assert.Equal(
+            ["deep.ad.example.com"],
+            await rig.NamesAsync(Everything with { Domain = "example.com", DeviceId = DeviceB })
+        );
+        Assert.Equal(["ad.example.com"], await rig.NamesAsync(Everything with { Result = QueryResult.Blocked }));
+        Assert.Equal(["other.test"], await rig.NamesAsync(Everything with { Type = (int)DnsResourceRecordType.AAAA }));
+        Assert.Equal(
+            ["other.test"],
+            await rig.NamesAsync(Everything with { Rcode = (int)DnsResponseCode.ServerFailure })
+        );
+        Assert.Equal(
+            ["other.test"],
+            await rig.NamesAsync(Everything with { Protocol = (int)DnsTransportProtocol.Https })
+        );
+        Assert.Equal(
+            ["notexample.com", "deep.ad.example.com", "ad.example.com"],
+            await rig.NamesAsync(Everything with { From = Noon.AddMinutes(1), To = Noon.AddMinutes(4) })
+        );
+        Assert.Empty(await rig.NamesAsync(Everything with { From = Noon.AddHours(1) }));
+        Assert.Empty(await rig.NamesAsync(Everything with { To = Noon }));
+        Assert.Empty(await rig.NamesAsync(Everything with { DeviceId = "nobody" }));
+
+        // The counts leave the filter's own result out, so every result's count shows beside the one picked.
+        Dictionary<QueryResult, long> counts = await rig.History.CountsAsync(
+            Everything with { Domain = "example.com", Result = QueryResult.Blocked },
+            TestContext.Current.CancellationToken
+        );
+        Assert.Equal(1, counts[QueryResult.Local]);
+        Assert.Equal(1, counts[QueryResult.Blocked]);
+        Assert.Equal(1, counts[QueryResult.Resolved]);
+        Assert.False(counts.ContainsKey(QueryResult.Cached));
+    }
+
+    [Fact]
+    public async Task Counts_AreKeptPer15MinutesAndDevice_AndReadInWiderBuckets()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        const DnsServerResponseType blocked = DnsServerResponseType.Blocked;
+        const DnsServerResponseType resolved = DnsServerResponseType.Recursive;
+        rig.Record(Query(Noon.AddMinutes(1), ClientA, "a.test", DnsServerResponseType.Authoritative));
+        rig.Record(Query(Noon.AddMinutes(14), ClientA, "b.test", blocked, DnsResponseCode.NxDomain));
+        rig.Record(Query(Noon.AddMinutes(16), ClientB, "c.test", DnsServerResponseType.Cached));
+        rig.Record(Query(Noon.AddMinutes(70), ClientB, "d.test", resolved, DnsResponseCode.Refused));
+        rig.Record(Query(Noon.AddMinutes(71), Stranger, "e.test", resolved, DnsResponseCode.ServerFailure));
+        rig.Record(Dropped(Noon.AddMinutes(72), Stranger));
+        rig.Record(Query(Noon.AddHours(3), ClientA, "late.test", DnsServerResponseType.Recursive));
+
+        StatSeries quarters = await rig.History.StatsAsync(
+            Noon,
+            Noon.AddHours(2),
+            TimeSpan.FromMinutes(15),
+            null,
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Equal(8, quarters.Buckets.Count);
+        Assert.Equal(new DateTimeOffset(Noon.AddMinutes(15)), quarters.Buckets[1].Start);
+        Assert.Equal([2, 1, 0, 0, 3, 0, 0, 0], quarters.Buckets.Select(static bucket => bucket.Counts.Queries));
+        Assert.Equal(new StatCounts(1, 1, 2, 1, 1, 2, 1, 1, 1), quarters.Totals);
+        Assert.Equal(6, quarters.Totals.Queries);
+        Assert.Equal(2, quarters.Devices);
+
+        StatSeries hours = await rig.History.StatsAsync(
+            Noon,
+            Noon.AddHours(2),
+            TimeSpan.FromHours(1),
+            null,
+            TestContext.Current.CancellationToken
+        );
+        Assert.Equal([3, 3], hours.Buckets.Select(static bucket => bucket.Counts.Queries));
+        Assert.Equal(1, hours.Buckets[1].Counts.Dropped);
+
+        StatSeries oneDevice = await rig.History.StatsAsync(
+            Noon,
+            Noon.AddHours(2),
+            TimeSpan.FromHours(1),
+            DeviceB,
+            TestContext.Current.CancellationToken
+        );
+        Assert.Equal([1, 1], oneDevice.Buckets.Select(static bucket => bucket.Counts.Queries));
+        Assert.Equal(1, oneDevice.Devices);
+
+        // A dropped query is counted and never listed.
+        Assert.DoesNotContain("", await rig.NamesAsync(Everything));
+        Assert.Equal(6, (await rig.NamesAsync(Everything)).Count);
+
+        List<DeviceTotals> devices = await rig.History.TopDevicesAsync(
+            Noon,
+            Noon.AddHours(4),
+            10,
+            TestContext.Current.CancellationToken
+        );
+        Assert.Equal(
+            [new DeviceTotals(DeviceA, 3, 1), new DeviceTotals(DeviceB, 2, 0)],
+            devices
+        );
+        Dictionary<string, DeviceTotals> since = await rig.History.DeviceTotalsAsync(
+            Noon.AddHours(1),
+            TestContext.Current.CancellationToken
+        );
+        Assert.Equal(new DeviceTotals(DeviceA, 1, 0), since[DeviceA]);
+    }
+
+    [Fact]
+    public async Task TopNames_AndANamesTotals_ComeFromTheRows()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        BlockingVerdict byList = new(true, BlockingSource.List, null, 3, "||ads.test^");
+        BlockingVerdict byRule = new(true, BlockingSource.Rule, 5, null, "ads.test");
+
+        for (int i = 0; i < 3; i++)
+            rig.Record(Query(Noon.AddSeconds(i), ClientA, "busy.test", DnsServerResponseType.Recursive));
+
+        rig.Record(Query(Noon.AddSeconds(10), ClientA, "x.ads.test", DnsServerResponseType.Blocked, blocked: byList));
+        rig.Record(Query(Noon.AddSeconds(11), ClientB, "x.ads.test", DnsServerResponseType.Blocked, blocked: byRule));
+        rig.Record(Query(Noon.AddSeconds(12), Stranger, "y.ads.test", DnsServerResponseType.Blocked, blocked: byList));
+        rig.Record(Query(Noon.AddSeconds(13), ClientB, "ads.test", DnsServerResponseType.Recursive));
+        rig.Record(Query(Noon.AddHours(2), ClientB, "later.test", DnsServerResponseType.Recursive));
+
+        DateTimeOffset to = Noon.AddHours(1);
+        Assert.Equal(
+            [new DomainTotals("busy.test", 3, 0), new DomainTotals("x.ads.test", 2, 2)],
+            await rig.History.TopDomainsAsync(Noon, to, null, 2, TestContext.Current.CancellationToken)
+        );
+        Assert.Equal(
+            [new DomainTotals("ads.test", 1, 0), new DomainTotals("x.ads.test", 1, 1)],
+            await rig.History.TopDomainsAsync(Noon, to, DeviceB, 10, TestContext.Current.CancellationToken)
+        );
+
+        // What blocked a name most recently stands for the name.
+        Assert.Equal(
+            [
+                new BlockedDomainTotals("x.ads.test", 2, BlockedBy.Rule, null, 5, "ads.test"),
+                new BlockedDomainTotals("y.ads.test", 1, BlockedBy.List, 3, null, "||ads.test^"),
+            ],
+            await rig.History.TopBlockedDomainsAsync(Noon, to, null, 10, TestContext.Current.CancellationToken)
+        );
+
+        Assert.Equal(
+            (4L, 3L, 3L),
+            await rig.History.DomainAsync("ads.test", Noon, to, TestContext.Current.CancellationToken)
+        );
+        Assert.Equal(
+            (0L, 0L, 0L),
+            await rig.History.DomainAsync("nothing.test", Noon, to, TestContext.Current.CancellationToken)
+        );
+    }
+
+    [Fact]
+    public async Task HiddenAddresses_StoreAHashInPlaceOfTheClientAndDevice()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        HistoryOptions hidden = rig.History.Options with { HideAddresses = true };
+        await rig.History.SetOptionsAsync(hidden, TestContext.Current.CancellationToken);
+
+        rig.Record(Query(Noon, ClientA, "one.test", DnsServerResponseType.Recursive));
+        rig.Record(Query(Noon.AddSeconds(1), ClientA, "one.test", DnsServerResponseType.Recursive));
+        rig.Record(Query(Noon.AddSeconds(2), ClientB, "one.test", DnsServerResponseType.Recursive));
+
+        QueryPage page = await rig.History.PageAsync(Everything, null, 10, TestContext.Current.CancellationToken);
+        Assert.All(
+            page.Items,
+            static row =>
+            {
+                Assert.Null(row.Client);
+                Assert.Null(row.DeviceId);
+            }
+        );
+
+        // The hash still tells one client from another, and is the same for one client's every row.
+        (long queries, long clients, long _) = await rig.History.DomainAsync(
+            "one.test",
+            Noon,
+            Noon.AddHours(1),
+            TestContext.Current.CancellationToken
+        );
+        Assert.Equal((3L, 2L), (queries, clients));
+        List<object?[]> hashes = await AuthStore.RowsAsync(
+            rig.Folder.Path,
+            "SELECT DISTINCT length(client_hash) FROM queries",
+            DatabaseName.History
+        );
+        Assert.Equal(8L, Assert.Single(hashes)[0]);
+
+        StatSeries series = await rig.History.StatsAsync(
+            Noon,
+            Noon.AddHours(1),
+            TimeSpan.FromHours(1),
+            null,
+            TestContext.Current.CancellationToken
+        );
+        Assert.Equal(3, series.Totals.Queries);
+        Assert.Equal(0, series.Devices);
+
+        // The setting is stored, and a new history reads it.
+        await using Rig reopened = await Rig.OpenAsync(rig.Folder);
+        Assert.True(reopened.History.Options.HideAddresses);
+    }
+
+    [Fact]
+    public async Task WithLoggingOff_QueriesAreCountedAndNotListed()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        await rig.History.SetOptionsAsync(
+            rig.History.Options with { LogQueries = false },
+            TestContext.Current.CancellationToken
+        );
+
+        rig.Record(Query(Noon, ClientA, "quiet.test", DnsServerResponseType.Recursive));
+
+        Assert.Empty(await rig.NamesAsync(Everything));
+        StatSeries series = await rig.History.StatsAsync(
+            Noon,
+            Noon.AddHours(1),
+            TimeSpan.FromHours(1),
+            null,
+            TestContext.Current.CancellationToken
+        );
+        Assert.Equal(1, series.Totals.Queries);
+    }
+
+    [Fact]
+    public async Task OldRowsAndBuckets_AreDeletedAfterTheirDays_AndEverythingOnRequest()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        await rig.History.SetOptionsAsync(
+            rig.History.Options with { QueryDays = 2, StatDays = 5 },
+            TestContext.Current.CancellationToken
+        );
+        DateTime now = rig.Time.UtcNow;
+
+        rig.Record(Query(now.AddDays(-6), ClientA, "ancient.test", DnsServerResponseType.Recursive));
+        rig.Record(Query(now.AddDays(-3), ClientA, "old.test", DnsServerResponseType.Recursive));
+        rig.Record(Query(now.AddHours(-1), ClientA, "new.test", DnsServerResponseType.Recursive));
+        await rig.History.FlushAsync(TestContext.Current.CancellationToken);
+
+        await rig.History.DeleteOldAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(["new.test"], await rig.NamesAsync(Everything));
+        Assert.Equal(2, await rig.TotalAsync(now.AddDays(-30), now));
+
+        // Zero days keeps everything.
+        await rig.History.SetOptionsAsync(
+            rig.History.Options with { QueryDays = 0, StatDays = 0 },
+            TestContext.Current.CancellationToken
+        );
+        rig.Time.Advance(TimeSpan.FromDays(400));
+        await rig.History.DeleteOldAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(["new.test"], await rig.NamesAsync(Everything));
+
+        await rig.History.DeleteQueriesAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(await rig.NamesAsync(Everything));
+        Assert.Equal(2, await rig.TotalAsync(now.AddDays(-30), now));
+
+        await rig.History.DeleteStatsAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(0, await rig.TotalAsync(now.AddDays(-30), now));
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => rig.History.SetOptionsAsync(
+                rig.History.Options with { QueryDays = -1 },
+                TestContext.Current.CancellationToken
+            )
+        );
+    }
+
+    /// <summary>
+    /// The first open copies the per-minute statistics into their 15 minutes, and a day that has only its summary
+    /// left into one bucket at the day's start. A second open copies nothing, and ids carry on from the stored ones.
+    /// </summary>
+    [Fact]
+    public async Task TheOlderStatistics_AreCopiedIntoTheBucketsOnce_AndIdsCarryOn()
+    {
+        using ConfigFolder folder = new();
+        await DataStore.OpenAsync(folder.Path, TestContext.Current.CancellationToken);
+        DateTime yesterday = Noon.Date.AddDays(-1);
+        await AuthStore.RowsAsync(
+            folder.Path,
+            $"""
+            INSERT INTO stat_periods (
+                span_minutes, starts_at, queries, no_error, server_failure, nx_domain, refused, authoritative,
+                recursive, cached, blocked, dropped, clients
+            )
+            VALUES
+                (1, {Ms(Noon.AddMinutes(1))}, 10, 7, 1, 1, 1, 1, 2, 3, 4, 0, 2),
+                (1, {Ms(Noon.AddMinutes(14))}, 5, 5, 0, 0, 0, 5, 0, 0, 0, 0, 1),
+                (1, {Ms(Noon.AddMinutes(16))}, 3, 3, 0, 0, 0, 0, 3, 0, 0, 0, 1),
+                (1440, {Ms(Noon.Date)}, 18, 15, 1, 1, 1, 6, 5, 3, 4, 0, 2),
+                (1440, {Ms(yesterday)}, 100, 90, 4, 3, 2, 10, 20, 30, 39, 1, 5)
+            """,
+            DatabaseName.History
+        );
+
+        await using (Rig first = await Rig.OpenAsync(folder))
+        {
+            StatSeries today = await first.History.StatsAsync(
+                Noon,
+                Noon.AddMinutes(30),
+                TimeSpan.FromMinutes(15),
+                null,
+                TestContext.Current.CancellationToken
+            );
+            Assert.Equal(new StatCounts(6, 3, 2, 4, 0, 12, 1, 1, 1), today.Buckets[0].Counts);
+            Assert.Equal(3, today.Buckets[1].Counts.Resolved);
+
+            Assert.Equal(18, await first.TotalAsync(Noon.Date, Noon.Date.AddDays(1)));
+            StatSeries before = await first.History.StatsAsync(
+                yesterday,
+                Noon.Date,
+                TimeSpan.FromDays(1),
+                null,
+                TestContext.Current.CancellationToken
+            );
+            Assert.Equal(new StatCounts(10, 30, 20, 39, 1, 90, 3, 4, 2), before.Totals);
+
+            first.Record(Query(Noon, ClientA, "first.test", DnsServerResponseType.Recursive));
+            await first.History.FlushAsync(TestContext.Current.CancellationToken);
+        }
+
+        await using Rig second = await Rig.OpenAsync(folder);
+        Assert.Equal(19, await second.TotalAsync(Noon.Date, Noon.Date.AddDays(1)));
+
+        second.Record(Query(Noon.AddSeconds(1), ClientA, "second.test", DnsServerResponseType.Recursive));
+        QueryPage page = await second.History.PageAsync(Everything, null, 10, TestContext.Current.CancellationToken);
+        Assert.Equal(["second.test", "first.test"], page.Items.Select(static row => row.Name));
+        Assert.Equal(page.Items[1].Id + 1, page.Items[0].Id);
+    }
+
+    [Theory]
+    [InlineData("example.com", "com.example.")]
+    [InlineData("a.b.example.com", "com.example.b.a.")]
+    [InlineData("localhost", "localhost.")]
+    [InlineData("", "")]
+    public void ANamesLabels_AreReversed(string name, string reversed)
+    {
+        Assert.Equal(reversed, QueryHistory.ReverseName(name));
+    }
+
+    private static readonly QueryFilter Everything = new(null, null, null, null, null, null, null, null);
+
+    private static string Ms(DateTime at) =>
+        new DateTimeOffset(at).ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture);
+
+    private static string Describe(QueryRow row) =>
+        row.Name + " " + (QueryResult)row.Result + " dev=" + row.DeviceId + " client=" + row.Client + " "
+        + (DnsResourceRecordType)row.Type + " " + (DnsResponseCode)row.Rcode + " " + (DnsTransportProtocol)row.Protocol
+        + " by=" + (BlockedBy?)row.BlockedSource + "/" + row.BlockedListId + "/" + row.BlockedRuleId
+        + (row.BlockedRule is null ? "" : " " + row.BlockedRule);
+
+    /// <summary>An answered query, with an A record answer when <paramref name="answer"/> is an address.</summary>
+    private static AnsweredQuery Query(
+        DateTime at,
+        string client,
+        string name,
+        DnsServerResponseType responseType,
+        DnsResponseCode rcode = DnsResponseCode.NoError,
+        DnsResourceRecordType type = DnsResourceRecordType.A,
+        DnsTransportProtocol protocol = DnsTransportProtocol.Udp,
+        string? answer = null,
+        BlockingVerdict? blocked = null
+    )
+    {
+        DnsQuestionRecord[] question = [new(name, type, DnsClass.IN)];
+        DnsDatagram request = new(1, false, DnsOpcode.StandardQuery, false, false, true, false, false, false,
+            DnsResponseCode.NoError, question);
+        if (blocked is BlockingVerdict verdict)
+            request.Tag = new QueryTrace { Blocked = verdict };
+
+        DnsResourceRecord[]? records = answer is null
+            ? null
+            : [new(name, DnsResourceRecordType.A, DnsClass.IN, 300, new DnsARecordData(IPAddress.Parse(answer)))];
+        DnsDatagram response = new(1, true, DnsOpcode.StandardQuery, false, false, true, true, false, false, rcode,
+            question, records);
+
+        return new AnsweredQuery(
+            at,
+            request,
+            new IPEndPoint(IPAddress.Parse(client), 5353),
+            protocol,
+            response,
+            responseType,
+            TimeSpan.FromMilliseconds(3)
+        );
+    }
+
+    private static AnsweredQuery Dropped(DateTime at, string client) =>
+        new(
+            at,
+            null,
+            new IPEndPoint(IPAddress.Parse(client), 5353),
+            DnsTransportProtocol.Udp,
+            null,
+            DnsServerResponseType.Dropped,
+            TimeSpan.Zero
+        );
+
+    /// <summary>A query history on a folder of its own, where two addresses are known devices.</summary>
+    private sealed class Rig : IAsyncDisposable
+    {
+        private readonly ConfigFolder? _owned;
+        private readonly LogManager _log;
+
+        private Rig(ConfigFolder folder, ConfigFolder? owned, LogManager log, QueryHistory history, ManualTime time)
+        {
+            Folder = folder;
+            _owned = owned;
+            _log = log;
+            History = history;
+            Time = time;
+        }
+
+        public ConfigFolder Folder { get; }
+
+        public QueryHistory History { get; }
+
+        public ManualTime Time { get; }
+
+        /// <param name="folder">A folder the caller keeps; a new one, deleted with the rig, when null.</param>
+        public static async Task<Rig> OpenAsync(ConfigFolder? folder = null)
+        {
+            ConfigFolder? owned = folder is null ? new ConfigFolder() : null;
+            ConfigFolder used = folder ?? owned ?? throw new InvalidOperationException("No folder.");
+            DataStore data = await DataStore.OpenAsync(used.Path, TestContext.Current.CancellationToken);
+            LogManager log = new(false, used.Path);
+            ManualTime time = new(ManualTime.WholeMillisecondNow());
+            QueryHistory history = await QueryHistory.OpenAsync(
+                data.History,
+                data.Porter,
+                log,
+                static address => address.ToString() switch
+                {
+                    ClientA => DeviceA,
+                    ClientB => DeviceB,
+                    _ => null,
+                },
+                time,
+                TestContext.Current.CancellationToken
+            );
+
+            return new Rig(used, owned, log, history, time);
+        }
+
+        public void Record(AnsweredQuery query) => History.Record(query);
+
+        public async Task<List<string>> NamesAsync(QueryFilter filter) =>
+            [
+                .. (await History.PageAsync(filter, null, 100, TestContext.Current.CancellationToken)).Items
+                    .Select(static row => row.Name),
+            ];
+
+        public async Task<long> TotalAsync(DateTime from, DateTime to) =>
+            (await History.StatsAsync(
+                new DateTimeOffset(DateTime.SpecifyKind(from, DateTimeKind.Utc)),
+                new DateTimeOffset(DateTime.SpecifyKind(to, DateTimeKind.Utc)),
+                TimeSpan.FromDays(1),
+                null,
+                TestContext.Current.CancellationToken
+            )).Totals.Queries;
+
+        public async ValueTask DisposeAsync()
+        {
+            await History.DisposeAsync();
+            await _log.DisposeAsync();
+            _owned?.Dispose();
+        }
+    }
+}

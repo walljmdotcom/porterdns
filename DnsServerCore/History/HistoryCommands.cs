@@ -1,0 +1,361 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using DnsServerCore.Data;
+using JMW.Database.Sqlite.Abstractions;
+using Microsoft.Data.Sqlite;
+
+namespace DnsServerCore.History;
+
+/// <summary>One answered query, as the queries table keeps it.</summary>
+/// <param name="DeviceId">Null when the client isn't a known device, or history hides addresses.</param>
+/// <param name="Client">The client's address. Null when history hides addresses.</param>
+/// <param name="Type">The DNS record type's number.</param>
+/// <param name="Result">A <see cref="QueryResult"/>.</param>
+/// <param name="Rcode">The response code's number.</param>
+/// <param name="Protocol">A DnsTransportProtocol.</param>
+/// <param name="Answer">A JSON array of the answer's first records, each { type, ttl, data }.</param>
+/// <param name="BlockedSource">A <see cref="BlockedBy"/>, or null.</param>
+/// <param name="Via">The forwarder that answered, when one did.</param>
+internal sealed record QueryRow(
+    long Id,
+    DateTimeOffset At,
+    string? DeviceId,
+    string? Client,
+    string Name,
+    long Type,
+    long Result,
+    long Rcode,
+    long Protocol,
+    long DurationUs,
+    string? Answer,
+    long? BlockedSource,
+    long? BlockedListId,
+    long? BlockedRuleId,
+    string? BlockedRule,
+    string? Via
+);
+
+internal sealed record QueryCountRow(long Result, long? Queries);
+
+/// <summary>The counts of every device in one 15 minutes, summed.</summary>
+internal sealed record StatBucketRow(
+    DateTimeOffset Start,
+    long? Local,
+    long? Cached,
+    long? Resolved,
+    long? Blocked,
+    long? Dropped,
+    long? NoError,
+    long? NxDomain,
+    long? ServerFailure,
+    long? Refused
+);
+
+internal sealed record StatDeviceRow(string DeviceId, long? Queries, long? Blocked);
+
+internal sealed record TopDomainRow(string Name, long? Queries, long? Blocked);
+
+/// <param name="LastId">The newest blocked query for the name, whose list or rule stands for the rest.</param>
+internal sealed record TopBlockedDomainRow(string Name, long? Queries, long? LastId);
+
+internal sealed record QueryBlockingRow(
+    long? BlockedSource,
+    long? BlockedListId,
+    long? BlockedRuleId,
+    string? BlockedRule
+);
+
+internal sealed record DomainTotalsRow(long? Queries, long? Clients, long? Blocked);
+
+/// <summary>The query log and the 15-minute statistics in history.db.</summary>
+[CommandDatabase(DatabaseName.History)]
+internal static partial class HistoryCommands
+{
+    /// <summary>When the older statistics were copied into the buckets; no row before that.</summary>
+    [DatabaseCommand("Sql/SelectHistoryImport.sql")]
+    public static partial IAsyncEnumerable<DateTimeOffset> SelectHistoryImportAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken
+    );
+
+    [DatabaseCommand("Sql/InsertHistoryImport.sql")]
+    public static partial IAsyncEnumerable<NoRows> InsertHistoryImportAsync(
+        SqliteConnection connection,
+        DateTimeOffset importedAt,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Copies every stored minute's counts into its 15-minute bucket, under no device.</summary>
+    [DatabaseCommand("Sql/ImportStatMinutes.sql")]
+    public static partial IAsyncEnumerable<NoRows> ImportStatMinutesAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Copies each day summary that has no minutes left into one bucket at the day's start.</summary>
+    [DatabaseCommand("Sql/ImportStatDays.sql")]
+    public static partial IAsyncEnumerable<NoRows> ImportStatDaysAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>The newest query's id, or null when there are none.</summary>
+    [DatabaseCommand("Sql/SelectMaxQueryId.sql")]
+    public static partial IAsyncEnumerable<long?> SelectMaxQueryIdAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken
+    );
+
+    [DatabaseCommand("Sql/InsertQuery.sql")]
+    public static partial IAsyncEnumerable<NoRows> InsertQueryAsync(
+        SqliteConnection connection,
+        long id,
+        DateTimeOffset at,
+        string? deviceId,
+        string? client,
+        byte[]? clientHash,
+        string name,
+        string reversedName,
+        long type,
+        long result,
+        long rcode,
+        long protocol,
+        long durationUs,
+        string? answer,
+        long? blockedSource,
+        long? blockedListId,
+        long? blockedRuleId,
+        string? blockedRule,
+        string? via,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Adds the counts to the bucket's, making the bucket when it isn't there.</summary>
+    [DatabaseCommand("Sql/UpsertStatBucket.sql")]
+    public static partial IAsyncEnumerable<NoRows> UpsertStatBucketAsync(
+        SqliteConnection connection,
+        DateTimeOffset start,
+        string deviceId,
+        long local,
+        long cached,
+        long resolved,
+        long blocked,
+        long dropped,
+        long noError,
+        long nxDomain,
+        long serverFailure,
+        long refused,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>The first query at or after a time, by which a time range becomes a range of ids.</summary>
+    [DatabaseCommand("Sql/SelectQueryIdAtOrAfter.sql")]
+    public static partial IAsyncEnumerable<long> SelectQueryIdAtOrAfterAsync(
+        SqliteConnection connection,
+        DateTimeOffset at,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>The last query before a time.</summary>
+    [DatabaseCommand("Sql/SelectQueryIdBefore.sql")]
+    public static partial IAsyncEnumerable<long> SelectQueryIdBeforeAsync(
+        SqliteConnection connection,
+        DateTimeOffset at,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Queries in a range of ids, newest first. A null filter matches everything.</summary>
+    [DatabaseCommand("Sql/SelectQueries.sql")]
+    public static partial IAsyncEnumerable<QueryRow> SelectQueriesAsync(
+        SqliteConnection connection,
+        long firstId,
+        long lastId,
+        long? result,
+        long? type,
+        long? rcode,
+        long? protocol,
+        long limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>One device's queries, read through its index. A null name range matches every name.</summary>
+    [DatabaseCommand("Sql/SelectQueriesByDevice.sql")]
+    public static partial IAsyncEnumerable<QueryRow> SelectQueriesByDeviceAsync(
+        SqliteConnection connection,
+        string deviceId,
+        long firstId,
+        long lastId,
+        string? nameFrom,
+        string? nameBefore,
+        long? result,
+        long? type,
+        long? rcode,
+        long? protocol,
+        long limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Queries for a name and its subdomains, as a range of reversed names.</summary>
+    [DatabaseCommand("Sql/SelectQueriesByDomain.sql")]
+    public static partial IAsyncEnumerable<QueryRow> SelectQueriesByDomainAsync(
+        SqliteConnection connection,
+        string nameFrom,
+        string nameBefore,
+        long firstId,
+        long lastId,
+        long? result,
+        long? type,
+        long? rcode,
+        long? protocol,
+        long limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>How many queries in a range of ids ended each way. Reads every row in the range.</summary>
+    [DatabaseCommand("Sql/SelectQueryCounts.sql")]
+    public static partial IAsyncEnumerable<QueryCountRow> SelectQueryCountsAsync(
+        SqliteConnection connection,
+        long firstId,
+        long lastId,
+        string? deviceId,
+        string? nameFrom,
+        string? nameBefore,
+        long? type,
+        long? rcode,
+        long? protocol,
+        CancellationToken cancellationToken
+    );
+
+    [DatabaseCommand("Sql/DeleteQueries.sql")]
+    public static partial IAsyncEnumerable<NoRows> DeleteQueriesAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken
+    );
+
+    [DatabaseCommand("Sql/DeleteQueriesBefore.sql")]
+    public static partial IAsyncEnumerable<NoRows> DeleteQueriesBeforeAsync(
+        SqliteConnection connection,
+        DateTimeOffset before,
+        CancellationToken cancellationToken
+    );
+
+    [DatabaseCommand("Sql/DeleteStatBuckets.sql")]
+    public static partial IAsyncEnumerable<NoRows> DeleteStatBucketsAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken
+    );
+
+    [DatabaseCommand("Sql/DeleteStatBucketsBefore.sql")]
+    public static partial IAsyncEnumerable<NoRows> DeleteStatBucketsBeforeAsync(
+        SqliteConnection connection,
+        DateTimeOffset before,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Each 15 minutes in the range that has counts, oldest first, for one device or for all.</summary>
+    [DatabaseCommand("Sql/SelectStatBuckets.sql")]
+    public static partial IAsyncEnumerable<StatBucketRow> SelectStatBucketsAsync(
+        SqliteConnection connection,
+        DateTimeOffset from,
+        DateTimeOffset before,
+        string? deviceId,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>How many known devices asked anything in the range.</summary>
+    [DatabaseCommand("Sql/SelectStatDeviceCount.sql")]
+    public static partial IAsyncEnumerable<long?> SelectStatDeviceCountAsync(
+        SqliteConnection connection,
+        DateTimeOffset from,
+        DateTimeOffset before,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>The devices that asked the most in the range.</summary>
+    [DatabaseCommand("Sql/SelectStatDevices.sql")]
+    public static partial IAsyncEnumerable<StatDeviceRow> SelectStatDevicesAsync(
+        SqliteConnection connection,
+        DateTimeOffset from,
+        DateTimeOffset before,
+        long limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>The names asked for most in a range of ids. Reads every row in the range.</summary>
+    [DatabaseCommand("Sql/SelectTopDomains.sql")]
+    public static partial IAsyncEnumerable<TopDomainRow> SelectTopDomainsAsync(
+        SqliteConnection connection,
+        long firstId,
+        long lastId,
+        string? deviceId,
+        long limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>The names blocked most in a range of ids. Reads every row in the range.</summary>
+    [DatabaseCommand("Sql/SelectTopBlockedDomains.sql")]
+    public static partial IAsyncEnumerable<TopBlockedDomainRow> SelectTopBlockedDomainsAsync(
+        SqliteConnection connection,
+        long firstId,
+        long lastId,
+        string? deviceId,
+        long limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>What blocked one query.</summary>
+    [DatabaseCommand("Sql/SelectQueryBlocking.sql")]
+    public static partial IAsyncEnumerable<QueryBlockingRow> SelectQueryBlockingAsync(
+        SqliteConnection connection,
+        long id,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>How often a name and its subdomains were asked for, by how many clients, and how often blocked.
+    /// </summary>
+    [DatabaseCommand("Sql/SelectDomainTotals.sql")]
+    public static partial IAsyncEnumerable<DomainTotalsRow> SelectDomainTotalsAsync(
+        SqliteConnection connection,
+        string nameFrom,
+        string nameBefore,
+        long firstId,
+        long lastId,
+        CancellationToken cancellationToken
+    );
+}
+
+/// <param name="AddressKey">The key of the hash that stands in for a hidden address.</param>
+/// <param name="LokiUrl">Where the server log is also sent; empty sends it nowhere.</param>
+internal sealed record HistoryOptionsRow(
+    bool LogQueries,
+    long QueryDays,
+    long StatDays,
+    bool HideAddresses,
+    byte[] AddressKey,
+    string LokiUrl
+);
+
+/// <summary>What history keeps, which is a setting and so lives in porter.db.</summary>
+[CommandDatabase(DatabaseName.Porter)]
+internal static partial class HistoryOptionsCommands
+{
+    [DatabaseCommand("Sql/SelectHistoryOptions.sql")]
+    public static partial IAsyncEnumerable<HistoryOptionsRow> SelectHistoryOptionsAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken
+    );
+
+    [DatabaseCommand("Sql/UpdateHistoryOptions.sql")]
+    public static partial IAsyncEnumerable<NoRows> UpdateHistoryOptionsAsync(
+        SqliteConnection connection,
+        bool logQueries,
+        long queryDays,
+        long statDays,
+        bool hideAddresses,
+        string lokiUrl,
+        CancellationToken cancellationToken
+    );
+}

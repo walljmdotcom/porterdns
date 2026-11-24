@@ -143,6 +143,15 @@ namespace DnsServerCore.Dns
                             statCounter.Update(query, responseCode, responseType, item._remoteEP.Address, item._protocol, item._rateLimited);
                         }
 
+                        try
+                        {
+                            _dnsServer.QueryAnswered?.Invoke(new AnsweredQuery(item._timestamp, item._request, item._remoteEP, item._protocol, item._response, responseType, item._elapsed));
+                        }
+                        catch (Exception ex)
+                        {
+                            dnsServer.LogManager.Write(ex);
+                        }
+
                         Interlocked.Increment(ref _countedUpdates);
 
                         if ((item._request is null) || (item._response is null))
@@ -2341,6 +2350,9 @@ namespace DnsServerCore.Dns
             public readonly DnsDatagram _response;
             public readonly bool _rateLimited;
 
+            // How long the answer took, read here because the item waits in the queue after it.
+            public readonly TimeSpan _elapsed;
+
             #endregion
 
             #region constructor
@@ -2348,6 +2360,7 @@ namespace DnsServerCore.Dns
             public StatsQueueItem(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, DnsDatagram response, bool rateLimited)
             {
                 _timestamp = DateTime.UtcNow;
+                _elapsed = request?.Tag is QueryTrace trace ? trace.Elapsed : TimeSpan.Zero;
 
                 _request = request;
                 _remoteEP = remoteEP;

@@ -50,12 +50,14 @@ internal enum BlockingSource
 /// <see cref="Source"/> is null, and the name is then not blocked.
 /// </summary>
 /// <param name="Rule">The rule's value or the list's line.</param>
+/// <param name="Pattern">True when a pattern rule decided, false for a domain rule or a list.</param>
 internal readonly record struct BlockingVerdict(
     bool Blocked,
     BlockingSource? Source,
     long? RuleId,
     long? ListId,
-    string? Rule
+    string? Rule,
+    bool Pattern = false
 )
 {
     public static readonly BlockingVerdict NoMatch = new(false, null, null, null, null);
@@ -250,7 +252,7 @@ internal sealed class BlockingSnapshot
             {
                 if (expression.IsMatch(name))
                 {
-                    verdict = new BlockingVerdict(blocked, BlockingSource.Rule, rule.Id, null, rule.Value);
+                    verdict = new BlockingVerdict(blocked, BlockingSource.Rule, rule.Id, null, rule.Value, true);
                     return true;
                 }
             }

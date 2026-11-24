@@ -168,7 +168,11 @@ public sealed class BlockingEngineTests
         Assert.Equal(BlockingVerdict.NoMatch, snapshot.Decide("cdn.example", Everyone, "tablet"));
         Assert.Equal(BlockingVerdict.NoMatch, snapshot.Decide("img.cdn.example", Everyone, "laptop"));
 
-        Assert.Equal(RuleBlocks(7, @"^ad[0-9]+\."), snapshot.Decide("ad42.example", Everyone, null));
+        // A pattern rule's verdict says so, which the query log records.
+        Assert.Equal(
+            RuleBlocks(7, @"^ad[0-9]+\.") with { Pattern = true },
+            snapshot.Decide("ad42.example", Everyone, null)
+        );
         Assert.True(snapshot.Decide("free.example", Everyone, null).Blocked);
     }
 

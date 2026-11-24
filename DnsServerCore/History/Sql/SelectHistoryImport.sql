@@ -1,0 +1,2 @@
+SELECT imported_at
+FROM history_import

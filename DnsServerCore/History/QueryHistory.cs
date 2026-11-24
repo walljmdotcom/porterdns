@@ -1,0 +1,1007 @@
+#nullable enable
+
+using System;
+using System.Buffers;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using DnsServerCore.Api;
+using DnsServerCore.ApplicationCommon;
+using DnsServerCore.Blocking;
+using DnsServerCore.Data;
+using DnsServerCore.Dns;
+using JMW.Database.Sqlite.Abstractions;
+using Microsoft.Data.Sqlite;
+using TechnitiumLibrary.Net.Dns;
+using TechnitiumLibrary.Net.Dns.ResourceRecords;
+
+namespace DnsServerCore.History;
+
+/// <summary>How a query ended, as the queries table numbers it.</summary>
+internal enum QueryResult
+{
+    /// <summary>Answered from a zone this server holds.</summary>
+    Local = 0,
+    Resolved = 1,
+    Cached = 2,
+    Blocked = 3,
+}
+
+/// <summary>What blocked a query, as the queries table numbers it.</summary>
+internal enum BlockedBy
+{
+    List = 0,
+    Rule = 1,
+    Pattern = 2,
+
+    /// <summary>The resolver Porter forwards to answered that the name is blocked.</summary>
+    Upstream = 3,
+}
+
+/// <param name="QueryDays">Days a query row is kept; 0 keeps it forever.</param>
+/// <param name="StatDays">Days a 15-minute bucket is kept; 0 keeps it forever.</param>
+/// <param name="HideAddresses">Store a keyed hash in place of each client's address and device.</param>
+/// <param name="LokiUrl">Where the server log is also sent; empty sends it nowhere.</param>
+internal sealed record HistoryOptions(bool LogQueries, int QueryDays, int StatDays, bool HideAddresses, string LokiUrl);
+
+/// <summary>Which queries to read. A null member matches everything.</summary>
+/// <param name="To">Queries before this time.</param>
+/// <param name="Domain">A name, which matches itself and its subdomains.</param>
+internal sealed record QueryFilter(
+    DateTimeOffset? From,
+    DateTimeOffset? To,
+    string? DeviceId,
+    string? Domain,
+    QueryResult? Result,
+    int? Type,
+    int? Rcode,
+    int? Protocol
+);
+
+/// <param name="NextBefore">The id to read the next page before, or null at the end.</param>
+internal sealed record QueryPage(IReadOnlyList<QueryRow> Items, long? NextBefore);
+
+/// <summary>How many queries ended each way, and with which response code.</summary>
+internal readonly record struct StatCounts(
+    long Local,
+    long Cached,
+    long Resolved,
+    long Blocked,
+    long Dropped,
+    long NoError,
+    long NxDomain,
+    long ServerFailure,
+    long Refused
+)
+{
+    public long Queries => Local + Cached + Resolved + Blocked + Dropped;
+
+    public static StatCounts operator +(StatCounts a, StatCounts b) =>
+        new(
+            a.Local + b.Local,
+            a.Cached + b.Cached,
+            a.Resolved + b.Resolved,
+            a.Blocked + b.Blocked,
+            a.Dropped + b.Dropped,
+            a.NoError + b.NoError,
+            a.NxDomain + b.NxDomain,
+            a.ServerFailure + b.ServerFailure,
+            a.Refused + b.Refused
+        );
+}
+
+internal readonly record struct StatBucket(DateTimeOffset Start, StatCounts Counts);
+
+/// <param name="Buckets">Every bucket in the range, oldest first, with zeros where nothing was asked.</param>
+/// <param name="Devices">Known devices that asked anything in the range.</param>
+internal sealed record StatSeries(IReadOnlyList<StatBucket> Buckets, StatCounts Totals, long Devices);
+
+internal sealed record DeviceTotals(string DeviceId, long Queries, long Blocked);
+
+internal sealed record DomainTotals(string Name, long Queries, long Blocked);
+
+/// <summary>A name blocked in the range, with what blocked it most recently.</summary>
+internal sealed record BlockedDomainTotals(
+    string Name,
+    long Queries,
+    BlockedBy? Source,
+    long? ListId,
+    long? RuleId,
+    string? Rule
+);
+
+/// <summary>
+/// The query log and the statistics the console charts, in history.db. Each answered query becomes a row, and every
+/// query is counted in a bucket for its 15 minutes and device. The DNS server's statistics thread reports queries
+/// here, memory holds them for a moment, and a timer writes them in one transaction, so no query waits on the disk.
+/// </summary>
+/// <remarks>
+/// The rows read back are the written ones, so every read writes what is waiting first. What history keeps is a
+/// setting, held in porter.db, and changing it never rewrites rows already stored.
+/// </remarks>
+internal sealed class QueryHistory : IAsyncDisposable
+{
+    public const int MaxDays = 3650;
+
+    /// <summary>The span of one stored bucket.</summary>
+    public static readonly TimeSpan BucketSpan = TimeSpan.FromMinutes(15);
+
+    private const int MaxAnswerRecords = 8;
+    private const int HashBytes = 8;
+
+    private static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan CleanupInterval = TimeSpan.FromHours(1);
+
+    private readonly SqliteDataSource _history;
+    private readonly SqliteDataSource _porter;
+    private readonly LogManager _log;
+    private readonly DeviceOfAddress _deviceOf;
+    private readonly TimeProvider _time;
+
+    private readonly Lock _gate = new();
+    private readonly SemaphoreSlim _writing = new(1, 1);
+    private List<PendingQuery> _pending = [];
+    private Dictionary<(long Start, string DeviceId), Counter> _counters = [];
+    private long _nextId = 1;
+
+    private volatile HistoryOptions _options = new(true, 30, 365, false, "");
+    private byte[] _addressKey = [];
+    private ITimer? _flushTimer;
+    private ITimer? _cleanupTimer;
+    private bool _disposed;
+
+    private QueryHistory(
+        SqliteDataSource history,
+        SqliteDataSource porter,
+        LogManager log,
+        DeviceOfAddress deviceOf,
+        TimeProvider time
+    )
+    {
+        _history = history;
+        _porter = porter;
+        _log = log;
+        _deviceOf = deviceOf;
+        _time = time;
+    }
+
+    /// <summary>Told each query row as it is recorded, before it is written. A handler must not block.</summary>
+    public event Action<QueryRow>? Logged;
+
+    public HistoryOptions Options => _options;
+
+    /// <summary>
+    /// Loads the options, and the first time copies the older per-minute statistics into the buckets, so the charts
+    /// start with what the server had already counted.
+    /// </summary>
+    public static async Task<QueryHistory> OpenAsync(
+        SqliteDataSource history,
+        SqliteDataSource porter,
+        LogManager log,
+        DeviceOfAddress deviceOf,
+        TimeProvider time,
+        CancellationToken cancellationToken
+    )
+    {
+        QueryHistory manager = new(history, porter, log, deviceOf, time);
+
+        await using (SqliteConnection connection = await porter.OpenConnectionAsync(cancellationToken))
+        {
+            HistoryOptionsRow row = await HistoryOptionsCommands
+                .SelectHistoryOptionsAsync(connection, cancellationToken)
+                .SingleAsync(cancellationToken);
+            manager._addressKey = row.AddressKey;
+            manager._options = new HistoryOptions(
+                row.LogQueries,
+                (int)row.QueryDays,
+                (int)row.StatDays,
+                row.HideAddresses,
+                row.LokiUrl
+            );
+        }
+
+        await using (SqliteConnection connection = await history.OpenConnectionAsync(cancellationToken))
+        {
+            SqliteConnection c = connection;
+            CancellationToken ct = cancellationToken;
+
+            if ((await HistoryCommands.SelectHistoryImportAsync(c, ct).ToListAsync(ct)).Count == 0)
+            {
+                await using SqliteTransaction transaction = connection.BeginTransaction();
+                await HistoryCommands.ImportStatMinutesAsync(c, ct).ExecuteAsync(ct);
+                await HistoryCommands.ImportStatDaysAsync(c, ct).ExecuteAsync(ct);
+                await HistoryCommands.InsertHistoryImportAsync(c, time.GetUtcNow(), ct).ExecuteAsync(ct);
+                await transaction.CommitAsync(ct);
+            }
+
+            manager._nextId = (await HistoryCommands.SelectMaxQueryIdAsync(c, ct).SingleAsync(ct) ?? 0) + 1;
+        }
+
+        return manager;
+    }
+
+    /// <summary>Starts the timers that write what is waiting and delete what is too old to keep.</summary>
+    public void Start()
+    {
+        _flushTimer = _time.CreateTimer(_ => RunOnTimer(FlushAsync), null, FlushInterval, FlushInterval);
+        _cleanupTimer = _time.CreateTimer(
+            _ => RunOnTimer(ct => DeleteOldAsync(ct)),
+            null,
+            TimeSpan.FromMinutes(1),
+            CleanupInterval
+        );
+    }
+
+    /// <summary>
+    /// Counts a finished query and, when queries are logged and it got an answer, queues its row. Called on the
+    /// statistics thread, one query at a time. A dropped query is counted and never listed, so a flood of them
+    /// can't fill the log.
+    /// </summary>
+    public void Record(AnsweredQuery query)
+    {
+        HistoryOptions options = _options;
+        IPAddress address = query.RemoteEP.Address;
+        string? deviceId = options.HideAddresses ? null : _deviceOf(address);
+        DnsDatagram? response = query.Response;
+        QueryResult result = ResultOf(query.ResponseType);
+        long start = BucketStart(new DateTimeOffset(DateTime.SpecifyKind(query.At, DateTimeKind.Utc)));
+
+        PendingQuery? pending = null;
+        if (options.LogQueries && (response is not null) && (query.Request is { Question.Count: > 0 } request))
+            pending = Describe(query, request, response, result, deviceId, options.HideAddresses ? address : null);
+
+        lock (_gate)
+        {
+            (long, string) key = (start, deviceId ?? "");
+            if (!_counters.TryGetValue(key, out Counter? counter))
+            {
+                counter = new Counter();
+                _counters.Add(key, counter);
+            }
+
+            counter.Add(response is null ? null : result, response?.RCODE);
+
+            if (pending is not null)
+            {
+                pending = pending with { Row = pending.Row with { Id = _nextId++ } };
+                _pending.Add(pending);
+            }
+        }
+
+        if (pending is not null)
+            Logged?.Invoke(pending.Row);
+    }
+
+    /// <summary>Writes the rows and counts that are waiting, in one transaction.</summary>
+    public async Task FlushAsync(CancellationToken cancellationToken)
+    {
+        await _writing.WaitAsync(cancellationToken);
+        try
+        {
+            List<PendingQuery> rows;
+            Dictionary<(long Start, string DeviceId), Counter> counters;
+            lock (_gate)
+            {
+                if ((_pending.Count == 0) && (_counters.Count == 0))
+                    return;
+
+                rows = _pending;
+                counters = _counters;
+                _pending = [];
+                _counters = [];
+            }
+
+            await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+            await using SqliteTransaction transaction = connection.BeginTransaction();
+            SqliteConnection c = connection;
+            CancellationToken ct = cancellationToken;
+
+            foreach (PendingQuery pending in rows)
+            {
+                QueryRow row = pending.Row;
+                await HistoryCommands.InsertQueryAsync(
+                    c,
+                    row.Id,
+                    row.At,
+                    row.DeviceId,
+                    row.Client,
+                    pending.ClientHash,
+                    row.Name,
+                    ReverseName(row.Name),
+                    row.Type,
+                    row.Result,
+                    row.Rcode,
+                    row.Protocol,
+                    row.DurationUs,
+                    row.Answer,
+                    row.BlockedSource,
+                    row.BlockedListId,
+                    row.BlockedRuleId,
+                    row.BlockedRule,
+                    row.Via,
+                    ct
+                ).ExecuteAsync(ct);
+            }
+
+            foreach (((long start, string deviceId), Counter counter) in counters)
+            {
+                StatCounts n = counter.Counts;
+                await HistoryCommands.UpsertStatBucketAsync(
+                    c,
+                    DateTimeOffset.FromUnixTimeMilliseconds(start),
+                    deviceId,
+                    n.Local,
+                    n.Cached,
+                    n.Resolved,
+                    n.Blocked,
+                    n.Dropped,
+                    n.NoError,
+                    n.NxDomain,
+                    n.ServerFailure,
+                    n.Refused,
+                    ct
+                ).ExecuteAsync(ct);
+            }
+
+            await transaction.CommitAsync(ct);
+        }
+        finally
+        {
+            _writing.Release();
+        }
+    }
+
+    /// <summary>A page of queries, newest first.</summary>
+    /// <param name="before">Reads queries older than this id; null starts at the newest.</param>
+    public async Task<QueryPage> PageAsync(
+        QueryFilter filter,
+        long? before,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        await FlushAsync(cancellationToken);
+        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+        SqliteConnection c = connection;
+        CancellationToken ct = cancellationToken;
+
+        if (await IdRangeAsync(c, filter.From, filter.To, ct) is not (long firstId, long lastId))
+            return new QueryPage([], null);
+
+        if (before is long cursor)
+            lastId = Math.Min(lastId, cursor - 1);
+
+        (string From, string Before)? names = filter.Domain is string domain ? NameRange(domain) : null;
+        long? result = (long?)filter.Result;
+        long take = limit + 1L;
+
+        IAsyncEnumerable<QueryRow> command;
+        if (filter.DeviceId is string deviceId)
+        {
+            command = HistoryCommands.SelectQueriesByDeviceAsync(
+                c,
+                deviceId,
+                firstId,
+                lastId,
+                names?.From,
+                names?.Before,
+                result,
+                filter.Type,
+                filter.Rcode,
+                filter.Protocol,
+                take,
+                ct
+            );
+        }
+        else if (names is (string nameFrom, string nameBefore))
+        {
+            command = HistoryCommands.SelectQueriesByDomainAsync(
+                c,
+                nameFrom,
+                nameBefore,
+                firstId,
+                lastId,
+                result,
+                filter.Type,
+                filter.Rcode,
+                filter.Protocol,
+                take,
+                ct
+            );
+        }
+        else
+        {
+            command = HistoryCommands.SelectQueriesAsync(
+                c,
+                firstId,
+                lastId,
+                result,
+                filter.Type,
+                filter.Rcode,
+                filter.Protocol,
+                take,
+                ct
+            );
+        }
+
+        List<QueryRow> rows = await command.ToListAsync(ct);
+        if (rows.Count <= limit)
+            return new QueryPage(rows, null);
+
+        rows.RemoveAt(rows.Count - 1);
+        return new QueryPage(rows, rows[^1].Id);
+    }
+
+    /// <summary>
+    /// How many queries the filter matches, by result. The filter's own result is left out, so the console can show
+    /// every result's count beside the one picked. Reads every row in the time range.
+    /// </summary>
+    public async Task<Dictionary<QueryResult, long>> CountsAsync(
+        QueryFilter filter,
+        CancellationToken cancellationToken
+    )
+    {
+        await FlushAsync(cancellationToken);
+        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+        SqliteConnection c = connection;
+        CancellationToken ct = cancellationToken;
+
+        Dictionary<QueryResult, long> counts = [];
+        if (await IdRangeAsync(c, filter.From, filter.To, ct) is not (long firstId, long lastId))
+            return counts;
+
+        (string From, string Before)? names = filter.Domain is string domain ? NameRange(domain) : null;
+        List<QueryCountRow> rows = await HistoryCommands.SelectQueryCountsAsync(
+            c,
+            firstId,
+            lastId,
+            filter.DeviceId,
+            names?.From,
+            names?.Before,
+            filter.Type,
+            filter.Rcode,
+            filter.Protocol,
+            ct
+        ).ToListAsync(ct);
+
+        foreach (QueryCountRow row in rows)
+            counts[(QueryResult)row.Result] = row.Queries ?? 0;
+
+        return counts;
+    }
+
+    /// <summary>
+    /// The counts from <paramref name="from"/> to <paramref name="to"/> in buckets of <paramref name="span"/>, which
+    /// is a whole number of stored buckets. Buckets are counted from <paramref name="from"/>, so a caller that wants
+    /// days in its own time zone starts at its own midnight.
+    /// </summary>
+    public async Task<StatSeries> StatsAsync(
+        DateTimeOffset from,
+        DateTimeOffset to,
+        TimeSpan span,
+        string? deviceId,
+        CancellationToken cancellationToken
+    )
+    {
+        await FlushAsync(cancellationToken);
+        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+        SqliteConnection c = connection;
+        CancellationToken ct = cancellationToken;
+
+        int count = (int)Math.Max(0, Math.Ceiling((to - from) / span));
+        StatCounts[] sums = new StatCounts[count];
+        StatCounts totals = default;
+
+        List<StatBucketRow> rows = await HistoryCommands.SelectStatBucketsAsync(c, from, to, deviceId, ct)
+            .ToListAsync(ct);
+        foreach (StatBucketRow row in rows)
+        {
+            StatCounts counts = new(
+                row.Local ?? 0,
+                row.Cached ?? 0,
+                row.Resolved ?? 0,
+                row.Blocked ?? 0,
+                row.Dropped ?? 0,
+                row.NoError ?? 0,
+                row.NxDomain ?? 0,
+                row.ServerFailure ?? 0,
+                row.Refused ?? 0
+            );
+
+            int index = (int)((row.Start - from) / span);
+            if ((index < 0) || (index >= count))
+                continue;
+
+            sums[index] += counts;
+            totals += counts;
+        }
+
+        StatBucket[] buckets = new StatBucket[count];
+        for (int i = 0; i < count; i++)
+            buckets[i] = new StatBucket(from + (span * i), sums[i]);
+
+        long devices = deviceId is null
+            ? await HistoryCommands.SelectStatDeviceCountAsync(c, from, to, ct).SingleAsync(ct) ?? 0
+            : (totals.Queries > 0 ? 1 : 0);
+
+        return new StatSeries(buckets, totals, devices);
+    }
+
+    /// <summary>The devices that asked the most in the range, from the buckets.</summary>
+    public async Task<List<DeviceTotals>> TopDevicesAsync(
+        DateTimeOffset from,
+        DateTimeOffset to,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        await FlushAsync(cancellationToken);
+        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+        List<StatDeviceRow> rows = await HistoryCommands
+            .SelectStatDevicesAsync(connection, from, to, limit, cancellationToken)
+            .ToListAsync(cancellationToken);
+
+        return [.. rows.Select(static row => new DeviceTotals(row.DeviceId, row.Queries ?? 0, row.Blocked ?? 0))];
+    }
+
+    /// <summary>The names asked for most in the range, from the query rows, so no further back than they go.</summary>
+    public async Task<List<DomainTotals>> TopDomainsAsync(
+        DateTimeOffset from,
+        DateTimeOffset to,
+        string? deviceId,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        await FlushAsync(cancellationToken);
+        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+        if (await IdRangeAsync(connection, from, to, cancellationToken) is not (long firstId, long lastId))
+            return [];
+
+        List<TopDomainRow> rows = await HistoryCommands
+            .SelectTopDomainsAsync(connection, firstId, lastId, deviceId, limit, cancellationToken)
+            .ToListAsync(cancellationToken);
+
+        return [.. rows.Select(static row => new DomainTotals(row.Name, row.Queries ?? 0, row.Blocked ?? 0))];
+    }
+
+    /// <summary>The names blocked most in the range, each with what blocked it most recently.</summary>
+    public async Task<List<BlockedDomainTotals>> TopBlockedDomainsAsync(
+        DateTimeOffset from,
+        DateTimeOffset to,
+        string? deviceId,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        await FlushAsync(cancellationToken);
+        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+        SqliteConnection c = connection;
+        CancellationToken ct = cancellationToken;
+
+        if (await IdRangeAsync(c, from, to, ct) is not (long firstId, long lastId))
+            return [];
+
+        // Read to a list first: a second command can't run on the connection while the first is still open.
+        List<TopBlockedDomainRow> rows = await HistoryCommands
+            .SelectTopBlockedDomainsAsync(c, firstId, lastId, deviceId, limit, ct)
+            .ToListAsync(ct);
+
+        List<BlockedDomainTotals> totals = new(rows.Count);
+        foreach (TopBlockedDomainRow row in rows)
+        {
+            QueryBlockingRow? by = row.LastId is long id
+                ? await HistoryCommands.SelectQueryBlockingAsync(c, id, ct).FirstOrDefaultAsync(ct)
+                : null;
+
+            totals.Add(
+                new BlockedDomainTotals(
+                    row.Name,
+                    row.Queries ?? 0,
+                    (BlockedBy?)by?.BlockedSource,
+                    by?.BlockedListId,
+                    by?.BlockedRuleId,
+                    by?.BlockedRule
+                )
+            );
+        }
+
+        return totals;
+    }
+
+    /// <summary>How often a name and its subdomains were asked for in the range, by how many clients.</summary>
+    public async Task<(long Queries, long Clients, long Blocked)> DomainAsync(
+        string name,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        CancellationToken cancellationToken
+    )
+    {
+        await FlushAsync(cancellationToken);
+        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+        if (await IdRangeAsync(connection, from, to, cancellationToken) is not (long firstId, long lastId))
+            return (0, 0, 0);
+
+        (string nameFrom, string nameBefore) = NameRange(name);
+        DomainTotalsRow row = await HistoryCommands
+            .SelectDomainTotalsAsync(connection, nameFrom, nameBefore, firstId, lastId, cancellationToken)
+            .SingleAsync(cancellationToken);
+
+        return (row.Queries ?? 0, row.Clients ?? 0, row.Blocked ?? 0);
+    }
+
+    /// <summary>Each known device's queries and blocked queries since a time, by device id.</summary>
+    public async Task<Dictionary<string, DeviceTotals>> DeviceTotalsAsync(
+        DateTimeOffset from,
+        CancellationToken cancellationToken
+    )
+    {
+        DateTimeOffset forever = DateTimeOffset.MaxValue;
+        List<DeviceTotals> totals = await TopDevicesAsync(from, forever, int.MaxValue, cancellationToken);
+        return totals.ToDictionary(static total => total.DeviceId, StringComparer.Ordinal);
+    }
+
+    public async Task DeleteQueriesAsync(CancellationToken cancellationToken)
+    {
+        await _writing.WaitAsync(cancellationToken);
+        try
+        {
+            lock (_gate)
+                _pending = [];
+
+            await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+            await HistoryCommands.DeleteQueriesAsync(connection, cancellationToken).ExecuteAsync(cancellationToken);
+        }
+        finally
+        {
+            _writing.Release();
+        }
+    }
+
+    public async Task DeleteStatsAsync(CancellationToken cancellationToken)
+    {
+        await _writing.WaitAsync(cancellationToken);
+        try
+        {
+            lock (_gate)
+                _counters = [];
+
+            await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+            await HistoryCommands.DeleteStatBucketsAsync(connection, cancellationToken).ExecuteAsync(cancellationToken);
+        }
+        finally
+        {
+            _writing.Release();
+        }
+    }
+
+    /// <summary>Deletes the rows and buckets older than the options keep.</summary>
+    public async Task DeleteOldAsync(CancellationToken cancellationToken)
+    {
+        HistoryOptions options = _options;
+        DateTimeOffset now = _time.GetUtcNow();
+        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+
+        if (options.QueryDays > 0)
+        {
+            await HistoryCommands
+                .DeleteQueriesBeforeAsync(connection, now.AddDays(-options.QueryDays), cancellationToken)
+                .ExecuteAsync(cancellationToken);
+        }
+
+        if (options.StatDays > 0)
+        {
+            await HistoryCommands
+                .DeleteStatBucketsBeforeAsync(connection, now.AddDays(-options.StatDays), cancellationToken)
+                .ExecuteAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>Saves the options. They apply to queries from now on, and the next cleanup uses the new days.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">A count of days is negative or over <see cref="MaxDays"/>.
+    /// </exception>
+    public async Task SetOptionsAsync(HistoryOptions options, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(options.QueryDays);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.QueryDays, MaxDays);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.StatDays);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.StatDays, MaxDays);
+
+        await using SqliteConnection connection = await _porter.OpenConnectionAsync(cancellationToken);
+        await DataStore.UseFullSyncAsync(connection, cancellationToken);
+        await HistoryOptionsCommands.UpdateHistoryOptionsAsync(
+            connection,
+            options.LogQueries,
+            options.QueryDays,
+            options.StatDays,
+            options.HideAddresses,
+            options.LokiUrl,
+            cancellationToken
+        ).ExecuteAsync(cancellationToken);
+
+        _options = options;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        if (_flushTimer is not null)
+            await _flushTimer.DisposeAsync();
+
+        if (_cleanupTimer is not null)
+            await _cleanupTimer.DisposeAsync();
+
+        try
+        {
+            await FlushAsync(CancellationToken.None);
+        }
+        catch (SqliteException ex)
+        {
+            _log.Write("Query history could not write its last queries.", ex);
+        }
+    }
+
+    /// <summary>A name's labels in reverse order with a dot after each, in lower case.</summary>
+    internal static string ReverseName(string name)
+    {
+        if (name.Length == 0)
+            return "";
+
+        StringBuilder reversed = new(name.Length + 1);
+        int end = name.Length;
+        for (int i = name.Length - 1; i >= -1; i--)
+        {
+            if ((i == -1) || (name[i] == '.'))
+            {
+                reversed.Append(name, i + 1, end - i - 1).Append('.');
+                end = i;
+            }
+        }
+
+        return reversed.ToString();
+    }
+
+    /// <summary>
+    /// The reversed names of a name and its subdomains: from its own, up to the same text with its last dot
+    /// replaced by the next character.
+    /// </summary>
+    internal static (string From, string Before) NameRange(string name)
+    {
+        string from = ReverseName(name.Trim().TrimEnd('.').ToLowerInvariant());
+        // The root's range is every name: nothing sorts after the last character there is.
+        return from.Length == 0
+            ? ("", new string(char.MaxValue, 1))
+            : (from, string.Concat(from.AsSpan(0, from.Length - 1), "/"));
+    }
+
+    private static long BucketStart(DateTimeOffset at)
+    {
+        long ms = at.ToUnixTimeMilliseconds();
+        long span = (long)BucketSpan.TotalMilliseconds;
+        return ms - (ms % span);
+    }
+
+    private static QueryResult ResultOf(DnsServerResponseType type) =>
+        type switch
+        {
+            DnsServerResponseType.Authoritative => QueryResult.Local,
+            DnsServerResponseType.Cached => QueryResult.Cached,
+            DnsServerResponseType.Blocked
+                or DnsServerResponseType.UpstreamBlocked
+                or DnsServerResponseType.UpstreamBlockedCached => QueryResult.Blocked,
+            _ => QueryResult.Resolved,
+        };
+
+    private PendingQuery Describe(
+        AnsweredQuery query,
+        DnsDatagram request,
+        DnsDatagram response,
+        QueryResult result,
+        string? deviceId,
+        IPAddress? hidden
+    )
+    {
+        DnsQuestionRecord question = request.Question[0];
+
+        BlockedBy? source = null;
+        BlockingVerdict verdict = default;
+        if (result == QueryResult.Blocked)
+        {
+            if (query.ResponseType != DnsServerResponseType.Blocked)
+            {
+                source = BlockedBy.Upstream;
+            }
+            else if (query.Blocked is { Blocked: true } blocked)
+            {
+                verdict = blocked;
+                source = blocked.Source == BlockingSource.List
+                    ? BlockedBy.List
+                    : (blocked.Pattern ? BlockedBy.Pattern : BlockedBy.Rule);
+            }
+        }
+
+        QueryRow row = new(
+            0,
+            new DateTimeOffset(DateTime.SpecifyKind(query.At, DateTimeKind.Utc)),
+            deviceId,
+            hidden is null ? query.RemoteEP.Address.ToString() : null,
+            question.Name.ToLowerInvariant(),
+            (long)question.Type,
+            (long)result,
+            (long)response.RCODE,
+            (long)query.Protocol,
+            (long)query.Elapsed.TotalMicroseconds,
+            AnswerJson(response),
+            (long?)source,
+            verdict.ListId,
+            verdict.RuleId,
+            verdict.Rule,
+            result == QueryResult.Resolved ? response.Metadata?.NameServer?.ToString() : null
+        );
+
+        return new PendingQuery(row, hidden is null ? null : Hash(hidden));
+    }
+
+    /// <summary>The answer's first records as a JSON array, or null when the answer is empty.</summary>
+    private static string? AnswerJson(DnsDatagram response)
+    {
+        IReadOnlyList<DnsResourceRecord> answer = response.Answer;
+        if (answer.Count == 0)
+            return null;
+
+        ArrayBufferWriter<byte> buffer = new(256);
+        using (Utf8JsonWriter writer = new(buffer))
+        {
+            writer.WriteStartArray();
+            for (int i = 0; (i < answer.Count) && (i < MaxAnswerRecords); i++)
+            {
+                DnsResourceRecord record = answer[i];
+                writer.WriteStartObject();
+                writer.WriteString("type", ApiDns.TypeName(record.Type));
+                writer.WriteNumber("ttl", record.TTL);
+                writer.WriteString("data", ApiDns.DataText(record.RDATA));
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    /// <summary>A keyed hash of an address: the same for one client's every row, and no use without the key.
+    /// </summary>
+    private byte[] Hash(IPAddress address)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        address.TryWriteBytes(bytes, out int written);
+        Span<byte> hash = stackalloc byte[HMACSHA256.HashSizeInBytes];
+        HMACSHA256.HashData(_addressKey, bytes[..written], hash);
+        return hash[..HashBytes].ToArray();
+    }
+
+    /// <summary>
+    /// The ids of the queries in a time range, or null when it holds none. Ids are given out in the order queries
+    /// finish, so the range of times is one range of ids.
+    /// </summary>
+    private static async Task<(long First, long Last)?> IdRangeAsync(
+        SqliteConnection connection,
+        DateTimeOffset? from,
+        DateTimeOffset? to,
+        CancellationToken cancellationToken
+    )
+    {
+        long first = 1;
+        if (from is DateTimeOffset start)
+        {
+            first = await HistoryCommands.SelectQueryIdAtOrAfterAsync(connection, start, cancellationToken)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (first == 0)
+                return null;
+        }
+
+        long last = long.MaxValue;
+        if (to is DateTimeOffset end)
+        {
+            last = await HistoryCommands.SelectQueryIdBeforeAsync(connection, end, cancellationToken)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (last == 0)
+                return null;
+        }
+
+        return first <= last ? (first, last) : null;
+    }
+
+    private void RunOnTimer(Func<CancellationToken, Task> work)
+    {
+        if (_disposed)
+            return;
+
+        _ = Task.Run(
+            async () =>
+            {
+                try
+                {
+                    await work(CancellationToken.None);
+                }
+                catch (Exception ex) when (ex is SqliteException or InvalidOperationException)
+                {
+                    _log.Write("Query history could not write to history.db.", ex);
+                }
+            }
+        );
+    }
+
+    private sealed record PendingQuery(QueryRow Row, byte[]? ClientHash);
+
+    /// <summary>One bucket's counts not yet written.</summary>
+    private sealed class Counter
+    {
+        private long _local;
+        private long _cached;
+        private long _resolved;
+        private long _blocked;
+        private long _dropped;
+        private long _noError;
+        private long _nxDomain;
+        private long _serverFailure;
+        private long _refused;
+
+        public StatCounts Counts =>
+            new(_local, _cached, _resolved, _blocked, _dropped, _noError, _nxDomain, _serverFailure, _refused);
+
+        /// <param name="result">Null for a query that got no answer.</param>
+        public void Add(QueryResult? result, DnsResponseCode? rcode)
+        {
+            switch (result)
+            {
+                case null:
+                    _dropped++;
+                    return;
+
+                case QueryResult.Local:
+                    _local++;
+                    break;
+
+                case QueryResult.Cached:
+                    _cached++;
+                    break;
+
+                case QueryResult.Blocked:
+                    _blocked++;
+                    break;
+
+                default:
+                    _resolved++;
+                    break;
+            }
+
+            switch (rcode)
+            {
+                case DnsResponseCode.NoError:
+                    _noError++;
+                    break;
+
+                case DnsResponseCode.NxDomain:
+                    _nxDomain++;
+                    break;
+
+                case DnsResponseCode.ServerFailure:
+                    _serverFailure++;
+                    break;
+
+                case DnsResponseCode.Refused:
+                    _refused++;
+                    break;
+            }
+        }
+    }
+}
