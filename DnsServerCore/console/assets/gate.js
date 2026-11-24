@@ -34,7 +34,7 @@ export function setupGate(slot, me, wireMenu) {
 
         slot.innerHTML = `
             <div class="gate" data-state="${paused ? "paused" : "on"}">
-                <a class="gate-state" href="/console/blocking"><span class="dot"></span><span>${esc(label)}</span></a>
+                <a class="gate-state" href="/blocking"><span class="dot"></span><span>${esc(label)}</span></a>
                 ${!canChange ? "" : paused
                     ? `<button class="gate-pause" type="button" id="gate-resume">Resume</button>`
                     : `<button class="gate-pause" type="button" id="gate-pause" aria-haspopup="menu" aria-expanded="false" aria-controls="gate-menu">Pause</button>

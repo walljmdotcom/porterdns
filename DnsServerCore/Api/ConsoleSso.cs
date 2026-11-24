@@ -12,7 +12,7 @@ namespace DnsServerCore.Api;
 /// </summary>
 internal static class ConsoleSso
 {
-    public const string ConsoleRoot = "/console/";
+    public const string ConsoleRoot = "/";
 
     private const string ReturnItem = "porter.consoleReturn";
 
@@ -33,8 +33,8 @@ internal static class ConsoleSso
     public static string ErrorLocation(string message) => ConsoleRoot + "#error=" + Uri.EscapeDataString(message);
 
     /// <summary>
-    /// A same-origin path under /console/, with no scheme, host, backslash, or dot segment that could lead the
-    /// redirect anywhere else.
+    /// A same-origin console path, outside /api and /sso, with no scheme, host, backslash, or dot segment that could
+    /// lead the redirect anywhere else.
     /// </summary>
     public static bool IsConsolePath(string? path)
     {
@@ -57,6 +57,6 @@ internal static class ConsoleSso
                 return false;
         }
 
-        return true;
+        return !ConsoleFiles.IsServerPath(pathOnly);
     }
 }

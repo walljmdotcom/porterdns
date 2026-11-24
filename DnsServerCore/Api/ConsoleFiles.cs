@@ -10,9 +10,10 @@ using Microsoft.Extensions.FileProviders;
 namespace DnsServerCore.Api;
 
 /// <summary>
-/// Serves the new console from the console folder beside the app, at /console/. Files under /console/assets/ are
-/// served as they are, and a missing one is a 404. Any other GET under /console/ gets index.html, so the console's
-/// own router can read the path. Every response carries the console's security headers.
+/// Serves the console from the console folder beside the app, at every path outside /api and /sso. Files under
+/// /assets/ are served as they are, and a missing one is a 404. Any other GET gets index.html, so the console's own
+/// router can read the path. /console/ is the console's former home and redirects to the same page at the root.
+/// Every console response carries the console's security headers.
 /// </summary>
 internal static class ConsoleFiles
 {
@@ -21,12 +22,12 @@ internal static class ConsoleFiles
     private const string IndexFile = "index.html";
     private const string AssetsFolder = "assets";
 
-    private static readonly PathString Root = "/console";
     private static readonly PathString AssetsPath = "/" + AssetsFolder;
+    private static readonly PathString FormerRoot = "/console";
+    private static readonly PathString[] ServerPaths = ["/api", "/sso"];
 
     /// <param name="frameAncestors">
-    /// The CSP frame-ancestors source list the old console also sends, read at each response so a settings change
-    /// applies at once.
+    /// The CSP frame-ancestors source list, read at each response so a settings change applies at once.
     /// </param>
     public static void Map(IApplicationBuilder app, string appFolder, Func<string> frameAncestors)
     {
@@ -34,8 +35,8 @@ internal static class ConsoleFiles
         IFileProvider files = OpenFolder(folder);
         IFileProvider assets = OpenFolder(Path.Combine(folder, AssetsFolder));
 
-        app.Map(
-            Root,
+        app.MapWhen(
+            static context => !IsServerPath(context.Request.Path),
             branch =>
             {
                 branch.Use(
@@ -43,11 +44,9 @@ internal static class ConsoleFiles
                     {
                         SetHeaders(context.Response, frameAncestors());
 
-                        // The console's links are absolute, but a bare /console still needs the slash its
-                        // own router expects.
-                        if (!context.Request.Path.HasValue)
+                        if (context.Request.Path.StartsWithSegments(FormerRoot, out PathString rest))
                         {
-                            context.Response.Redirect(ConsoleSso.ConsoleRoot + context.Request.QueryString);
+                            context.Response.Redirect(FromFormerRoot(rest) + context.Request.QueryString);
                             return Task.CompletedTask;
                         }
 
@@ -68,6 +67,25 @@ internal static class ConsoleFiles
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
         + "connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; "
         + "frame-ancestors " + frameAncestors;
+
+    /// <summary>Paths the server answers itself: the API and the single sign-on callback.</summary>
+    public static bool IsServerPath(PathString path)
+    {
+        foreach (PathString serverPath in ServerPaths)
+        {
+            if (path.StartsWithSegments(serverPath))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The root path for what followed /console. Leading slashes and backslashes are dropped, since a Location that
+    /// starts with two of them names another host.
+    /// </summary>
+    private static string FromFormerRoot(PathString rest) =>
+        new PathString("/" + (rest.Value ?? "").TrimStart('/', '\\')).ToUriComponent();
 
     private static IFileProvider OpenFolder(string path) =>
         Directory.Exists(path) ? new PhysicalFileProvider(path) : new NullFileProvider();

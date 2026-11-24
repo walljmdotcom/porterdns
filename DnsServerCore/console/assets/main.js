@@ -1,4 +1,4 @@
-// Starts the console: the sign-in page at /console/login, otherwise the shell for whoever /me says is signed in.
+// Starts the console: the sign-in page at /login, otherwise the shell for whoever /me says is signed in.
 
 import { api, ApiError, onUnauthenticated } from "./api.js";
 import { esc } from "./dom.js";
@@ -6,7 +6,7 @@ import { renderLogin } from "./login.js";
 import { LOGIN, currentLocation, loginUrl, parseRoute, startRouter } from "./router.js";
 import { startShell } from "./shell.js";
 
-// A failed single sign-on comes back to /console/ with the message in the fragment.
+// A failed single sign-on comes back to / with the message in the fragment.
 const SSO_ERROR = "#error=";
 
 async function start() {

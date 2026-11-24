@@ -12,8 +12,8 @@ using Xunit;
 namespace DnsServerCore.Tests.Api;
 
 /// <summary>
-/// The new console at /console/: its files, the index page every client-side route gets, the 404 for a missing
-/// asset, and its security headers. The bare address goes to it, and the old console's files are gone.
+/// The console at the root: its files, the index page every client-side route gets, the 404 for a missing asset,
+/// its security headers, the redirect from its former home at /console/, and the API and SSO paths it leaves alone.
 /// </summary>
 public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
 {
@@ -27,17 +27,21 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     }
 
     [Theory]
-    [InlineData("console/")]
-    [InlineData("console/login")]
-    [InlineData("console/login?return=%2Fconsole%2Fzones")]
-    [InlineData("console/zones")]
-    [InlineData("console/zones/")]
-    [InlineData("console/zones/core.home")]
-    [InlineData("console/zones/1.168.192.in-addr.arpa/records")]
-    [InlineData("console/system/tokens?q=a&q=b")]
-    [InlineData("console/no-such-page")]
-    [InlineData("console/index.html")]
-    [InlineData("CONSOLE/zones")]
+    [InlineData("")]
+    [InlineData("login")]
+    [InlineData("login?return=%2Fzones")]
+    [InlineData("zones")]
+    [InlineData("zones/")]
+    [InlineData("zones/core.home")]
+    [InlineData("zones/1.168.192.in-addr.arpa/records")]
+    [InlineData("system/tokens?q=a&q=b")]
+    [InlineData("no-such-page")]
+    [InlineData("index.html")]
+    [InlineData("ZONES")]
+    [InlineData("apis")]
+    [InlineData("ssology")]
+    [InlineData("consoles/")]
+    [InlineData("zones/api")]
     public async Task ClientRoutes_GetTheIndexPage(string path)
     {
         PageReply reply = await _web.PageAsync(HttpMethod.Get, path);
@@ -51,7 +55,7 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     [Fact]
     public async Task Head_OnARoute_SendsTheIndexLengthWithoutABody()
     {
-        PageReply reply = await _web.PageAsync(HttpMethod.Head, "console/zones");
+        PageReply reply = await _web.PageAsync(HttpMethod.Head, "zones");
 
         Assert.Equal(HttpStatusCode.OK, reply.Status);
         long length = new FileInfo(Path.Combine(ConsoleFolder, "index.html")).Length;
@@ -66,7 +70,7 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     [InlineData("assets/favicon.svg", "image/svg+xml")]
     public async Task Assets_AreServedAsTheyAre(string file, string mediaType)
     {
-        PageReply reply = await _web.PageAsync(HttpMethod.Get, "console/" + file);
+        PageReply reply = await _web.PageAsync(HttpMethod.Get, file);
 
         Assert.True(reply.Status == HttpStatusCode.OK, reply.ToString());
         Assert.Equal(mediaType, reply.Header("Content-Type"));
@@ -76,13 +80,13 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     }
 
     [Theory]
-    [InlineData("console/assets/missing.js")]
-    [InlineData("console/assets/MISSING.css")]
-    [InlineData("console/assets/nested/missing.js")]
-    [InlineData("console/assets/index.html")]
-    [InlineData("console/assets/")]
-    [InlineData("console/assets")]
-    [InlineData("console/assets/zones")]
+    [InlineData("assets/missing.js")]
+    [InlineData("assets/MISSING.css")]
+    [InlineData("assets/nested/missing.js")]
+    [InlineData("assets/index.html")]
+    [InlineData("assets/")]
+    [InlineData("assets")]
+    [InlineData("assets/zones")]
     public async Task MissingAssets_Are404_NotTheIndexPage(string path)
     {
         PageReply reply = await _web.PageAsync(HttpMethod.Get, path);
@@ -93,10 +97,10 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     }
 
     [Theory]
-    [InlineData("POST", "console/")]
-    [InlineData("PUT", "console/zones")]
-    [InlineData("DELETE", "console/login")]
-    [InlineData("POST", "console/assets/main.js")]
+    [InlineData("POST", "")]
+    [InlineData("PUT", "zones")]
+    [InlineData("DELETE", "login")]
+    [InlineData("POST", "assets/main.js")]
     public async Task OtherMethods_Are404(string method, string path)
     {
         PageReply reply = await _web.PageAsync(new HttpMethod(method), path);
@@ -106,20 +110,31 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     }
 
     [Theory]
-    [InlineData("console", "/console/")]
-    [InlineData("console?return=x", "/console/?return=x")]
-    public async Task TheBarePath_RedirectsToTheConsoleRoot(string path, string location)
+    [InlineData("console", "/")]
+    [InlineData("console/", "/")]
+    [InlineData("console?return=x", "/?return=x")]
+    [InlineData("console/zones/core.home", "/zones/core.home")]
+    [InlineData("CONSOLE/zones", "/zones")]
+    [InlineData("console/system/tokens?q=a&q=b", "/system/tokens?q=a&q=b")]
+    [InlineData("console/assets/main.js", "/assets/main.js")]
+    [InlineData("console/zones/a%20b", "/zones/a%20b")]
+    [InlineData("console//evil.example", "/evil.example")]
+    [InlineData("console/%2F%2Fevil.example", "/%2F%2Fevil.example")]
+    [InlineData("console/%5Cevil.example", "/evil.example")]
+    [InlineData("console/%5C%5Cevil.example/x", "/evil.example/x")]
+    public async Task TheFormerHome_RedirectsToTheSamePageAtTheRoot(string path, string location)
     {
         PageReply reply = await _web.PageAsync(HttpMethod.Get, path);
 
-        Assert.Equal(HttpStatusCode.Found, reply.Status);
+        Assert.True(reply.Status == HttpStatusCode.Found, reply.ToString());
         Assert.Equal(location, reply.Header("Location"));
+        AssertConsoleHeaders(reply);
     }
 
     [Fact]
     public async Task ThePolicy_AllowsOnlyThisOrigin_AndNoInlineScriptOrStyle()
     {
-        PageReply reply = await _web.PageAsync(HttpMethod.Get, "console/");
+        PageReply reply = await _web.PageAsync(HttpMethod.Get, "");
         string policy = reply.Header("Content-Security-Policy") ?? "";
 
         string[] directives = [.. policy.Split(';').Select(static d => d.Trim()).Where(static d => d.Length > 0)];
@@ -135,24 +150,22 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     }
 
     [Fact]
-    public async Task TheBareAddress_GoesToTheConsole_AndTheOldConsolesFilesAreGone()
+    public async Task TheOldConsolesFiles_AreGone()
     {
-        PageReply root = await _web.PageAsync(HttpMethod.Get, "");
-
-        Assert.True(root.Status == HttpStatusCode.Redirect, root.ToString());
-        Assert.Equal("/console/", root.Header("Location"));
-
-        foreach (string old in (string[])["index.html", "js/main.js", "css/main.css", "json/readme.txt"])
-            Assert.Equal(HttpStatusCode.NotFound, (await _web.PageAsync(HttpMethod.Get, old)).Status);
+        foreach (string old in (string[])["js/main.js", "css/main.css", "json/readme.txt"])
+            Assert.Equal(await ReadConsoleFileAsync("index.html"), (await _web.PageAsync(HttpMethod.Get, old)).Body);
 
         Assert.False(Directory.Exists(Path.Combine(AppContext.BaseDirectory, "www")));
     }
 
     [Theory]
-    [InlineData("consoles/")]
-    [InlineData("console-old/zones")]
-    [InlineData("www/console/")]
-    public async Task PathsThatOnlyStartLikeTheConsole_AreNotIt(string path)
+    [InlineData("api")]
+    [InlineData("api/")]
+    [InlineData("api/zones/list")]
+    [InlineData("API/zones/list")]
+    [InlineData("sso")]
+    [InlineData("sso/callback")]
+    public async Task ServerPaths_AreNotTheConsole(string path)
     {
         PageReply reply = await _web.PageAsync(HttpMethod.Get, path);
 
@@ -167,6 +180,10 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
 
         reply.Expect(HttpStatusCode.OK);
         Assert.True(reply.Json.GetProperty("local").GetBoolean());
+
+        PageReply missing = await _web.PageAsync(HttpMethod.Get, "api/v1/no-such-endpoint");
+        Assert.Equal(HttpStatusCode.NotFound, missing.Status);
+        Assert.StartsWith("application/problem+json", missing.Header("Content-Type"), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -234,7 +251,7 @@ public sealed partial class ConsoleFilesTests : IClassFixture<RunningWebService>
     private static Task<string> ReadConsoleFileAsync(string file) =>
         File.ReadAllTextAsync(Path.Combine(ConsoleFolder, file), TestContext.Current.CancellationToken);
 
-    [GeneratedRegex("""(?:src|href)="(?<path>/console/[^"]+)""")]
+    [GeneratedRegex("""(?:src|href)="(?<path>/assets/[^"]+)""")]
     private static partial Regex LoadedPathRegex();
 
     [GeneratedRegex("""(?:from|import)\s+"\./(?<path>[^"]+)""")]

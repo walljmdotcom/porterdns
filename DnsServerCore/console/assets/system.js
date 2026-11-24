@@ -1,4 +1,4 @@
-// The System page. The path picks the tab: /console/system/apps, /access (also reached as /tokens and /sessions),
+// The System page. The path picks the tab: /system/apps, /access (also reached as /tokens and /sessions),
 // /log, and /about. The query holds the rest: the app whose settings are open (`app`), and on the log tab, after the
 // day in the path, the text filter (`q`) and the page of older lines (`cursor`).
 
@@ -9,7 +9,7 @@ import { closeSheet, closeSheetOffPage, showSheet, syncSheet } from "./sheets.js
 import { toast } from "./toast.js";
 import { SECTIONS, sectionLabel } from "./users.js";
 
-const ROOT = "/console/system";
+const ROOT = "/system";
 const SHEET_ID = "system-sheet";
 const LOG_PAGE = 200;
 const FLAGS = ["view", "modify", "delete"];

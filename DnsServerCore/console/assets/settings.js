@@ -1,5 +1,5 @@
-// The Settings page. The path picks the section (/console/settings/recursion, /cache, /server, /encrypted-dns,
-// /rate-limiting, /tsig-keys, /console, /sign-in, /backup), and /console/settings shows the first the user may see.
+// The Settings page. The path picks the section (/settings/recursion, /cache, /server, /encrypted-dns,
+// /rate-limiting, /tsig-keys, /console, /sign-in, /backup), and /settings shows the first the user may see.
 // Each form section loads and saves on its own through /settings/{section}. Edits stay in their section while
 // another is shown, and the section list marks the ones with unsaved changes; the browser asks before closing a tab
 // that has any. Backup and restore is a section of actions, with nothing to save.
@@ -9,7 +9,7 @@ import { confirmDialog, esc, setError, sheet, showModal, wireCopy } from "./dom.
 import { navigate } from "./router.js";
 import { toast } from "./toast.js";
 
-const ROOT = "/console/settings";
+const ROOT = "/settings";
 const SECRETS_SHEET = "settings-secrets";
 const RESTORE_SHEET = "settings-restore";
 
@@ -346,7 +346,7 @@ const SECTIONS = [
             try {
                 const total = (await api.get("/cache?limit=1")).totalEntries;
                 const note = form.querySelector("header p");
-                note.insertAdjacentHTML("beforeend", ` ${esc(total.toLocaleString())} ${total === 1 ? "entry is" : "entries are"} cached right now. <a href="/console/lookup?cache=.">Browse the cache</a>`);
+                note.insertAdjacentHTML("beforeend", ` ${esc(total.toLocaleString())} ${total === 1 ? "entry is" : "entries are"} cached right now. <a href="/lookup?cache=.">Browse the cache</a>`);
             } catch {
                 // The count is a courtesy; the section works without it.
             }

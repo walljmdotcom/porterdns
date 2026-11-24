@@ -1,4 +1,4 @@
-// The Overview. /console/ charts what the network asked for over a range the URL names (`range`: 1h, 24h, 7d, 30d,
+// The Overview, at /, charts what the network asked for over a range the URL names (`range`: 1h, 24h, 7d, 30d,
 // 1y; 24h unless given): queries let in stacked above a line and queries turned away hanging below it, the answer
 // codes beside the span before, the names turned away most, the busiest devices, and the queries arriving now. The
 // same counts show as a table (`view=table`). Allowing a name from the list needs blocking: modify, and the feed of
@@ -128,11 +128,11 @@ function skeleton(v) {
         <section class="health" id="ov-health" aria-label="Answer codes"></section>
         <div class="below">
             <section class="panel">
-                <h2 class="section-title">Turned away most${holds(v.me, "logs", "view") ? `<a class="link" href="/console/queries?result=blocked">All blocked queries</a>` : ""}</h2>
+                <h2 class="section-title">Turned away most${holds(v.me, "logs", "view") ? `<a class="link" href="/queries?result=blocked">All blocked queries</a>` : ""}</h2>
                 <div id="ov-blocked"><div class="empty">Loading…</div></div>
             </section>
             <section class="panel">
-                <h2 class="section-title">Busiest devices${holds(v.me, "devices", "view") ? `<a class="link" href="/console/clients">All devices</a>` : ""}</h2>
+                <h2 class="section-title">Busiest devices${holds(v.me, "devices", "view") ? `<a class="link" href="/clients">All devices</a>` : ""}</h2>
                 <div id="ov-devices"><div class="empty">Loading…</div></div>
             </section>
             <section class="panel">
@@ -311,7 +311,7 @@ function drawDoor(v) {
             hit.addEventListener("click", () => {
                 const from = new Date(bucket.start);
                 const to = new Date(from.getTime() + stepMs);
-                navigate(`/console/queries?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&live=off`);
+                navigate(`/queries?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&live=off`);
             });
         }
     }
@@ -369,7 +369,7 @@ function drawBlocked(v, result) {
                 const by = item.blockedBy;
                 const what = !by ? "" : by.source === "upstream" ? "Upstream resolver" : by.source === "list" ? (by.listName ?? "A list since removed") : "Your rule";
                 return `<tr>
-                    <td><a class="mono" href="/console/queries?domain=${encodeURIComponent(item.name)}&result=blocked">${esc(item.name)}</a><div class="client-ip">${esc(what)}</div></td>
+                    <td><a class="mono" href="/queries?domain=${encodeURIComponent(item.name)}&result=blocked">${esc(item.name)}</a><div class="client-ip">${esc(what)}</div></td>
                     <td class="num">${fmt(item.queries)}</td>
                     <td>${canAllow ? `<button class="btn small quiet" type="button" data-allow="${esc(item.name)}">Allow</button>` : ""}</td>
                 </tr>`;
@@ -395,7 +395,7 @@ function drawDevices(v, result) {
             <tbody>${items.map(item => {
                 const name = esc(item.device.name || "Unnamed device");
                 return `<tr>
-                    <td>${linked ? `<a class="client-name" href="/console/clients/${encodeURIComponent(item.device.id)}">${name}</a>` : name}</td>
+                    <td>${linked ? `<a class="client-name" href="/clients/${encodeURIComponent(item.device.id)}">${name}</a>` : name}</td>
                     <td class="num">${fmt(item.queries)}</td>
                     <td class="num">${fmt(item.blocked)} <span class="muted">${pct(item.blocked, item.queries)}</span></td>
                 </tr>`;
@@ -464,6 +464,6 @@ function drawFeed(v) {
 
 export function overviewCommands() {
     return Object.entries(RANGES).map(([range, { title }]) => ({
-        group: "Overview", label: `Show the ${title.toLowerCase()}`, kind: "Range", run: () => navigate("/console/" + (range === "24h" ? "" : "?range=" + range)),
+        group: "Overview", label: `Show the ${title.toLowerCase()}`, kind: "Range", run: () => navigate("/" + (range === "24h" ? "" : "?range=" + range)),
     }));
 }

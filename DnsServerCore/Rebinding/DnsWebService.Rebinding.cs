@@ -78,7 +78,7 @@ public sealed partial class DnsWebService
             _log.Write(message);
             _apiEvents.PublishNotice(
                 PermissionSection.Settings,
-                new NoticeEvent(up ? NoticeLevel.Info : NoticeLevel.Warning, message, "/console/settings/forwarders")
+                new NoticeEvent(up ? NoticeLevel.Info : NoticeLevel.Warning, message, "/settings/forwarders")
             );
         };
         _forwarderHealth.Start();

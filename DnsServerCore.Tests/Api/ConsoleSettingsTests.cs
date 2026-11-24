@@ -67,7 +67,7 @@ public sealed class ConsoleSettingsTests : IClassFixture<RunningWebService>
             // HTTPS is off, so neither the redirect nor anything else here needs the listeners restarted.
             Assert.Same(restartBefore, _web.WebService.LastRestart);
 
-            PageReply page = await _web.PageAsync(HttpMethod.Get, "/console/");
+            PageReply page = await _web.PageAsync(HttpMethod.Get, "/");
             Assert.EndsWith(
                 "frame-ancestors 'self' https://grafana.home *.home:8443",
                 page.Header("Content-Security-Policy"),

@@ -7,7 +7,7 @@ import { confirmDialog, esc, setError } from "./dom.js";
 import { currentLocation, navigate, param } from "./router.js";
 import { toast } from "./toast.js";
 
-const ROOT = "/console/lookup";
+const ROOT = "/lookup";
 const TYPES = ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SOA", "PTR", "SRV", "CAA", "HTTPS", "SVCB", "DS", "DNSKEY", "ANY"];
 const CLASSES = ["IN", "CH", "HS", "ANY"];
 const PROTOCOLS = [["udp", "UDP"], ["tcp", "TCP"], ["tls", "TLS"], ["https", "HTTPS"], ["quic", "QUIC"]];
@@ -340,10 +340,10 @@ function drawAnswer(v, result) {
         : "";
     const name = encodeURIComponent(result.name || "");
     const seeQueries = can(v.me, "logs", "view") && name
-        ? `<a class="btn small quiet" href="/console/queries?domain=${name}">Queries for this name</a>`
+        ? `<a class="btn small quiet" href="/queries?domain=${name}">Queries for this name</a>`
         : "";
     const checkLists = can(v.me, "blocking", "view") && name
-        ? `<a class="btn small quiet" href="/console/blocking?check=${name}">Check block lists</a>`
+        ? `<a class="btn small quiet" href="/blocking?check=${name}">Check block lists</a>`
         : "";
     answer.innerHTML = `
         <div class="answer-head">

@@ -863,13 +863,6 @@ namespace DnsServerCore
 
             ConfigureWebServiceRoutes(app);
 
-            //the console is the only site here, so the bare address goes to it
-            app.MapGet("/", static context =>
-            {
-                context.Response.Redirect("/console/");
-                return Task.CompletedTask;
-            });
-
             if (formerEndPoints is not null)
             {
                 try

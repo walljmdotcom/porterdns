@@ -1,5 +1,5 @@
-// The Clients page. /console/clients lists the devices seen in the last 7 days, filtered by `q`, and
-// /console/clients/{id} is one device: its name, which the console can set, where it was seen, and its DHCP lease.
+// The Clients page. /clients lists the devices seen in the last 7 days, filtered by `q`, and
+// /clients/{id} is one device: its name, which the console can set, where it was seen, and its DHCP lease.
 // Renaming needs devices: modify. Reserving the device's address needs dhcp: modify, and giving it up dhcp: delete.
 
 import { api, ApiError, errorText as message } from "./api.js";
@@ -7,7 +7,7 @@ import { esc, formatAgo } from "./dom.js";
 import { navigate, param } from "./router.js";
 import { toast, undoToast } from "./toast.js";
 
-const ROOT = "/console/clients";
+const ROOT = "/clients";
 
 const NAME_SOURCES = {
     console: "Named here",
@@ -83,7 +83,7 @@ export function renderClients(main, { page, route, me }) {
 function listSkeleton(v, page) {
     v.root.innerHTML = `
         <div class="page-head"><div><h1 tabindex="-1">${esc(page.title)}</h1><p>${esc(page.blurb)}</p></div>
-            <div class="actions">${v.me.permissions.dhcp?.view === false ? "" : `<a class="btn" href="/console/dhcp">DHCP leases</a>`}</div></div>
+            <div class="actions">${v.me.permissions.dhcp?.view === false ? "" : `<a class="btn" href="/dhcp">DHCP leases</a>`}</div></div>
         <div class="toolbar">
             <label class="sr-only" for="device-filter">Filter devices</label>
             <input class="input" type="search" id="device-filter" placeholder="Filter by name, address, or vendor" autocomplete="off">
@@ -234,7 +234,7 @@ function drawDevice(v, device) {
         leaseHtml = `
             <dl class="facts-list">
                 <div><dt>Address</dt><dd>${esc(lease.address)} <span class="chip ${reserved ? "brass" : ""}">${reserved ? "Reserved" : "Dynamic"}</span></dd></div>
-                <div><dt>Scope</dt><dd>${dhcp.view === false ? esc(lease.scope) : `<a href="/console/dhcp/scopes?scope=${encodeURIComponent(lease.scope)}">${esc(lease.scope)}</a>`}</dd></div>
+                <div><dt>Scope</dt><dd>${dhcp.view === false ? esc(lease.scope) : `<a href="/dhcp/scopes?scope=${encodeURIComponent(lease.scope)}">${esc(lease.scope)}</a>`}</dd></div>
                 <div><dt>Lease ends</dt><dd>${esc(new Date(lease.expiresAt).toLocaleString())}</dd></div>
             </dl>
             <div class="button-row">${button}</div>`;

@@ -44,7 +44,7 @@ public sealed class SsoSignInTests : IClassFixture<RunningWebService>
         );
 
         Assert.Null(outcome.Error);
-        Assert.Equal("/console/", outcome.Location);
+        Assert.Equal("/", outcome.Location);
         Assert.NotNull(outcome.Token);
 
         JsonElement me = await MeAsync(outcome.Token);

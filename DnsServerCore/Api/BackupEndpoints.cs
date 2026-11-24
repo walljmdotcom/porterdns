@@ -301,7 +301,7 @@ internal sealed class BackupEndpoints
             new NoticeEvent(
                 NoticeLevel.Warning,
                 "Porter is restarting onto a restored backup: " + restored + ".",
-                "/console/settings/backup"
+                "/settings/backup"
             )
         );
 

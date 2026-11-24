@@ -526,7 +526,7 @@ export function blockingCommands(me) {
                 fail(error);
             }
         } });
-        items.push({ group: "Actions", label: "Import blocked or allowed domains", hint, kind: "Blocking", run: () => navigate("/console/blocking?import=1") });
+        items.push({ group: "Actions", label: "Import blocked or allowed domains", hint, kind: "Blocking", run: () => navigate("/blocking?import=1") });
     }
     return items;
 }

@@ -1,4 +1,4 @@
-// The Queries page. /console/queries lists the query log, newest first. The URL holds every filter (`domain`,
+// The Queries page. /queries lists the query log, newest first. The URL holds every filter (`domain`,
 // `device`, `result`, `type`, `rcode`, `protocol`, `from`, `to`), `open`, the query whose detail is showing, and
 // `live=off` when the list isn't following new queries. While it is following and no end time is set, the page
 // listens to the stream's queries topic with the same filters and puts each new query on top. Allowing or blocking a
@@ -9,7 +9,7 @@ import { esc } from "./dom.js";
 import { navigate, param } from "./router.js";
 import { toast, undoToast } from "./toast.js";
 
-const ROOT = "/console/queries";
+const ROOT = "/queries";
 const PAGE_SIZE = 100;
 
 /** How many rows the page keeps while new queries arrive, so a busy network can't grow it without end. */
@@ -97,7 +97,7 @@ function resultHtml(query) {
 
 function rowHtml(query, open, fresh) {
     const device = query.device
-        ? `<a class="client-name" href="/console/clients/${encodeURIComponent(query.device.id)}">${esc(deviceLabel(query))}</a>`
+        ? `<a class="client-name" href="/clients/${encodeURIComponent(query.device.id)}">${esc(deviceLabel(query))}</a>`
         : esc(deviceLabel(query));
     return `
         <tr class="q${fresh ? " fresh" : ""}" data-id="${query.id}">
@@ -126,7 +126,7 @@ function whyHtml(query) {
         } else if (by.source === "upstream") {
             text = "The resolver Porter forwards to answered that this name is blocked.";
         } else if (by.source === "list") {
-            text = `<span class="rule">${esc(by.rule ?? "")}</span> in ${by.listName ? `<a href="/console/blocking">${esc(by.listName)}</a>` : "a list since removed"} matched this name.`;
+            text = `<span class="rule">${esc(by.rule ?? "")}</span> in ${by.listName ? `<a href="/blocking">${esc(by.listName)}</a>` : "a list since removed"} matched this name.`;
         } else {
             const scope = by.scope ? (by.scope.type === "everyone" ? "everyone" : by.scope.name ?? `this ${by.scope.type}`) : null;
             text = `Your ${by.source === "pattern" ? "pattern" : "rule"} <span class="rule">${esc(by.rule ?? "")}</span>${scope ? `, which applies to ${esc(scope)},` : ""} matched this name.`;
@@ -138,7 +138,7 @@ function whyHtml(query) {
     } else {
         title = "How it was answered";
         text = query.result === "cached" ? "Answered from the cache."
-            : query.result === "local" ? `Answered by your ${query.zone ? `<a href="/console/zones/${encodeURIComponent(query.zone)}">${esc(query.zone)}</a> zone` : "own zones"}.`
+            : query.result === "local" ? `Answered by your ${query.zone ? `<a href="/zones/${encodeURIComponent(query.zone)}">${esc(query.zone)}</a> zone` : "own zones"}.`
             : `Resolved${query.via ? ` through ${esc(query.via.forwarder)}` : ""} in ${esc(duration(query.durationMs))}. Nothing blocked it.`;
         if (canRule) {
             if (who) actions.push(["block", "device", `Block for ${who}`, ""]);
@@ -152,7 +152,7 @@ function whyHtml(query) {
     const buttons = actions.map(([action, scope, label, cls]) =>
         `<button class="btn small ${cls}" type="button" data-rule="${action}" data-scope="${scope}" data-id="${query.id}">${esc(label)}</button>`).join("");
     const check = holds(me, "blocking", "view")
-        ? `<a class="btn small quiet" href="/console/blocking?check=${encodeURIComponent(query.name)}">Check against lists</a>` : "";
+        ? `<a class="btn small quiet" href="/blocking?check=${encodeURIComponent(query.name)}">Check against lists</a>` : "";
     const same = `<a class="btn small quiet" href="${esc(urlFor({ domain: query.name }))}">Queries for this name</a>`;
 
     return `

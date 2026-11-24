@@ -73,7 +73,7 @@ public sealed class CsrfTests : IClassFixture<RunningWebService>
                         request.Headers.Add("Origin", "https://127.0.0.1:" + portText);
                         break;
                     case "origin-with-a-path":
-                        request.Headers.Add("Origin", _web.Origin + "/console/");
+                        request.Headers.Add("Origin", _web.Origin + "/zones");
                         break;
                     case "same-home-host":
                         request.Headers.Host = "porter.home:" + portText;

@@ -1,4 +1,4 @@
-// The Zones page. The path names the zone and its tab (/console/zones/home.arpa, /options, /dnssec, /file), and the
+// The Zones page. The path names the zone and its tab (/zones/home.arpa, /options, /dnssec, /file), and the
 // query holds the rest: `q` filters the zone list, and on the records tab `name` and `type` filter the records,
 // `dnssec=true` adds the records signing makes, `cursor` is the page, and `record` is the open record's id, or `new`
 // for the add form. Reading needs zones: view and view on the zone. Each change needs a flag on the Zones section
@@ -11,7 +11,7 @@ import { closeSheet, closeSheetOffPage, showSheet, syncSheet } from "./sheets.js
 import { toast, undoToast } from "./toast.js";
 import { holdsOnZone } from "./users.js";
 
-const ROOT = "/console/zones";
+const ROOT = "/zones";
 const RECORD_SHEET = "zone-record-sheet";
 const ZONE_WHY = "zone-why";
 
@@ -562,7 +562,7 @@ function drawZone(v, main, tab) {
                 ${z.type === "primary" || z.type === "forwarder" ? `<button class="btn small" type="button" id="zone-clone" ${lockedAttrs(!r.create)}>Clone</button>` : ""}
                 ${conversions.length ? `<button class="btn small" type="button" id="zone-convert" ${lockedAttrs(!r.remove)}>Convert</button>` : ""}
                 <a class="btn small" href="${esc(apiUrl(zonePath(z.name) + "/file"))}" download="${esc(z.name)}.zone">Export</a>
-                ${canSeeAccess ? `<a class="btn small" href="/console/users/zones?zone=${encodeURIComponent(z.name)}">Access</a>` : `<button class="btn small" type="button" ${lockedAttrs(true)}>Access</button>`}
+                ${canSeeAccess ? `<a class="btn small" href="/users/zones?zone=${encodeURIComponent(z.name)}">Access</a>` : `<button class="btn small" type="button" ${lockedAttrs(true)}>Access</button>`}
                 <button class="btn small bad" type="button" id="zone-delete" ${lockedAttrs(!r.remove)}>Delete</button>
             </div>
         </div>

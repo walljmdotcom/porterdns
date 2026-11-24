@@ -34,14 +34,14 @@ public sealed class EventStreamTests : IClassFixture<RunningWebService>
         ApiEvents events = ((IApiHost)_web.WebService).Events;
 
         events.PublishNotice(PermissionSection.Settings, new(NoticeLevel.Error, "settings only", null));
-        events.PublishNotice(PermissionSection.Dashboard, new(NoticeLevel.Warning, "for everyone", "/console/"));
+        events.PublishNotice(PermissionSection.Dashboard, new(NoticeLevel.Warning, "for everyone", "/"));
 
         (string name, string data) = await stream.NextEventAsync();
         Assert.Equal("notice", name);
         using JsonDocument notice = JsonDocument.Parse(data);
         Assert.Equal("warning", notice.RootElement.GetProperty("level").GetString());
         Assert.Equal("for everyone", notice.RootElement.GetProperty("message").GetString());
-        Assert.Equal("/console/", notice.RootElement.GetProperty("link").GetString());
+        Assert.Equal("/", notice.RootElement.GetProperty("link").GetString());
     }
 
     /// <summary>

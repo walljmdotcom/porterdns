@@ -140,7 +140,7 @@ internal sealed class AuthEndpoints
 
     /// <summary>
     /// Sends the browser to Keycloak. The callback at /sso/callback signs the user in and returns them to
-    /// <c>return</c>, a path under /console/.
+    /// <c>return</c>, a console path.
     /// </summary>
     private async Task<IResult> StartOidcAsync(HttpContext context)
     {
@@ -150,7 +150,7 @@ internal sealed class AuthEndpoints
 
         string returnPath = returnValues.Count == 0 ? ConsoleSso.ConsoleRoot : returnValues[0] ?? "";
         if (!ConsoleSso.IsConsolePath(returnPath))
-            return ApiProblem.BadRequest("The return path must be under /console/.");
+            return ApiProblem.BadRequest("The return path must be a console path on this server.");
 
         if (!_host.SsoEnabled)
             return ApiProblem.Unavailable("Single sign-on is turned off.");

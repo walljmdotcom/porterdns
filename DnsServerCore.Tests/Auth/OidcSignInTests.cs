@@ -20,9 +20,9 @@ namespace DnsServerCore.Tests.Auth;
 public sealed class OidcSignInTests : IClassFixture<OidcSignInTests.Running>
 {
     private const string AuthenticationFailed =
-        "/console/#error=SSO%20authentication%20failed.%20Please%20try%20again.";
+        "/#error=SSO%20authentication%20failed.%20Please%20try%20again.";
     private const string RemoteFailure =
-        "/console/#error=SSO%20remote%20failure.%20Please%20contact%20your%20administrator.";
+        "/#error=SSO%20remote%20failure.%20Please%20contact%20your%20administrator.";
     private const string Correlation = ".AspNetCore.Correlation.";
     private const string Nonce = ".AspNetCore.OpenIdConnect.Nonce.";
 

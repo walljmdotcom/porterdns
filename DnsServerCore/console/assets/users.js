@@ -1,4 +1,4 @@
-// The Users and permissions page. The path picks the tab (/console/users, /groups, /sections, /zones) and the query
+// The Users and permissions page. The path picks the tab (/users, /groups, /sections, /zones) and the query
 // holds the rest: the user filter, the open user or group, the section, and the zone. Every change here needs
 // administration: delete on the server, except zone grants, which need modify and delete on the zone itself.
 
@@ -8,7 +8,7 @@ import { navigate, param, withParam } from "./router.js";
 import { closeSheet, closeSheetOffPage, showSheet, syncSheet } from "./sheets.js";
 import { toast, undoToast } from "./toast.js";
 
-const ROOT = "/console/users";
+const ROOT = "/users";
 const SHEET_ID = "users-sheet";
 
 closeSheetOffPage(SHEET_ID, "users");

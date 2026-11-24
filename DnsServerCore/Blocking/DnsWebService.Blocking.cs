@@ -54,12 +54,12 @@ public sealed partial class DnsWebService
                     NoticeLevel.Info,
                     list.Name + " was updated: " + list.EntryCount.ToString("N0", CultureInfo.InvariantCulture)
                         + " entries.",
-                    "/console/blocking"
+                    "/blocking"
                 )
                 : new NoticeEvent(
                     NoticeLevel.Error,
                     list.Name + " couldn't be updated. " + error,
-                    "/console/blocking"
+                    "/blocking"
                 )
         );
 

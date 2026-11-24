@@ -1,4 +1,4 @@
-// The DHCP page. The path picks the tab (/console/dhcp for leases, /console/dhcp/scopes) and the query holds the
+// The DHCP page. The path picks the tab (/dhcp for leases, /dhcp/scopes) and the query holds the
 // rest: the lease filter, type, and sort, and the scope whose editor is open (`scope`) or the new scope being made
 // (`new`, "1" or the name of the scope it copies). Changes need dhcp: modify on the server; removing a reservation,
 // releasing a lease, and deleting a scope need dhcp: delete.
@@ -9,7 +9,7 @@ import { navigate, param } from "./router.js";
 import { closeSheet, closeSheetOffPage, showSheet, syncSheet } from "./sheets.js";
 import { toast, undoToast } from "./toast.js";
 
-const ROOT = "/console/dhcp";
+const ROOT = "/dhcp";
 const SHEET_ID = "dhcp-sheet";
 
 closeSheetOffPage(SHEET_ID, "dhcp");
@@ -135,7 +135,7 @@ export function renderDhcp(main, { page, route, me }) {
         main.innerHTML = `
             <div class="dhcp-page">
                 <div class="page-head"><div><h1 tabindex="-1">${esc(page.title)}</h1><p>${esc(page.blurb)}</p></div>
-                    <div class="actions"><a class="btn" href="/console/clients">Clients</a>${canModify(me) ? `<a class="btn primary" href="${tabUrl("scopes", { new: "1" })}">Add scope</a>` : ""}</div></div>
+                    <div class="actions"><a class="btn" href="/clients">Clients</a>${canModify(me) ? `<a class="btn primary" href="${tabUrl("scopes", { new: "1" })}">Add scope</a>` : ""}</div></div>
                 ${canModify(me) ? "" : `<p class="notice">${esc(WHY.modify)}</p>`}
                 <nav class="tabs" aria-label="DHCP">${TABS.map(t => `<a href="${tabUrl(t.id)}" data-tab="${t.id}">${esc(t.label)}</a>`).join("")}</nav>
                 <div id="dhcp-body"></div>
@@ -313,7 +313,7 @@ const leasesView = {
 
 function leaseRowHtml(lease, me, several) {
     const name = lease.deviceId
-        ? `<a class="client-name" href="/console/clients/${encodeURIComponent(lease.deviceId)}">${esc(lease.label)}</a>`
+        ? `<a class="client-name" href="/clients/${encodeURIComponent(lease.deviceId)}">${esc(lease.label)}</a>`
         : `<span class="client-name">${esc(lease.label)}</span>`;
     const sub = [lease.hostname ? "Hostname " + lease.hostname : "No hostname sent", several ? lease.scope : ""].filter(s => s !== "").join(" · ");
     const data = `data-scope="${esc(lease.scope)}" data-mac="${esc(lease.mac)}"`;

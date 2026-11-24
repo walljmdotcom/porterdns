@@ -1,15 +1,23 @@
 // The console's URLs. The path names the page and anything below it, the query holds the page's own state, and
 // both survive a refresh or a bookmark.
 
-export const ROOT = "/console/";
+export const ROOT = "/";
 export const LOGIN = ROOT + "login";
 
+// Paths the server answers itself, matched without regard to case as the server matches them.
+const SERVER_PATHS = ["/api", "/sso"];
+
+function isServerPath(pathname) {
+    const lower = pathname.toLowerCase();
+    return SERVER_PATHS.some(p => lower === p || lower.startsWith(p + "/"));
+}
+
 /**
- * Splits a console path into the page and the segments after it: `/console/zones/core.home` is page `zones` with
- * rest `["core.home"]`, and `/console/` is page `""`. Null for a path outside the console.
+ * Splits a console path into the page and the segments after it: `/zones/core.home` is page `zones` with rest
+ * `["core.home"]`, and `/` is page `""`. Null for a path outside the console, such as one under /api.
  */
 export function parseRoute(pathname) {
-    if (!pathname.startsWith(ROOT)) return null;
+    if (!pathname.startsWith(ROOT) || isServerPath(pathname)) return null;
     const segments = pathname.slice(ROOT.length).split("/").filter(s => s !== "").map(decodeSegment);
     return { page: segments[0] ?? "", rest: segments.slice(1) };
 }
@@ -24,14 +32,14 @@ function decodeSegment(segment) {
 
 /**
  * Whether a value is a path a sign-in may return to. The rules match the server's check on the return path it
- * accepts for single sign-on: under /console/, with no `//`, backslash, control character, dot segment, or percent
- * escape in the path part.
+ * accepts for single sign-on: starting with `/` and outside /api and /sso, with no `//`, backslash, control
+ * character, dot segment, or percent escape in the path part.
  */
 export function isConsolePath(value) {
     if (typeof value !== "string" || !value.startsWith(ROOT)) return false;
     if (value.includes("//") || value.includes("\\") || /[\u0000-\u001f\u007f-\u009f]/.test(value)) return false;
     const pathOnly = value.split(/[?#]/, 1)[0];
-    return pathOnly.split("/").every(s => s !== "." && s !== ".." && !s.includes("%"));
+    return pathOnly.split("/").every(s => s !== "." && s !== ".." && !s.includes("%")) && !isServerPath(pathOnly);
 }
 
 /** The page a sign-in returns to: the given path when it is safe and isn't the login page, else the console root. */
