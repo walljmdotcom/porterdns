@@ -13,6 +13,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using DnsServerCore.ApplicationCommon;
+using DnsServerCore.Dns;
 using DnsServerCore.Dns.Applications;
 using DnsServerCore.Dns.ResourceRecords;
 using TechnitiumLibrary.Net.Dns;
@@ -958,6 +959,20 @@ internal sealed class RecordDataReader
     {
         string appName = data.App?.Trim() ?? "";
         string classPath = data.Class?.Trim() ?? "";
+
+        // The server makes Auto PTR's answers itself, so its records need no app, and name one only out of habit.
+        if (classPath == AutoPtrAnswers.ClassPath)
+        {
+            string autoPtrData = data.Data ?? "";
+            if (AutoPtrAnswers.DataProblem(autoPtrData) is string problem)
+            {
+                Add("data", problem);
+                return null;
+            }
+
+            string named = appName.Length == 0 ? AutoPtrAnswers.AppName : appName;
+            return Plain(new DnsApplicationRecordData(named, classPath, autoPtrData));
+        }
 
         DnsApplication? application = null;
         if (appName.Length == 0)

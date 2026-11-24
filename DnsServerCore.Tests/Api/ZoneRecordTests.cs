@@ -783,6 +783,14 @@ public sealed class ZoneRecordTests : IClassFixture<RunningWebService>
 
         (await Send(HttpMethod.Post, zone, Body("*", "APP", data))).Expect(HttpStatusCode.Conflict, "conflict");
         Assert.Equal(["data.app"], RefusedFields(await Send(HttpMethod.Post, zone,
+            Body("x", "APP", """{"app":"Missing","class":"Other.App","data":""}"""))));
+
+        // The server makes Auto PTR's answers itself, so a record of that class needs no app, named or installed.
+        const string unnamed = """{"class":"AutoPtr.App","data":"{\"suffix\":\".home\"}"}""";
+        JsonElement noApp = await AddAsync(zone, "ptr-a", "APP", unnamed);
+        Assert.Equal("Auto PTR", noApp.GetProperty("data").GetProperty("app").GetString());
+        await AddAsync(zone, "ptr-b", "APP", """{"app":"Missing","class":"AutoPtr.App","data":"{}"}""");
+        Assert.Equal(["data.data"], RefusedFields(await Send(HttpMethod.Post, zone,
             Body("x", "APP", """{"app":"Missing","class":"AutoPtr.App","data":""}"""))));
         Assert.Equal(["data.class"], RefusedFields(await Send(HttpMethod.Post, zone,
             Body("x", "APP", """{"app":"AutoPtr","class":"AutoPtr.Nope","data":""}"""))));

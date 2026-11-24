@@ -269,6 +269,7 @@ namespace DnsServerCore.Dns
 
         LogManager _resolverLog;
         LogManager _queryLog;
+        AutoPtrAnswers _autoPtr;
 
         Timer _qpmLimitSamplingTimer;
         readonly Lock _qpmLimitSamplingTimerLock = new Lock();
@@ -3761,9 +3762,25 @@ namespace DnsServerCore.Dns
             DnsResourceRecord appResourceRecord = response.Authority[0];
             DnsApplicationRecordData appRecord = appResourceRecord.RDATA as DnsApplicationRecordData;
 
-            if (_dnsApplicationManager.Applications.TryGetValue(appRecord.AppName, out DnsApplication application))
+            IDnsAppRecordRequestHandler appRecordRequestHandler = null;
+
+            if (appRecord.ClassPath == AutoPtrAnswers.ClassPath)
             {
-                if (application.DnsAppRecordRequestHandlers.TryGetValue(appRecord.ClassPath, out IDnsAppRecordRequestHandler appRecordRequestHandler))
+                //the core makes these answers itself, whatever app the record names and whether or not it is installed
+                appRecordRequestHandler = _autoPtr ??= new AutoPtrAnswers(_authZoneManager);
+            }
+            else if (_dnsApplicationManager.Applications.TryGetValue(appRecord.AppName, out DnsApplication application))
+            {
+                if (!application.DnsAppRecordRequestHandlers.TryGetValue(appRecord.ClassPath, out appRecordRequestHandler))
+                    _log.Write(remoteEP, protocol, "DNS request handler '" + appRecord.ClassPath + "' was not found in the application '" + appRecord.AppName + "': " + appResourceRecord.Name);
+            }
+            else
+            {
+                _log.Write(remoteEP, protocol, "DNS application '" + appRecord.AppName + "' was not found: " + appResourceRecord.Name);
+            }
+
+            {
+                if (appRecordRequestHandler is not null)
                 {
                     AuthZoneInfo zoneInfo = _authZoneManager.FindAuthZoneInfo(appResourceRecord.Name);
 
@@ -3812,14 +3829,6 @@ namespace DnsServerCore.Dns
                         return appResponse; //return app response
                     }
                 }
-                else
-                {
-                    _log.Write(remoteEP, protocol, "DNS request handler '" + appRecord.ClassPath + "' was not found in the application '" + appRecord.AppName + "': " + appResourceRecord.Name);
-                }
-            }
-            else
-            {
-                _log.Write(remoteEP, protocol, "DNS application '" + appRecord.AppName + "' was not found: " + appResourceRecord.Name);
             }
 
             //return server failure response with SOA
