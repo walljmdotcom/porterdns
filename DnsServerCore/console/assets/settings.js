@@ -372,6 +372,24 @@ const SECTIONS = [
         aliases: { proxyProtocolUdp: "proxyProtocol", proxyProtocolTcp: "proxyProtocol" },
     },
     {
+        group: "Resolving", id: "rebinding", title: "Rebinding protection", saveLabel: "Save rebinding protection", undo: true,
+        blurb: "Stops a website from pointing its own name at a device inside your house. Answers from the internet that land in a private network are dropped, except for the names you list.",
+        html: d => {
+            const s = "rebinding";
+            return `
+                ${toggleField(s, "enabled", "Drop answers that point into private networks", "Names in your own zones are never filtered.", d.enabled)}
+                ${listField(s, "privateNetworks", "Private networks", d.privateNetworks, { hint: "An answer with an address in one of these is dropped." })}
+                ${listField(s, "privateDomains", "Names that may point inward", d.privateDomains, { hint: "These names, and the names under them, are left alone. Add a service that answers with home addresses on purpose, such as plex.direct." })}
+                ${listField(s, "bypassNetworks", "Never filter for these clients", d.bypassNetworks, { hint: "Networks or single addresses. Leave empty to protect everyone." })}`;
+        },
+        read: r => ({
+            enabled: r.flag("enabled"),
+            privateNetworks: r.list("privateNetworks"),
+            privateDomains: r.list("privateDomains"),
+            bypassNetworks: r.list("bypassNetworks"),
+        }),
+    },
+    {
         group: "Serving", id: "rate-limiting", title: "Rate limiting", saveLabel: "Save rate limiting", undo: true,
         blurb: "Stops one device from flooding the server. A TV stuck in a retry loop is the usual cause. Each limit counts the queries from one block of addresses, so a /32 or /128 block is one device.",
         html: d => {

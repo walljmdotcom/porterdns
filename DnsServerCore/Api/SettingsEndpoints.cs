@@ -36,6 +36,7 @@ internal static class SettingsEndpoints
         TsigKeySettingsEndpoints.Map(settings, store);
         ConsoleSettingsEndpoints.Map(settings, store);
         LoggingSettingsEndpoints.Map(settings, store);
+        RebindingSettingsEndpoints.Map(settings, store);
     }
 }
 
@@ -63,7 +64,8 @@ internal sealed class SettingsStore
         Logged(context, section);
     }
 
-    private void Logged(HttpContext context, string section)
+    /// <summary>Logs who changed a section whose owner has already saved it.</summary>
+    public void Logged(HttpContext context, string section)
     {
         UserSession caller = ApiCaller.Require(context);
         Host.Log.Write(

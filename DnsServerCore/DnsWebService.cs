@@ -2314,6 +2314,10 @@ namespace DnsServerCore
                 // The query log and the 15-minute statistics, which the first start fills from the statistics above.
                 await StartHistoryAsync(data);
 
+                // Rebinding protection, with the settings of upstream's app the first time. It fails the start on
+                // an app config it can't read.
+                await StartRebindingAsync(data);
+
                 // Every import has run by now, so upstream's files move out of the way.
                 ImportedFiles.MoveAside(_configFolder, _log);
 

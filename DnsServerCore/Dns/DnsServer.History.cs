@@ -52,6 +52,12 @@ public sealed partial class DnsServer
     internal AnsweredQueryHandler? QueryAnswered { get; set; }
 
     /// <summary>
+    /// Rebinding protection, set by the web service once porter.db is open. Null in a server without it, which then
+    /// filters nothing.
+    /// </summary>
+    internal Rebinding.RebindingProtection? Rebinding { get; set; }
+
+    /// <summary>
     /// Whether every query is also written into the server log, as upstream's "log all queries" did. The query
     /// history is apart from this, and is the place to look a query up.
     /// </summary>

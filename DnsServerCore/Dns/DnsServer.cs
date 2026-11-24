@@ -2588,6 +2588,10 @@ namespace DnsServerCore.Dns
 
         private async Task<DnsDatagram> PostProcessQueryAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, DnsDatagram response)
         {
+            //the core's rebinding protection goes first; an app's post processors still run after it until they are removed
+            if (Rebinding is not null)
+                response = Rebinding.Filter(remoteEP, response);
+
             foreach (IDnsPostProcessor postProcessor in _dnsApplicationManager.DnsPostProcessors)
             {
                 try

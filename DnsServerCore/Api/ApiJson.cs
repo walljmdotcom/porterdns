@@ -329,6 +329,8 @@ internal sealed class MergePatch
 [JsonSerializable(typeof(StatsResponse))]
 [JsonSerializable(typeof(StatsDomainResponse))]
 [JsonSerializable(typeof(ItemsResponse<StatsTopItem>))]
+[JsonSerializable(typeof(RebindingSettingsRequest))]
+[JsonSerializable(typeof(RebindingSettingsResponse))]
 [JsonSerializable(typeof(LoggingSettingsRequest))]
 [JsonSerializable(typeof(LoggingSettingsResponse))]
 internal sealed partial class ApiJsonContext : JsonSerializerContext;

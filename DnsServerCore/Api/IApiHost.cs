@@ -45,6 +45,9 @@ internal interface IApiHost
     /// <summary>The query log and the 15-minute statistics.</summary>
     QueryHistory History { get; }
 
+    /// <summary>Protection from answers that point public names into private networks.</summary>
+    Rebinding.RebindingProtection Rebinding { get; }
+
     /// <summary>The devices seen on the network.</summary>
     DeviceRegistry Devices { get; }
 
