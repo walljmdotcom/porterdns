@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Api;
@@ -14,8 +15,15 @@ public sealed partial class DnsWebService
     private const long StreamNamesGoodForMs = 5000;
 
     private QueryHistory? _history;
+    private LokiShipper? _loki;
     private QueryDescriber? _streamDescriber;
     private long _streamDescriberMadeAt;
+
+    /// <summary>What requests to Loki go through. Tests set a handler that reaches no network.</summary>
+    internal Func<HttpMessageHandler>? LokiHttpHandler { get; set; }
+
+    /// <summary>The shipper of the server log to Loki, once the service has started.</summary>
+    internal LokiShipper? Loki => _loki;
 
     QueryHistory IApiHost.History =>
         _history ?? throw new InvalidOperationException("Query history starts with the service.");
@@ -39,6 +47,17 @@ public sealed partial class DnsWebService
         _history.Logged += PublishQuery;
         _dnsServer.QueryAnswered = _history.Record;
         _history.Start();
+
+        QueryHistory history = _history;
+        _loki = new LokiShipper(
+            () => history.Options.LokiUrl,
+            () => _dnsServer.ServerDomain,
+            LokiHttpHandler?.Invoke() ?? new SocketsHttpHandler(),
+            _log,
+            TimeProvider.System
+        );
+        _log.EntryWritten = _loki.Add;
+        _loki.Start();
     }
 
     /// <summary>
@@ -71,5 +90,11 @@ public sealed partial class DnsWebService
             await _history.DisposeAsync();
 
         _history = null;
+
+        _log.EntryWritten = null;
+        if (_loki is not null)
+            await _loki.DisposeAsync();
+
+        _loki = null;
     }
 }

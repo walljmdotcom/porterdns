@@ -377,6 +377,8 @@ namespace DnsServerCore
                                 WriteLogEntry(logEntry);
                             }
                         }
+
+                        EntryWritten?.Invoke(item._dateTime, item._message);
                     }
                 }
                 catch (Exception ex)
@@ -860,6 +862,12 @@ namespace DnsServerCore
         #endregion
 
         #region properties
+
+        /// <summary>
+        /// Told each entry after it is written, with its UTC time and its text before the time is put in front. It
+        /// runs on the log's own task, one entry at a time, and must not block. Log shipping listens here.
+        /// </summary>
+        internal Action<DateTime, string> EntryWritten { get; set; }
 
         public LoggingType LoggingType
         {
