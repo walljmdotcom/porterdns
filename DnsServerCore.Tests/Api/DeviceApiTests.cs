@@ -70,8 +70,8 @@ public sealed class DeviceApiTests : IClassFixture<DeviceWebService>
         JsonElement threeCom = ByMac(items, ThreeComMac);
         Assert.Equal(
             [
-                "id", "name", "nameSource", "mac", "randomizedMac", "vendor", "addresses", "lastSeenAt", "online",
-                "lease", "queriesToday", "blockedToday",
+                "id", "name", "nameSource", "mac", "randomizedMac", "vendor", "addresses", "groupId", "lastSeenAt",
+                "online", "lease", "pausedUntil", "queriesToday", "blockedToday",
             ],
             threeCom.EnumerateObject().Select(static field => field.Name)
         );
@@ -170,8 +170,80 @@ public sealed class DeviceApiTests : IClassFixture<DeviceWebService>
             { "{\"name\":\"tab\\there\"}", "name", "control characters" },
             { "{\"name\":42}", "name", "Must be a string." },
             { "{\"name\":[\"a\"]}", "name", "Must be a string." },
-            { "{\"groupId\":\"g1\"}", "groupId", "arrive with blocking" },
+            { "{\"groupId\":\"g1\"}", "groupId", "Must be" },
+            { "{\"groupId\":999999}", "groupId", "No group has this ID." },
         };
+
+    /// <summary>
+    /// A device moves to a blocking group and back to Everyone, and its own pause starts and ends, each shown on the
+    /// device.
+    /// </summary>
+    [Fact]
+    public async Task ADevice_MovesBetweenBlockingGroups_AndPausesOnItsOwn()
+    {
+        await SeeAsync(("192.168.1.90", "3C:24:F0:00:00:90"));
+        string session = await _web.AdminSessionAsync();
+        JsonElement device = ByMac(await ListAsync(session), "3C:24:F0:00:00:90");
+        string path = "devices/" + Id(device);
+        long everyone = device.GetProperty("groupId").GetInt64();
+        Assert.Equal(JsonValueKind.Null, device.GetProperty("pausedUntil").ValueKind);
+
+        long kids = (await _web.V1Async(HttpMethod.Post, "blocking/groups", new { name = "Device Kids" }, session))
+            .Expect(HttpStatusCode.Created).Json.GetProperty("id").GetInt64();
+
+        JsonElement moved = (await PatchAsync(path, new { groupId = kids }, session)).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(kids, moved.GetProperty("groupId").GetInt64());
+        JsonElement group = (await GetAsync("blocking/groups", session)).Json.GetProperty("items")
+            .EnumerateArray().Single(g => g.GetProperty("id").GetInt64() == kids);
+        Assert.Equal(1, group.GetProperty("deviceCount").GetInt32());
+
+        JsonElement back = (await PatchAsync(path, new { groupId = everyone }, session)).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(everyone, back.GetProperty("groupId").GetInt64());
+
+        JsonElement paused = (await _web.V1Async(HttpMethod.Put, path + "/pause", new { minutes = 30 }, session))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.True(paused.GetProperty("pausedUntil").GetDateTime() > DateTime.UtcNow.AddMinutes(29));
+        JsonElement pause = (await GetAsync("blocking/pause", session)).Json;
+        Assert.Contains(
+            pause.GetProperty("devices").EnumerateArray(),
+            d => d.GetProperty("deviceId").GetString() == Id(device)
+        );
+
+        JsonElement resumed = (await _web.V1Async(HttpMethod.Delete, path + "/pause", session: session))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(JsonValueKind.Null, resumed.GetProperty("pausedUntil").ValueKind);
+
+        (await _web.V1Async(HttpMethod.Put, path + "/pause", new { minutes = 0 }, session))
+            .Expect(HttpStatusCode.UnprocessableEntity, "validation-failed");
+        (await _web.V1Async(HttpMethod.Put, "devices/nobody/pause", new { minutes = 5 }, session))
+            .Expect(HttpStatusCode.NotFound);
+    }
+
+    /// <summary>The devices section alone doesn't move a device between groups or pause it. Those ask blocking.
+    /// </summary>
+    [Fact]
+    public async Task ADevicesGroupAndPause_AskForBlockingModify()
+    {
+        await SeeAsync(("192.168.1.91", "3C:24:F0:00:00:91"));
+        string admin = await _web.AdminSessionAsync();
+        string path = "devices/" + Id(ByMac(await ListAsync(admin), "3C:24:F0:00:00:91"));
+
+        string username = await _web.CreateUserAsync("device-renamer");
+        object devicesOnly = new
+        {
+            users = new[] { new { username, view = true, modify = true, delete = false } },
+            groups = Array.Empty<object>(),
+        };
+        (await _web.V1Async(HttpMethod.Put, "permissions/devices", devicesOnly, admin)).Expect(HttpStatusCode.OK);
+        object noBlocking = new { users = Array.Empty<object>(), groups = Array.Empty<object>() };
+        (await _web.V1Async(HttpMethod.Put, "permissions/blocking", noBlocking, admin)).Expect(HttpStatusCode.OK);
+
+        string session = await _web.ConsoleSignInAsync(username);
+        (await PatchAsync(path, new { name = "Renamed" }, session)).Expect(HttpStatusCode.OK);
+        (await PatchAsync(path, new { groupId = 1 }, session)).Expect(HttpStatusCode.Forbidden, "forbidden");
+        (await _web.V1Async(HttpMethod.Put, path + "/pause", new { minutes = 5 }, session))
+            .Expect(HttpStatusCode.Forbidden, "forbidden");
+    }
 
     [Theory]
     [MemberData(nameof(BadPatches))]

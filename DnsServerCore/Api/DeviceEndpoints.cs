@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
+using DnsServerCore.Blocking;
 using DnsServerCore.Devices;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -45,7 +46,9 @@ internal sealed record DeviceLeaseResponse(string Scope, string Address, ApiLeas
 /// <param name="Mac">Null for a device seen only by its IP address.</param>
 /// <param name="RandomizedMac">The locally administered bit is set and no registry holds the address.</param>
 /// <param name="Addresses">Most recent first.</param>
+/// <param name="GroupId">The blocking group the device is in.</param>
 /// <param name="Online">Seen in the last 10 minutes.</param>
+/// <param name="PausedUntil">When the device's own pause of blocking ends; null when it has none.</param>
 /// <param name="QueriesToday">Null until the query log counts per device.</param>
 /// <param name="BlockedToday">Null until the query log counts per device.</param>
 internal sealed record DeviceResponse(
@@ -56,9 +59,11 @@ internal sealed record DeviceResponse(
     bool RandomizedMac,
     DeviceVendorResponse? Vendor,
     IReadOnlyList<string> Addresses,
+    long GroupId,
     DateTime LastSeenAt,
     bool Online,
     DeviceLeaseResponse? Lease,
+    DateTime? PausedUntil,
     long? QueriesToday,
     long? BlockedToday
 );
@@ -86,6 +91,12 @@ internal sealed class DeviceEndpoints
         devices.MapGet("", endpoints.ListAsync);
         devices.MapGet("/{id}", endpoints.GetAsync);
         devices.MapPatch("/{id}", endpoints.PatchAsync);
+
+        // A device's pause is blocking's to grant, whatever the caller holds on devices.
+        devices.MapPut("/{id}/pause", endpoints.PauseAsync)
+            .RequirePermission(PermissionSection.Blocking, PermissionFlag.Modify);
+        devices.MapDelete("/{id}/pause", endpoints.ResumeAsync)
+            .RequirePermission(PermissionSection.Blocking, PermissionFlag.Modify);
     }
 
     /// <summary>Devices seen at or after <c>since</c>, an RFC 3339 time that defaults to 7 days ago.</summary>
@@ -148,11 +159,31 @@ internal sealed class DeviceEndpoints
                 patch.Errors["name"] = ["A name can't hold control characters."];
         }
 
-        if (patch.Has("groupId"))
-            patch.Errors["groupId"] = ["Device groups arrive with blocking."];
-
+        bool hasGroup = patch.TryGetInt32("groupId", out int groupId);
         if (patch.Errors.Count > 0)
             return ApiProblem.ValidationFailed(patch.Errors);
+
+        // Moving a device between groups changes what it is blocked from, so it asks for blocking: modify.
+        UserSession caller = ApiCaller.Require(context);
+        if (hasGroup && !_host.AuthManager.IsPermitted(PermissionSection.Blocking, caller, PermissionFlag.Modify))
+            return ApiProblem.Forbidden(PermissionSection.Blocking, PermissionFlag.Modify);
+
+        if (hasGroup)
+        {
+            try
+            {
+                await _host.Blocking.SetDeviceGroupAsync(id, groupId);
+            }
+            catch (BlockingChangeException refused)
+            {
+                return BlockingEndpoints.Refused(refused);
+            }
+
+            _host.Log.Write(
+                _host.GetClientEndPoint(context),
+                "[" + caller.User.Username + "] Device " + id + " was moved to blocking group " + groupId + "."
+            );
+        }
 
         DeviceView? device = hasName
             ? await _host.Devices.RenameAsync(id, name, cancellationToken)
@@ -174,7 +205,53 @@ internal sealed class DeviceEndpoints
         return ApiJson.Ok(Describe(device, vendors, DateTime.UtcNow));
     }
 
-    internal static DeviceResponse Describe(DeviceView device, VendorTable? vendors, DateTime now)
+    /// <summary>Pauses all blocking for one device, for <c>minutes</c>.</summary>
+    private async Task<IResult> PauseAsync(HttpContext context, string id, CancellationToken cancellationToken)
+    {
+        BlockingPauseRequest body =
+            await ApiJson.ReadBodyAsync<BlockingPauseRequest>(context.Request, cancellationToken);
+
+        if (_host.Devices.Get(id) is null)
+            return ApiProblem.NotFound();
+
+        if (body.Minutes is not int minutes || (minutes < 1) || (minutes > BlockingEndpoints.MaxPauseMinutes))
+        {
+            FieldErrors errors = new();
+            errors.Add("minutes", "Must be from 1 to " + BlockingEndpoints.MaxPauseMinutes + ".");
+            return errors.ToProblem();
+        }
+
+        try
+        {
+            await _host.Blocking.PauseDeviceAsync(id, minutes);
+        }
+        catch (BlockingChangeException refused)
+        {
+            return BlockingEndpoints.Refused(refused);
+        }
+
+        return await DescribeAsync(id);
+    }
+
+    private async Task<IResult> ResumeAsync(string id)
+    {
+        if (_host.Devices.Get(id) is null)
+            return ApiProblem.NotFound();
+
+        await _host.Blocking.ResumeDeviceAsync(id);
+        return await DescribeAsync(id);
+    }
+
+    private async Task<IResult> DescribeAsync(string id)
+    {
+        if (_host.Devices.Get(id) is not DeviceView device)
+            return ApiProblem.NotFound();
+
+        VendorTable? vendors = await _host.VendorRegistry.GetTableAsync();
+        return ApiJson.Ok(Describe(device, vendors, DateTime.UtcNow));
+    }
+
+    private DeviceResponse Describe(DeviceView device, VendorTable? vendors, DateTime now)
     {
         DeviceVendorResponse? vendor = null;
         bool randomized = false;
@@ -211,9 +288,11 @@ internal sealed class DeviceEndpoints
             randomized,
             vendor,
             [.. device.Addresses.Select(static address => address.ToString())],
+            _host.Blocking.GroupOf(device.Id),
             device.LastSeenAt,
             now - device.LastSeenAt < OnlineWithin,
             lease,
+            _host.Blocking.PausedUntil(device.Id),
             null,
             null
         );
