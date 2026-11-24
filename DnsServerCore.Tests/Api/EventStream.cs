@@ -46,6 +46,9 @@ internal sealed class EventStream : IAsyncDisposable
         return stream;
     }
 
+    /// <summary>The id line of the event read last, or of one before it when that one had none.</summary>
+    public string? LastId { get; private set; }
+
     /// <summary>The next event's name and data, skipping comments.</summary>
     public async Task<(string Name, string Data)> NextEventAsync()
     {
@@ -56,7 +59,9 @@ internal sealed class EventStream : IAsyncDisposable
         {
             string line = await ReadLineAsync() ?? throw new InvalidOperationException("The stream closed.");
 
-            if (line.StartsWith("event: ", StringComparison.Ordinal))
+            if (line.StartsWith("id: ", StringComparison.Ordinal))
+                LastId = line["id: ".Length..];
+            else if (line.StartsWith("event: ", StringComparison.Ordinal))
                 name = line["event: ".Length..];
             else if (line.StartsWith("data: ", StringComparison.Ordinal))
                 data = line["data: ".Length..];

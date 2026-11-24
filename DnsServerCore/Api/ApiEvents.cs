@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Channels;
 using DnsServerCore.Auth;
+using DnsServerCore.History;
 
 namespace DnsServerCore.Api;
 
@@ -20,8 +21,9 @@ internal enum NoticeLevel : byte
 /// <param name="Link">A console path that shows more, or null.</param>
 internal sealed record NoticeEvent(NoticeLevel Level, string Message, string? Link);
 
-/// <summary>One event as the live stream writes it: its name and its JSON data.</summary>
-internal readonly record struct StreamEvent(string Name, string Data);
+/// <summary>One event as the live stream writes it: its name, its JSON data, and its id when it has one.</summary>
+/// <param name="Id">A query's id in the log; null for events that are not rows of anything.</param>
+internal readonly record struct StreamEvent(string Name, string Data, string? Id = null);
 
 /// <summary>
 /// The live stream's subscribers. Publishing hands each subscriber that may see an event its own copy; a subscriber
@@ -43,11 +45,48 @@ internal sealed class ApiEvents
 
     /// <param name="notices">Whether the stream asked for notices.</param>
     /// <param name="pause">Whether the stream asked for changes to blocking's pause.</param>
-    public EventSubscription Subscribe(UserSession caller, bool notices = true, bool pause = false)
+    /// <param name="queries">The queries the stream asked to hear as they are answered; null for none.</param>
+    public EventSubscription Subscribe(
+        UserSession caller,
+        bool notices = true,
+        bool pause = false,
+        QueryFilter? queries = null
+    )
     {
-        EventSubscription subscription = new(this, caller, notices, pause);
+        EventSubscription subscription = new(this, caller, notices, pause, queries);
         _subscriptions.TryAdd(subscription, 0);
         return subscription;
+    }
+
+    /// <summary>
+    /// Sends a query just answered to every stream that asked for queries, whose filter it passes, and whose caller
+    /// may view the logs. Nothing is described unless a stream takes it, so an idle console costs a query nothing.
+    /// </summary>
+    /// <param name="describe">Turns the row into what GET /queries answers for it.</param>
+    public void PublishQuery(QueryRow row, Func<QueryRow, QueryResponse> describe)
+    {
+        if (_subscriptions.IsEmpty)
+            return;
+
+        StreamEvent? streamEvent = null;
+        foreach (EventSubscription subscription in _subscriptions.Keys)
+        {
+            if (
+                (subscription.Queries is not QueryFilter filter)
+                || !QueryFilters.Matches(filter, row)
+                || !_authManager.IsPermitted(PermissionSection.Logs, subscription.Caller, PermissionFlag.View)
+            )
+            {
+                continue;
+            }
+
+            streamEvent ??= new StreamEvent(
+                "query",
+                JsonSerializer.Serialize(describe(row), ApiJson.TypeInfo<QueryResponse>()),
+                row.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            );
+            subscription.Offer(streamEvent.Value);
+        }
     }
 
     /// <summary>
@@ -105,23 +144,30 @@ internal sealed class EventSubscription : IDisposable
     public const int Capacity = 1000;
 
     private readonly ApiEvents _owner;
-    private readonly Channel<StreamEvent> _events = Channel.CreateBounded<StreamEvent>(
-        new BoundedChannelOptions(Capacity)
-        {
-            FullMode = BoundedChannelFullMode.DropWrite,
-            SingleReader = true,
-        }
-    );
-
+    private readonly Channel<StreamEvent> _events;
     private readonly CancellationTokenSource _ended = new();
+    private long _droppedSinceTicks;
 
-    public EventSubscription(ApiEvents owner, UserSession caller, bool notices, bool pause)
+    public EventSubscription(ApiEvents owner, UserSession caller, bool notices, bool pause, QueryFilter? queries)
     {
+        _events = Channel.CreateBounded<StreamEvent>(
+            new BoundedChannelOptions(Capacity)
+            {
+                FullMode = BoundedChannelFullMode.DropWrite,
+                SingleReader = true,
+            },
+            // Only the first drop's time is kept: everything after it is missing too, until the gap is reported.
+            _ => Interlocked.CompareExchange(ref _droppedSinceTicks, DateTime.UtcNow.Ticks, 0)
+        );
         _owner = owner;
         Caller = caller;
         Notices = notices;
         Pause = pause;
+        Queries = queries;
     }
+
+    /// <summary>The queries the stream asked to hear; null when it didn't ask for the queries topic.</summary>
+    public QueryFilter? Queries { get; }
 
     public UserSession Caller { get; }
 
@@ -137,6 +183,16 @@ internal sealed class EventSubscription : IDisposable
     public CancellationToken Ended => _ended.Token;
 
     public void Offer(StreamEvent streamEvent) => _events.Writer.TryWrite(streamEvent);
+
+    /// <summary>
+    /// When the stream first dropped an event since this was last asked, or null when it has dropped none. The
+    /// stream tells its client, which reads again what it may have missed.
+    /// </summary>
+    public DateTime? TakeGap()
+    {
+        long ticks = Interlocked.Exchange(ref _droppedSinceTicks, 0);
+        return ticks == 0 ? null : new DateTime(ticks, DateTimeKind.Utc);
+    }
 
     /// <remarks>
     /// Runs inside the auth manager's removal of the session, so the stream's own work happens on another thread.

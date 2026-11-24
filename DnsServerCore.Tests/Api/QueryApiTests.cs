@@ -1,0 +1,559 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading.Tasks;
+using DnsServerCore.Api;
+using DnsServerCore.ApplicationCommon;
+using DnsServerCore.Auth;
+using DnsServerCore.Blocking;
+using DnsServerCore.Dns;
+using DnsServerCore.History;
+using DnsServerCore.Tests.Auth;
+using DnsServerCore.Tests.Blocking;
+using DnsServerCore.Tests.Devices;
+using DnsServerCore.Tests.EndToEnd;
+using DnsServerCore.Tests.History;
+using TechnitiumLibrary.Net.Dns;
+using Xunit;
+
+namespace DnsServerCore.Tests.Api;
+
+/// <summary>
+/// /api/v1/queries, /api/v1/stats, the stream's queries topic, and /settings/logging. Each test has a server of its
+/// own, since they count what it has recorded. Most record queries straight into the history, and one sends real
+/// ones through DNS.
+/// </summary>
+public sealed class QueryApiTests
+{
+    private static readonly TimeSpan ReplyTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// A query answered from a zone and one blocked by a rule are listed with their zone, their rule, the device
+    /// that asked, and how long they took, and they count for that device and in the statistics.
+    /// </summary>
+    [Fact]
+    public async Task RealQueries_AreListedWithTheirZoneRuleAndDevice_AndCounted()
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        string admin = await web.AdminSessionAsync();
+        web.DnsServer.AuthZoneManager.CreatePrimaryZone("hist.test", false);
+        // Blocking is asked only about names the server would resolve, and the harness's server refuses to.
+        web.DnsServer.Recursion = DnsServerRecursion.Allow;
+        web.DnsServer.EnableBlocking = true;
+        var rule = new { action = "block", kind = "domain", value = "ads.example", comment = (string?)null };
+        long ruleId = (await web.V1Async(HttpMethod.Post, "blocking/rules", rule, admin))
+            .Expect(HttpStatusCode.Created).Json.GetProperty("id").GetInt64();
+
+        await AskAsync(web, "Www.Hist.Test");
+        await AskAsync(web, "x.ads.example");
+
+        JsonElement[] items = [];
+        await DnsRequest.WaitUntilAsync(
+            async () =>
+            {
+                items = [.. (await ListAsync(web, "queries")).EnumerateArray()];
+                return items.Length >= 2;
+            },
+            "both queries to be listed"
+        );
+
+        JsonElement blocked = items[0];
+        Assert.Equal("x.ads.example", blocked.GetProperty("name").GetString());
+        Assert.True(blocked.GetProperty("result").GetString() == "blocked", blocked.GetRawText());
+        JsonElement by = blocked.GetProperty("blocked");
+        Assert.Equal("rule", by.GetProperty("source").GetString());
+        Assert.Equal(ruleId, by.GetProperty("ruleId").GetInt64());
+        Assert.Equal("ads.example", by.GetProperty("rule").GetString());
+        Assert.Equal("everyone", by.GetProperty("scope").GetProperty("type").GetString());
+        Assert.Equal(JsonValueKind.Null, blocked.GetProperty("zone").ValueKind);
+
+        JsonElement local = items[1];
+        Assert.Equal("www.hist.test", local.GetProperty("name").GetString());
+        Assert.Equal("local", local.GetProperty("result").GetString());
+        Assert.Equal("hist.test", local.GetProperty("zone").GetString());
+        Assert.Equal("A", local.GetProperty("type").GetString());
+        Assert.Equal("nxDomain", local.GetProperty("rcode").GetString());
+        Assert.Equal("udp", local.GetProperty("protocol").GetString());
+        Assert.Equal("127.0.0.1", local.GetProperty("clientAddress").GetString());
+        Assert.True(local.GetProperty("durationMs").GetDouble() > 0);
+        Assert.Equal(JsonValueKind.Null, local.GetProperty("blocked").ValueKind);
+        Assert.True(blocked.GetProperty("id").GetInt64() > local.GetProperty("id").GetInt64());
+
+        // The server's own address is never a device.
+        Assert.Equal(JsonValueKind.Null, local.GetProperty("device").ValueKind);
+
+        JsonElement stats = (await web.V1Async(HttpMethod.Get, "stats", session: admin)).Expect(HttpStatusCode.OK).Json;
+        JsonElement totals = stats.GetProperty("totals");
+        Assert.Equal(2, totals.GetProperty("queries").GetInt64());
+        Assert.Equal(1, totals.GetProperty("local").GetInt64());
+        Assert.Equal(1, totals.GetProperty("blocked").GetInt64());
+        Assert.Equal(0, totals.GetProperty("devices").GetInt64());
+
+        JsonElement top = await ListAsync(web, "stats/top?kind=blockedDomains");
+        Assert.Equal("x.ads.example", top[0].GetProperty("name").GetString());
+        Assert.Equal(ruleId, top[0].GetProperty("blockedBy").GetProperty("ruleId").GetInt64());
+    }
+
+    [Fact]
+    public async Task ADevicesQueries_AreListedUnderIt_AndCountedForItToday()
+    {
+        const string address = "192.168.50.20";
+        FakeArpSource arp = new();
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync(arp: arp);
+        string admin = await web.AdminSessionAsync();
+        arp.Set((address, "3c:22:fb:00:00:20"));
+        await ((IApiHost)web.WebService).Devices.PollAsync(TestContext.Current.CancellationToken);
+
+        QueryHistory history = History(web);
+        DateTime now = DateTime.UtcNow;
+        history.Record(QueryHistoryTests.Query(now, address, "a.test", DnsServerResponseType.Recursive));
+        history.Record(QueryHistoryTests.Query(now, address, "b.test", DnsServerResponseType.Blocked));
+        history.Record(QueryHistoryTests.Query(now, "192.0.2.9", "c.test", DnsServerResponseType.Recursive));
+
+        JsonElement items = await ListAsync(web, "queries");
+        Assert.Equal(JsonValueKind.Null, items[0].GetProperty("device").ValueKind);
+        string deviceId = items[1].GetProperty("device").GetProperty("id").GetString() ?? "";
+        Assert.Equal(["b.test", "a.test"], Names(await ListAsync(web, "queries?device=" + deviceId)));
+
+        JsonElement device = (await web.V1Async(HttpMethod.Get, "devices/" + deviceId, session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(2, device.GetProperty("queriesToday").GetInt64());
+        Assert.Equal(1, device.GetProperty("blockedToday").GetInt64());
+        JsonElement listed = (await ListAsync(web, "devices")).EnumerateArray()
+            .Single(item => item.GetProperty("id").GetString() == deviceId);
+        Assert.Equal(2, listed.GetProperty("queriesToday").GetInt64());
+
+        JsonElement stats = (await web.V1Async(HttpMethod.Get, "stats?device=" + deviceId, session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(2, stats.GetProperty("totals").GetProperty("queries").GetInt64());
+        Assert.Equal(1, stats.GetProperty("totals").GetProperty("devices").GetInt64());
+
+        JsonElement devices = await ListAsync(web, "stats/top?kind=devices");
+        JsonElement top = Assert.Single(devices.EnumerateArray());
+        Assert.Equal(deviceId, top.GetProperty("device").GetProperty("id").GetString());
+        Assert.Equal(2, top.GetProperty("queries").GetInt64());
+        Assert.Equal(1, top.GetProperty("blocked").GetInt64());
+        Assert.Equal(["b.test"], Names(await ListAsync(web, "stats/top?kind=blockedDomains&device=" + deviceId)));
+    }
+
+    [Fact]
+    public async Task TheList_PagesByCursor_FiltersAsAsked_AndCountsByResult()
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        string admin = await web.AdminSessionAsync();
+        DateTime start = DateTime.UtcNow.AddMinutes(-10);
+        QueryHistory history = History(web);
+        BlockingVerdict byList = new(true, BlockingSource.List, null, 42, "||ads.test^");
+
+        history.Record(QueryHistoryTests.Query(start, "192.0.2.1", "one.example.com", DnsServerResponseType.Recursive));
+        Record(history, start.AddSeconds(1), "192.0.2.1", "two.example.com", DnsServerResponseType.Cached);
+        Record(history, start.AddSeconds(2), "192.0.2.2", "x.ads.test", DnsServerResponseType.Blocked, blocked: byList);
+        history.Record(
+            QueryHistoryTests.Query(
+                start.AddSeconds(3),
+                "192.0.2.2",
+                "failed.test",
+                DnsServerResponseType.Recursive,
+                DnsResponseCode.ServerFailure,
+                TechnitiumLibrary.Net.Dns.ResourceRecords.DnsResourceRecordType.AAAA,
+                DnsTransportProtocol.Tls,
+                answer: "192.0.2.99"
+            )
+        );
+
+        JsonElement first = (await web.V1Async(HttpMethod.Get, "queries?limit=3", session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(
+            ["failed.test", "x.ads.test", "two.example.com"],
+            Names(first.GetProperty("items"))
+        );
+        string cursor = first.GetProperty("nextCursor").GetString() ?? "";
+        JsonElement second = (await web.V1Async(HttpMethod.Get, "queries?limit=3&cursor=" + cursor, session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["one.example.com"], Names(second.GetProperty("items")));
+        Assert.Equal(JsonValueKind.Null, second.GetProperty("nextCursor").ValueKind);
+
+        // The list a block came from has since gone, so the entry says which line matched and no list name.
+        JsonElement blocked = first.GetProperty("items")[1].GetProperty("blocked");
+        Assert.Equal("list", blocked.GetProperty("source").GetString());
+        Assert.Equal(42, blocked.GetProperty("listId").GetInt64());
+        Assert.Equal(JsonValueKind.Null, blocked.GetProperty("listName").ValueKind);
+        Assert.Equal("||ads.test^", blocked.GetProperty("rule").GetString());
+
+        JsonElement answered = first.GetProperty("items")[0];
+        Assert.Equal("192.0.2.99", answered.GetProperty("answer")[0].GetProperty("data").GetString());
+        Assert.Equal(3, answered.GetProperty("durationMs").GetDouble());
+        Assert.Equal(JsonValueKind.Null, answered.GetProperty("device").ValueKind);
+
+        Assert.Equal(
+            ["two.example.com", "one.example.com"],
+            Names(await ListAsync(web, "queries?domain=EXAMPLE.com."))
+        );
+        Assert.Equal(["x.ads.test"], Names(await ListAsync(web, "queries?result=blocked")));
+        Assert.Equal(["failed.test"], Names(await ListAsync(web, "queries?type=aaaa")));
+        Assert.Equal(["failed.test"], Names(await ListAsync(web, "queries?rcode=serverFailure")));
+        Assert.Equal(["failed.test"], Names(await ListAsync(web, "queries?protocol=tls")));
+        string from = Uri.EscapeDataString(ApiJson.FormatTimestamp(start.AddSeconds(1)));
+        string to = Uri.EscapeDataString(ApiJson.FormatTimestamp(start.AddSeconds(3)));
+        Assert.Equal(
+            ["x.ads.test", "two.example.com"],
+            Names(await ListAsync(web, "queries?from=" + from + "&to=" + to))
+        );
+
+        JsonElement counts = (await web.V1Async(HttpMethod.Get, "queries/counts?result=blocked", session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(4, counts.GetProperty("total").GetInt64());
+        JsonElement byResult = counts.GetProperty("byResult");
+        Assert.Equal(1, byResult.GetProperty("blocked").GetInt64());
+        Assert.Equal(2, byResult.GetProperty("resolved").GetInt64());
+        Assert.Equal(1, byResult.GetProperty("cached").GetInt64());
+        Assert.Equal(0, byResult.GetProperty("local").GetInt64());
+
+        foreach (string bad in (string[])
+            [
+                "queries?result=maybe", "queries?type=,", "queries?rcode=dropped", "queries?protocol=carrier-pigeon",
+                "queries?from=yesterday", "queries?domain=bad..name", "queries?cursor=abc", "queries?limit=0",
+                "queries/counts?result=maybe",
+            ])
+        {
+            (await web.V1Async(HttpMethod.Get, bad, session: admin)).Expect(HttpStatusCode.BadRequest, "bad-request");
+        }
+
+        // The export is the same rows as CSV.
+        string csv = await TextAsync(web, "queries/export?result=resolved", admin);
+        string[] lines = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("at,client,device,name,type,result,rcode,protocol,durationMs,answer,blockedBy", lines[0]);
+        Assert.Equal(3, lines.Length);
+        Assert.EndsWith(
+            ",192.0.2.2,,failed.test,AAAA,resolved,serverFailure,tls,3,192.0.2.99,",
+            lines[1],
+            StringComparison.Ordinal
+        );
+        Assert.Contains(",one.example.com,A,resolved,noError,udp,3,,", lines[2], StringComparison.Ordinal);
+
+        (await web.V1Async(HttpMethod.Delete, "queries", session: admin)).Expect(HttpStatusCode.NoContent);
+        Assert.Equal(0, (await ListAsync(web, "queries")).GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Stats_BucketTheCounts_NameTheLeaders_AndCompareWithTheSpanBefore()
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        string admin = await web.AdminSessionAsync();
+        QueryHistory history = History(web);
+        DateTime hour = new(2026, 3, 1, 12, 0, 0, DateTimeKind.Utc);
+
+        Record(history, hour.AddHours(-1), "192.0.2.1", "before.test", DnsServerResponseType.Recursive);
+        Record(history, hour.AddMinutes(1), "192.0.2.1", "a.test", DnsServerResponseType.Authoritative);
+        Record(history, hour.AddMinutes(2), "192.0.2.1", "a.test", DnsServerResponseType.Cached);
+        Record(
+            history,
+            hour.AddMinutes(20),
+            "192.0.2.2",
+            "b.test",
+            DnsServerResponseType.Blocked,
+            DnsResponseCode.NxDomain
+        );
+
+        string range = "from=" + Uri.EscapeDataString(ApiJson.FormatTimestamp(hour))
+            + "&to=" + Uri.EscapeDataString(ApiJson.FormatTimestamp(hour.AddHours(1)));
+
+        JsonElement stats = (await web.V1Async(HttpMethod.Get, "stats?" + range, session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        JsonElement[] buckets = [.. stats.GetProperty("buckets").EnumerateArray()];
+        Assert.Equal(4, buckets.Length);
+        Assert.Equal(hour.AddMinutes(15), buckets[1].GetProperty("start").GetDateTime().ToUniversalTime());
+        Assert.Equal(1, buckets[0].GetProperty("local").GetInt64());
+        Assert.Equal(1, buckets[0].GetProperty("cached").GetInt64());
+        Assert.Equal(1, buckets[1].GetProperty("blocked").GetInt64());
+        Assert.Equal(3, stats.GetProperty("totals").GetProperty("queries").GetInt64());
+        Assert.Equal(2, stats.GetProperty("rcodes").GetProperty("noError").GetInt64());
+        Assert.Equal(1, stats.GetProperty("rcodes").GetProperty("nxDomain").GetInt64());
+        JsonElement previous = stats.GetProperty("previous").GetProperty("totals");
+        Assert.Equal(1, previous.GetProperty("queries").GetInt64());
+        Assert.Equal(1, previous.GetProperty("resolved").GetInt64());
+
+        JsonElement hourly = (await web.V1Async(HttpMethod.Get, "stats?bucket=1h&" + range, session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(1, hourly.GetProperty("buckets").GetArrayLength());
+
+        JsonElement domains = await ListAsync(web, "stats/top?kind=domains&limit=1&" + range);
+        Assert.Equal(1, domains.GetArrayLength());
+        Assert.Equal("a.test", domains[0].GetProperty("name").GetString());
+        Assert.Equal(2, domains[0].GetProperty("queries").GetInt64());
+        Assert.Equal(0, domains[0].GetProperty("blocked").GetInt64());
+
+        JsonElement name = (await web.V1Async(HttpMethod.Get, "stats/domains/A.Test?" + range, session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(2, name.GetProperty("queries").GetInt64());
+        Assert.Equal(1, name.GetProperty("devices").GetInt64());
+        Assert.Equal(0, name.GetProperty("blocked").GetInt64());
+
+        string week = Uri.EscapeDataString(ApiJson.FormatTimestamp(hour.AddDays(8)));
+        foreach (string bad in (string[])
+            [
+                "stats?bucket=5m&" + range,
+                "stats?bucket=15m&from=" + Uri.EscapeDataString(ApiJson.FormatTimestamp(hour)) + "&to=" + week,
+                "stats?from=" + week + "&to=" + Uri.EscapeDataString(ApiJson.FormatTimestamp(hour)),
+                "stats/top?kind=weather&" + range,
+                "stats/top?kind=devices&device=x&" + range,
+                "stats/top?kind=domains&limit=101&" + range,
+                "stats/domains/bad..name?" + range,
+            ])
+        {
+            (await web.V1Async(HttpMethod.Get, bad, session: admin)).Expect(HttpStatusCode.BadRequest, "bad-request");
+        }
+
+        (await web.V1Async(HttpMethod.Delete, "stats", session: admin)).Expect(HttpStatusCode.NoContent);
+        JsonElement emptied = (await web.V1Async(HttpMethod.Get, "stats?" + range, session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(0, emptied.GetProperty("totals").GetProperty("queries").GetInt64());
+    }
+
+    [Fact]
+    public async Task TheQueriesTopic_SendsEachQueryTheFilterMatches_AsTheListWould()
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        string admin = await web.AdminSessionAsync();
+        QueryHistory history = History(web);
+        const string topics = "queries&result=blocked&domain=ads.test";
+        await using EventStream stream = await EventStream.OpenAsync(web, admin, topics);
+
+        DateTime now = DateTime.UtcNow;
+        history.Record(QueryHistoryTests.Query(now, "192.0.2.1", "fine.test", DnsServerResponseType.Recursive));
+        history.Record(QueryHistoryTests.Query(now, "192.0.2.1", "other.test", DnsServerResponseType.Blocked));
+        history.Record(QueryHistoryTests.Query(now, "192.0.2.1", "x.ads.test", DnsServerResponseType.Blocked));
+
+        (string name, string data) = await stream.NextEventAsync();
+        Assert.Equal("query", name);
+        using JsonDocument sent = JsonDocument.Parse(data);
+        Assert.Equal("x.ads.test", sent.RootElement.GetProperty("name").GetString());
+        Assert.Equal("blocked", sent.RootElement.GetProperty("result").GetString());
+
+        JsonElement listed = (await ListAsync(web, "queries?domain=ads.test"))[0];
+        Assert.Equal(listed.GetProperty("id").GetInt64(), sent.RootElement.GetProperty("id").GetInt64());
+        Assert.Equal(listed.GetProperty("id").GetRawText(), stream.LastId);
+
+        (await web.V1Async(HttpMethod.Get, "events?topics=queries&result=maybe", session: admin))
+            .Expect(HttpStatusCode.BadRequest, "bad-request");
+    }
+
+    /// <summary>
+    /// A stream holds a thousand events for a client that isn't reading. Past that it drops them, and says when the
+    /// dropping began, once, so the client can read the list again.
+    /// </summary>
+    [Fact]
+    public async Task AStreamThatFallsBehind_DropsEvents_AndSaysSoOnce()
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        await web.AdminSessionAsync();
+        UserSession caller = web.AuthManager.Sessions.First(
+            static session => (session.Type == UserSessionType.Console) && (session.User?.Username == "admin")
+        );
+        QueryHistory history = History(web);
+        QueryFilter everything = new(null, null, null, null, null, null, null, null);
+        using EventSubscription stream = ((IApiHost)web.WebService).Events.Subscribe(caller, false, false, everything);
+
+        DateTime before = DateTime.UtcNow;
+        for (int i = 0; i < EventSubscription.Capacity; i++)
+            Record(history, before, "192.0.2.1", "kept.test", DnsServerResponseType.Recursive);
+
+        Assert.Null(stream.TakeGap());
+
+        Record(history, DateTime.UtcNow, "192.0.2.1", "dropped.test", DnsServerResponseType.Recursive);
+        Record(history, DateTime.UtcNow, "192.0.2.1", "dropped.test", DnsServerResponseType.Recursive);
+
+        DateTime since = Assert.NotNull(stream.TakeGap());
+        Assert.InRange(since, before, DateTime.UtcNow);
+        Assert.Null(stream.TakeGap());
+
+        int waiting = 0;
+        while (stream.Events.TryRead(out StreamEvent kept))
+        {
+            Assert.Equal("query", kept.Name);
+            Assert.Equal((waiting + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), kept.Id);
+            waiting++;
+        }
+
+        Assert.Equal(EventSubscription.Capacity, waiting);
+    }
+
+    [Fact]
+    public async Task QueriesNeedLogs_AndStatsNeedDashboard()
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        string admin = await web.AdminSessionAsync();
+        (_, string viewer) = await web.CreateApiTokenAsync(
+            admin,
+            new { logs = WebServiceHarness.Flags(view: true), dashboard = WebServiceHarness.Flags(view: true) },
+            "history viewer"
+        );
+        (_, string stranger) = await web.CreateApiTokenAsync(
+            admin,
+            new { zones = WebServiceHarness.Flags(view: true) },
+            "no history"
+        );
+
+        (await web.V1WithTokenAsync(HttpMethod.Get, "queries", viewer)).Expect(HttpStatusCode.OK);
+        (await web.V1WithTokenAsync(HttpMethod.Get, "stats", viewer)).Expect(HttpStatusCode.OK);
+        foreach (string path in (string[])["queries", "stats"])
+        {
+            (await web.V1WithTokenAsync(HttpMethod.Delete, path, viewer))
+                .Expect(HttpStatusCode.Forbidden, "forbidden");
+        }
+
+        foreach (string path in (string[])
+            ["queries", "queries/counts", "queries/export", "stats", "stats/top?kind=domains", "events?topics=queries"])
+        {
+            (await web.V1WithTokenAsync(HttpMethod.Get, path, stranger)).Expect(HttpStatusCode.Forbidden, "forbidden");
+        }
+    }
+
+    [Fact]
+    public async Task LoggingSettings_SayWhatHistoryKeeps_AndApplyToQueriesFromThenOn()
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        string admin = await web.AdminSessionAsync();
+        QueryHistory history = History(web);
+
+        JsonElement before = await SettingsCalls.GetAsync(web, "logging");
+        JsonElement queryHistory = before.GetProperty("queryHistory");
+        Assert.True(queryHistory.GetProperty("enabled").GetBoolean());
+        Assert.Equal(30, queryHistory.GetProperty("retentionDays").GetInt32());
+        Assert.False(queryHistory.GetProperty("hideAddresses").GetBoolean());
+        Assert.Equal(365, before.GetProperty("statsRetentionDays").GetInt32());
+        Assert.Equal("", before.GetProperty("loki").GetProperty("url").GetString());
+        JsonElement serverLog = before.GetProperty("serverLog");
+        string folder = serverLog.GetProperty("folder").GetString() ?? "";
+        Assert.False(serverLog.GetProperty("logQueries").GetBoolean());
+        int logDays = serverLog.GetProperty("retentionDays").GetInt32();
+
+        object Body(
+            bool enabled = true,
+            int days = 7,
+            bool hide = true,
+            int? statDays = null,
+            int serverLogDays = 14,
+            bool logQueries = true,
+            string url = " https://loki.example/loki/api/v1/push ",
+            bool? localTime = false
+        ) =>
+            new
+            {
+                queryHistory = new { enabled, retentionDays = days, hideAddresses = hide },
+                statsRetentionDays = statDays,
+                serverLog = new { retentionDays = serverLogDays, folder, localTime, logQueries },
+                loki = new { url },
+            };
+
+        JsonElement saved = (await SettingsCalls.PutAsync(web, "logging", Body())).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("https://loki.example/loki/api/v1/push", saved.GetProperty("loki").GetProperty("url").GetString());
+        Assert.Equal(JsonValueKind.Null, saved.GetProperty("statsRetentionDays").ValueKind);
+        Assert.NotEqual(14, logDays);
+
+        // The server log's part is saved with the rest of the settings, and history's with its own options.
+        JsonElement read = await SettingsCalls.GetAsync(web, "logging");
+        Assert.Equal(7, read.GetProperty("queryHistory").GetProperty("retentionDays").GetInt32());
+        Assert.Equal(14, read.GetProperty("serverLog").GetProperty("retentionDays").GetInt32());
+        Assert.True(read.GetProperty("serverLog").GetProperty("logQueries").GetBoolean());
+        Assert.Equal(new HistoryOptions(true, 7, 0, true, "https://loki.example/loki/api/v1/push"), history.Options);
+
+        Record(history, DateTime.UtcNow, "192.0.2.1", "hidden.test", DnsServerResponseType.Recursive);
+        JsonElement hidden = (await ListAsync(web, "queries"))[0];
+        Assert.Equal(JsonValueKind.Null, hidden.GetProperty("clientAddress").ValueKind);
+        Assert.Equal(JsonValueKind.Null, hidden.GetProperty("device").ValueKind);
+
+        (await SettingsCalls.PutAsync(web, "logging", Body(enabled: false))).Expect(HttpStatusCode.OK);
+        Record(history, DateTime.UtcNow, "192.0.2.1", "unlisted.test", DnsServerResponseType.Recursive);
+        Assert.Equal(["hidden.test"], Names(await ListAsync(web, "queries")));
+
+        V1Reply refused = await SettingsCalls.PutAsync(
+            web,
+            "logging",
+            Body(days: 4000, statDays: 0, serverLogDays: -1, url: "ftp://loki.example/", localTime: null)
+        );
+        refused.Expect(HttpStatusCode.UnprocessableEntity, "validation-failed");
+        JsonElement errors = refused.Json.GetProperty("errors");
+        foreach (string field in (string[])
+            [
+                "queryHistory.retentionDays", "statsRetentionDays", "serverLog.retentionDays", "loki.url",
+                "serverLog.localTime",
+            ])
+        {
+            Assert.True(errors.TryGetProperty(field, out _), field + " in " + errors.GetRawText());
+        }
+
+        V1Reply missing = await SettingsCalls.PutAsync(web, "logging", new { statsRetentionDays = 30 });
+        missing.Expect(HttpStatusCode.UnprocessableEntity, "validation-failed");
+        Assert.True(missing.Json.GetProperty("errors").TryGetProperty("queryHistory.enabled", out _));
+
+        // A refused change changed nothing.
+        Assert.Equal(7, history.Options.QueryDays);
+    }
+
+    /// <summary>
+    /// A cell is quoted when it holds a comma, a quote, or a line break, and a value a spreadsheet would run as a
+    /// formula gets an apostrophe first: a device takes its name from whatever its DHCP client sends.
+    /// </summary>
+    [Theory]
+    [InlineData("plain.test", "plain.test")]
+    [InlineData("=1+1", "'=1+1")]
+    [InlineData("+1", "'+1")]
+    [InlineData("-1", "'-1")]
+    [InlineData("@SUM(A1)", "'@SUM(A1)")]
+    [InlineData("a,b", "\"a,b\"")]
+    [InlineData("say \"hi\"", "\"say \"\"hi\"\"\"")]
+    [InlineData("=a,b", "\"'=a,b\"")]
+    [InlineData("", "")]
+    [InlineData(null, "")]
+    public void ACsvCell_IsQuotedWhenItMust_AndNeverAFormula(string? value, string cell)
+    {
+        Assert.Equal(cell, QueryEndpoints.CsvCell(new System.Text.StringBuilder(), value).ToString());
+    }
+
+    /// <summary>Records a query straight into the history, as the DNS server's statistics thread would.</summary>
+    private static void Record(
+        QueryHistory history,
+        DateTime at,
+        string client,
+        string name,
+        DnsServerResponseType responseType,
+        DnsResponseCode rcode = DnsResponseCode.NoError,
+        BlockingVerdict? blocked = null
+    ) =>
+        history.Record(QueryHistoryTests.Query(at, client, name, responseType, rcode, blocked: blocked));
+
+    private static QueryHistory History(WebServiceHarness web) => ((IApiHost)web.WebService).History;
+
+    private static async Task AskAsync(WebServiceHarness web, string name)
+    {
+        DnsDatagram? response = await LoopbackServer.SendUdpAsync(
+            web.DnsServer.LocalEndPoints[0],
+            LoopbackServer.Question(name, IPAddress.Loopback),
+            ReplyTimeout
+        );
+        Assert.NotNull(response);
+    }
+
+    /// <summary>The items of a list endpoint, read as the admin.</summary>
+    private static async Task<JsonElement> ListAsync(WebServiceHarness web, string path) =>
+        (await web.V1Async(HttpMethod.Get, path, session: await web.AdminSessionAsync()))
+            .Expect(HttpStatusCode.OK).Json.GetProperty("items");
+
+    private static string?[] Names(JsonElement items) =>
+        [.. items.EnumerateArray().Select(static item => item.GetProperty("name").GetString())];
+
+    private static async Task<string> TextAsync(WebServiceHarness web, string path, string session)
+    {
+        using HttpClient http = new() { BaseAddress = web.BaseAddress };
+        using HttpRequestMessage request = new(HttpMethod.Get, "api/v1/" + path);
+        request.Headers.Add("Cookie", WebServiceHarness.ConsoleCookie + "=" + session);
+        using HttpResponseMessage response = await http.SendAsync(request, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/csv", response.Content.Headers.ContentType?.MediaType);
+        return await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+    }
+}

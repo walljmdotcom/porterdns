@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using DnsServerCore.Auth;
 using DnsServerCore.Blocking;
 using DnsServerCore.Devices;
+using DnsServerCore.History;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -49,8 +50,8 @@ internal sealed record DeviceLeaseResponse(string Scope, string Address, ApiLeas
 /// <param name="GroupId">The blocking group the device is in.</param>
 /// <param name="Online">Seen in the last 10 minutes.</param>
 /// <param name="PausedUntil">When the device's own pause of blocking ends; null when it has none.</param>
-/// <param name="QueriesToday">Null until the query log counts per device.</param>
-/// <param name="BlockedToday">Null until the query log counts per device.</param>
+/// <param name="QueriesToday">Queries since midnight, server time.</param>
+/// <param name="BlockedToday">How many of those were blocked.</param>
 internal sealed record DeviceResponse(
     string Id,
     string? Name,
@@ -64,8 +65,8 @@ internal sealed record DeviceResponse(
     bool Online,
     DeviceLeaseResponse? Lease,
     DateTime? PausedUntil,
-    long? QueriesToday,
-    long? BlockedToday
+    long QueriesToday,
+    long BlockedToday
 );
 
 /// <summary>
@@ -121,7 +122,11 @@ internal sealed class DeviceEndpoints
         }
 
         VendorTable? vendors = await _host.VendorRegistry.GetTableAsync();
-        List<DeviceResponse> items = [.. _host.Devices.List(since).Select(device => Describe(device, vendors, now))];
+        Dictionary<string, DeviceTotals> today = await TodayAsync();
+        List<DeviceResponse> items =
+        [
+            .. _host.Devices.List(since).Select(device => Describe(device, vendors, now, today)),
+        ];
 
         return ApiJson.Ok(new ItemsResponse<DeviceResponse>(items));
     }
@@ -132,7 +137,7 @@ internal sealed class DeviceEndpoints
             return ApiProblem.NotFound();
 
         VendorTable? vendors = await _host.VendorRegistry.GetTableAsync();
-        return ApiJson.Ok(Describe(device, vendors, DateTime.UtcNow));
+        return ApiJson.Ok(Describe(device, vendors, DateTime.UtcNow, await TodayAsync()));
     }
 
     /// <summary>
@@ -202,7 +207,7 @@ internal sealed class DeviceEndpoints
         }
 
         VendorTable? vendors = await _host.VendorRegistry.GetTableAsync();
-        return ApiJson.Ok(Describe(device, vendors, DateTime.UtcNow));
+        return ApiJson.Ok(Describe(device, vendors, DateTime.UtcNow, await TodayAsync()));
     }
 
     /// <summary>Pauses all blocking for one device, for <c>minutes</c>.</summary>
@@ -248,11 +253,24 @@ internal sealed class DeviceEndpoints
             return ApiProblem.NotFound();
 
         VendorTable? vendors = await _host.VendorRegistry.GetTableAsync();
-        return ApiJson.Ok(Describe(device, vendors, DateTime.UtcNow));
+        return ApiJson.Ok(Describe(device, vendors, DateTime.UtcNow, await TodayAsync()));
     }
 
-    private DeviceResponse Describe(DeviceView device, VendorTable? vendors, DateTime now)
+    /// <summary>Each device's queries since midnight, server time, as blocking counts its hits today.</summary>
+    private Task<Dictionary<string, DeviceTotals>> TodayAsync()
     {
+        DateTimeOffset now = TimeProvider.System.GetLocalNow();
+        return _host.History.DeviceTotalsAsync(new DateTimeOffset(now.Date, now.Offset), CancellationToken.None);
+    }
+
+    private DeviceResponse Describe(
+        DeviceView device,
+        VendorTable? vendors,
+        DateTime now,
+        Dictionary<string, DeviceTotals> today
+    )
+    {
+        DeviceTotals? counts = today.GetValueOrDefault(device.Id);
         DeviceVendorResponse? vendor = null;
         bool randomized = false;
 
@@ -293,8 +311,8 @@ internal sealed class DeviceEndpoints
             now - device.LastSeenAt < OnlineWithin,
             lease,
             _host.Blocking.PausedUntil(device.Id),
-            null,
-            null
+            counts?.Queries ?? 0,
+            counts?.Blocked ?? 0
         );
     }
 

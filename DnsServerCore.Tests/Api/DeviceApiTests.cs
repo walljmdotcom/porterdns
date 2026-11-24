@@ -86,8 +86,8 @@ public sealed class DeviceApiTests : IClassFixture<DeviceWebService>
         );
         Assert.True(threeCom.GetProperty("online").GetBoolean());
         Assert.Equal(JsonValueKind.Null, threeCom.GetProperty("lease").ValueKind);
-        Assert.Equal(JsonValueKind.Null, threeCom.GetProperty("queriesToday").ValueKind);
-        Assert.Equal(JsonValueKind.Null, threeCom.GetProperty("blockedToday").ValueKind);
+        Assert.Equal(0, threeCom.GetProperty("queriesToday").GetInt64());
+        Assert.Equal(0, threeCom.GetProperty("blockedToday").GetInt64());
         Assert.DoesNotContain("02608c", Id(threeCom), StringComparison.OrdinalIgnoreCase);
 
         JsonElement random = ByMac(items, RandomMac);

@@ -498,7 +498,7 @@ public sealed class QueryHistoryTests
         + (row.BlockedRule is null ? "" : " " + row.BlockedRule);
 
     /// <summary>An answered query, with an A record answer when <paramref name="answer"/> is an address.</summary>
-    private static AnsweredQuery Query(
+    internal static AnsweredQuery Query(
         DateTime at,
         string client,
         string name,

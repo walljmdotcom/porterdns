@@ -4,6 +4,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
+using DnsServerCore.History;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -23,6 +24,9 @@ internal sealed class EventEndpoints
 
     /// <summary>Changes to blocking's pause, for the network or a device. Needs blocking: view.</summary>
     public const string PauseTopic = "pause";
+
+    /// <summary>Each query as it is answered, as GET /queries lists it. Needs logs: view.</summary>
+    public const string QueriesTopic = "queries";
 
     private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
 
@@ -49,6 +53,7 @@ internal sealed class EventEndpoints
 
         bool notices = false;
         bool pause = false;
+        bool queries = false;
         foreach (string topic in (topics.Count == 0 ? NoticesTopic : topics[0] ?? "").Split(','))
         {
             switch (topic.Trim())
@@ -61,6 +66,10 @@ internal sealed class EventEndpoints
                     pause = true;
                     break;
 
+                case QueriesTopic:
+                    queries = true;
+                    break;
+
                 default:
                     return ApiProblem.BadRequest("Unknown topic: '" + topic.Trim() + "'.");
             }
@@ -69,7 +78,13 @@ internal sealed class EventEndpoints
         if (pause && !_host.AuthManager.IsPermitted(PermissionSection.Blocking, caller, PermissionFlag.View))
             return ApiProblem.Forbidden(PermissionSection.Blocking, PermissionFlag.View);
 
-        using EventSubscription subscription = _host.Events.Subscribe(caller, notices, pause);
+        if (queries && !_host.AuthManager.IsPermitted(PermissionSection.Logs, caller, PermissionFlag.View))
+            return ApiProblem.Forbidden(PermissionSection.Logs, PermissionFlag.View);
+
+        // The stream takes GET /queries' filters, less the time range, and the server applies them.
+        QueryFilter? filter = queries ? QueryFilters.Read(context.Request.Query) : null;
+
+        using EventSubscription subscription = _host.Events.Subscribe(caller, notices, pause, filter);
 
         HttpResponse response = context.Response;
         response.StatusCode = StatusCodes.Status200OK;
@@ -88,8 +103,19 @@ internal sealed class EventEndpoints
 
                 while (subscription.Events.TryRead(out StreamEvent streamEvent))
                 {
+                    string id = streamEvent.Id is null ? "" : "id: " + streamEvent.Id + "\n";
                     await response.WriteAsync(
-                        "event: " + streamEvent.Name + "\ndata: " + streamEvent.Data + "\n\n",
+                        id + "event: " + streamEvent.Name + "\ndata: " + streamEvent.Data + "\n\n",
+                        cancellationToken
+                    );
+                    wrote = true;
+                }
+
+                // The client fell behind and events were dropped, so it reads again what it may have missed.
+                if (subscription.TakeGap() is DateTime since)
+                {
+                    await response.WriteAsync(
+                        "event: gap\ndata: {\"since\":\"" + ApiJson.FormatTimestamp(since) + "\"}\n\n",
                         cancellationToken
                     );
                     wrote = true;

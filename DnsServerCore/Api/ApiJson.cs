@@ -322,6 +322,15 @@ internal sealed class MergePatch
 [JsonSerializable(typeof(BlockingSettingsResponse))]
 [JsonSerializable(typeof(BlockingPauseRequest))]
 [JsonSerializable(typeof(BlockingPauseResponse))]
+[JsonSerializable(typeof(QueryResponse))]
+[JsonSerializable(typeof(QueryPageResponse))]
+[JsonSerializable(typeof(QueryCountsResponse))]
+[JsonSerializable(typeof(List<QueryAnswerResponse>))]
+[JsonSerializable(typeof(StatsResponse))]
+[JsonSerializable(typeof(StatsDomainResponse))]
+[JsonSerializable(typeof(ItemsResponse<StatsTopItem>))]
+[JsonSerializable(typeof(LoggingSettingsRequest))]
+[JsonSerializable(typeof(LoggingSettingsResponse))]
 internal sealed partial class ApiJsonContext : JsonSerializerContext;
 
 /// <summary>A small collection, returned whole.</summary>

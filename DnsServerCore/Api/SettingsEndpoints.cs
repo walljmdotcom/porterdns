@@ -35,6 +35,7 @@ internal static class SettingsEndpoints
         RateLimitSettingsEndpoints.Map(settings, store);
         TsigKeySettingsEndpoints.Map(settings, store);
         ConsoleSettingsEndpoints.Map(settings, store);
+        LoggingSettingsEndpoints.Map(settings, store);
     }
 }
 

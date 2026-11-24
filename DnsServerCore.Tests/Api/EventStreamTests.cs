@@ -148,7 +148,7 @@ public sealed class EventStreamTests : IClassFixture<RunningWebService>
     }
 
     [Theory]
-    [InlineData("events?topics=queries")]
+    [InlineData("events?topics=weather")]
     [InlineData("events?topics=notices,unknown")]
     [InlineData("events?topics=notices&topics=notices")]
     public async Task AnUnknownTopic_IsRefused(string path)

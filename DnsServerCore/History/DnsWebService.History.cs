@@ -11,7 +11,11 @@ namespace DnsServerCore;
 
 public sealed partial class DnsWebService
 {
+    private const long StreamNamesGoodForMs = 5000;
+
     private QueryHistory? _history;
+    private QueryDescriber? _streamDescriber;
+    private long _streamDescriberMadeAt;
 
     QueryHistory IApiHost.History =>
         _history ?? throw new InvalidOperationException("Query history starts with the service.");
@@ -32,9 +36,30 @@ public sealed partial class DnsWebService
             CancellationToken.None
         );
 
+        _history.Logged += PublishQuery;
         _dnsServer.QueryAnswered = _history.Record;
         _history.Start();
     }
+
+    /// <summary>
+    /// Offers a query just recorded to the live streams. Runs on the statistics thread, one query at a time. The
+    /// names a row's ids stand for are read at most every few seconds, and only while a stream is taking queries.
+    /// </summary>
+    private void PublishQuery(QueryRow row) =>
+        _apiEvents.PublishQuery(
+            row,
+            query =>
+            {
+                long now = Environment.TickCount64;
+                if ((_streamDescriber is null) || (now - _streamDescriberMadeAt > StreamNamesGoodForMs))
+                {
+                    _streamDescriber = new QueryDescriber(this);
+                    _streamDescriberMadeAt = now;
+                }
+
+                return _streamDescriber.Describe(query);
+            }
+        );
 
     /// <summary>Writes the queries still waiting. Call it after the DNS server stops, so its last are in.</summary>
     private async Task StopHistoryAsync()

@@ -51,6 +51,16 @@ public sealed partial class DnsServer
     /// </summary>
     internal AnsweredQueryHandler? QueryAnswered { get; set; }
 
+    /// <summary>
+    /// Whether every query is also written into the server log, as upstream's "log all queries" did. The query
+    /// history is apart from this, and is the place to look a query up.
+    /// </summary>
+    internal bool LogQueriesToServerLog
+    {
+        get => _queryLog is not null;
+        set => _queryLog = value ? _log : null;
+    }
+
     /// <summary>Starts a request's trace when something is listening for answered queries.</summary>
     private void TraceRequest(DnsDatagram request)
     {
