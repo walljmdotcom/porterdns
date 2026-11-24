@@ -41,9 +41,11 @@ internal sealed class ApiEvents
     /// <summary>How many streams are open.</summary>
     public int Count => _subscriptions.Count;
 
-    public EventSubscription Subscribe(UserSession caller)
+    /// <param name="notices">Whether the stream asked for notices.</param>
+    /// <param name="pause">Whether the stream asked for changes to blocking's pause.</param>
+    public EventSubscription Subscribe(UserSession caller, bool notices = true, bool pause = false)
     {
-        EventSubscription subscription = new(this, caller);
+        EventSubscription subscription = new(this, caller, notices, pause);
         _subscriptions.TryAdd(subscription, 0);
         return subscription;
     }
@@ -58,8 +60,29 @@ internal sealed class ApiEvents
 
         foreach (EventSubscription subscription in _subscriptions.Keys)
         {
-            if (_authManager.IsPermitted(section, subscription.Caller, PermissionFlag.View))
+            if (subscription.Notices && _authManager.IsPermitted(section, subscription.Caller, PermissionFlag.View))
                 subscription.Offer(streamEvent);
+        }
+    }
+
+    /// <summary>
+    /// Sends blocking's pause, as GET /blocking/pause answers it, to every stream that asked for the pause topic and
+    /// whose caller may view blocking.
+    /// </summary>
+    public void PublishPause(BlockingPauseResponse pause)
+    {
+        string data = JsonSerializer.Serialize(pause, ApiJson.TypeInfo<BlockingPauseResponse>());
+        StreamEvent streamEvent = new("pause", data);
+
+        foreach (EventSubscription subscription in _subscriptions.Keys)
+        {
+            if (
+                subscription.Pause
+                && _authManager.IsPermitted(PermissionSection.Blocking, subscription.Caller, PermissionFlag.View)
+            )
+            {
+                subscription.Offer(streamEvent);
+            }
         }
     }
 
@@ -92,13 +115,21 @@ internal sealed class EventSubscription : IDisposable
 
     private readonly CancellationTokenSource _ended = new();
 
-    public EventSubscription(ApiEvents owner, UserSession caller)
+    public EventSubscription(ApiEvents owner, UserSession caller, bool notices, bool pause)
     {
         _owner = owner;
         Caller = caller;
+        Notices = notices;
+        Pause = pause;
     }
 
     public UserSession Caller { get; }
+
+    /// <summary>The stream asked for the notices topic.</summary>
+    public bool Notices { get; }
+
+    /// <summary>The stream asked for the pause topic.</summary>
+    public bool Pause { get; }
 
     public ChannelReader<StreamEvent> Events => _events.Reader;
 

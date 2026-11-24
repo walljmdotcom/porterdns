@@ -21,6 +21,9 @@ internal sealed class EventEndpoints
 {
     public const string NoticesTopic = "notices";
 
+    /// <summary>Changes to blocking's pause, for the network or a device. Needs blocking: view.</summary>
+    public const string PauseTopic = "pause";
+
     private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
 
     private readonly IApiHost _host;
@@ -44,13 +47,29 @@ internal sealed class EventEndpoints
         if (topics.Count > 1)
             return ApiProblem.BadRequest("Send the topics once, comma-separated.");
 
+        bool notices = false;
+        bool pause = false;
         foreach (string topic in (topics.Count == 0 ? NoticesTopic : topics[0] ?? "").Split(','))
         {
-            if (!string.Equals(topic.Trim(), NoticesTopic, StringComparison.Ordinal))
-                return ApiProblem.BadRequest("Unknown topic: '" + topic.Trim() + "'.");
+            switch (topic.Trim())
+            {
+                case NoticesTopic:
+                    notices = true;
+                    break;
+
+                case PauseTopic:
+                    pause = true;
+                    break;
+
+                default:
+                    return ApiProblem.BadRequest("Unknown topic: '" + topic.Trim() + "'.");
+            }
         }
 
-        using EventSubscription subscription = _host.Events.Subscribe(caller);
+        if (pause && !_host.AuthManager.IsPermitted(PermissionSection.Blocking, caller, PermissionFlag.View))
+            return ApiProblem.Forbidden(PermissionSection.Blocking, PermissionFlag.View);
+
+        using EventSubscription subscription = _host.Events.Subscribe(caller, notices, pause);
 
         HttpResponse response = context.Response;
         response.StatusCode = StatusCodes.Status200OK;

@@ -1,10 +1,12 @@
 #nullable enable
 
 using System;
+using System.Globalization;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Api;
+using DnsServerCore.Auth;
 using DnsServerCore.Blocking;
 using DnsServerCore.Data;
 using TechnitiumLibrary.Net.Http.Client;
@@ -37,9 +39,30 @@ public sealed partial class DnsWebService
             CancellationToken.None
         );
 
+        _blocking.ListRefreshed += PublishListNotice;
+        _blocking.PauseChanged += PublishPause;
         _dnsServer.Blocking = _blocking;
         _blocking.Start();
     }
+
+    private void PublishListNotice(BlockingListView list, string? error) =>
+        _apiEvents.PublishNotice(
+            PermissionSection.Blocking,
+            error is null
+                ? new NoticeEvent(
+                    NoticeLevel.Info,
+                    list.Name + " was updated: " + list.EntryCount.ToString("N0", CultureInfo.InvariantCulture)
+                        + " entries.",
+                    "/console/blocking"
+                )
+                : new NoticeEvent(
+                    NoticeLevel.Error,
+                    list.Name + " couldn't be updated. " + error,
+                    "/console/blocking"
+                )
+        );
+
+    private void PublishPause(BlockingPauseView pause) => _apiEvents.PublishPause(BlockingEndpoints.Describe(pause));
 
     private async Task StopBlockingAsync()
     {
@@ -48,6 +71,8 @@ public sealed partial class DnsWebService
 
         if (_blocking is not null)
         {
+            _blocking.ListRefreshed -= PublishListNotice;
+            _blocking.PauseChanged -= PublishPause;
             await _blocking.DisposeAsync();
             _blocking = null;
         }

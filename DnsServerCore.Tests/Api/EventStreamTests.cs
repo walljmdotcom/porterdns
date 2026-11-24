@@ -44,6 +44,62 @@ public sealed class EventStreamTests : IClassFixture<RunningWebService>
         Assert.Equal("/console/", notice.RootElement.GetProperty("link").GetString());
     }
 
+    /// <summary>
+    /// A stream that asks for the pause topic hears each change to blocking's pause, with the body GET
+    /// /blocking/pause gives, and hears no notices it didn't ask for.
+    /// </summary>
+    [Fact]
+    public async Task ThePauseTopic_SendsEachChangeToBlockingsPause()
+    {
+        string session = await _web.AdminSessionAsync();
+        await using EventStream stream = await EventStream.OpenAsync(_web, session, "pause");
+        ApiEvents events = ((IApiHost)_web.WebService).Events;
+
+        events.PublishNotice(PermissionSection.Dashboard, new(NoticeLevel.Info, "not asked for", null));
+        (await _web.V1Async(HttpMethod.Put, "blocking/pause", new { minutes = 5 }, session))
+            .Expect(HttpStatusCode.OK);
+
+        (string name, string data) = await stream.NextEventAsync();
+        Assert.Equal("pause", name);
+        using (JsonDocument pause = JsonDocument.Parse(data))
+        {
+            Assert.True(pause.RootElement.GetProperty("paused").GetBoolean());
+            Assert.Equal(JsonValueKind.String, pause.RootElement.GetProperty("until").ValueKind);
+        }
+
+        (await _web.V1Async(HttpMethod.Delete, "blocking/pause", session: session)).Expect(HttpStatusCode.OK);
+        (name, data) = await stream.NextEventAsync();
+        Assert.Equal("pause", name);
+        using JsonDocument resumed = JsonDocument.Parse(data);
+        Assert.False(resumed.RootElement.GetProperty("paused").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ThePauseTopic_NeedsBlockingView()
+    {
+        string username = await _web.CreateUserAsync("sse-no-blocking");
+        string admin = await _web.AdminSessionAsync();
+
+        // Everyone may view blocking on a new install. Other tests share this server, so the grants go back after.
+        JsonElement before = (await _web.V1Async(HttpMethod.Get, "permissions", session: admin)).Json
+            .GetProperty("items").EnumerateArray()
+            .Single(static item => item.GetProperty("section").GetString() == "blocking");
+        object none = new { users = Array.Empty<object>(), groups = Array.Empty<object>() };
+        (await _web.V1Async(HttpMethod.Put, "permissions/blocking", none, admin)).Expect(HttpStatusCode.OK);
+
+        try
+        {
+            string session = await _web.ConsoleSignInAsync(username);
+            (await _web.V1Async(HttpMethod.Get, "events?topics=pause", session: session))
+                .Expect(HttpStatusCode.Forbidden, "forbidden");
+        }
+        finally
+        {
+            object restore = new { users = before.GetProperty("users"), groups = before.GetProperty("groups") };
+            (await _web.V1Async(HttpMethod.Put, "permissions/blocking", restore, admin)).Expect(HttpStatusCode.OK);
+        }
+    }
+
     [Fact]
     public async Task TheStream_ClosesWhenItsSessionSignsOut()
     {
