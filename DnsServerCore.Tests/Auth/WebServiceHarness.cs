@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -13,6 +14,7 @@ using System.Threading.Tasks;
 using DnsServerCore.Auth;
 using DnsServerCore.Devices;
 using DnsServerCore.Dns;
+using DnsServerCore.Tests.Blocking;
 using DnsServerCore.Tests.Devices;
 using DnsServerCore.Tests.Dhcp;
 using DnsServerCore.Dns.Zones;
@@ -91,12 +93,14 @@ internal sealed class WebServiceHarness : IAsyncDisposable
     /// <param name="arp">The ARP table the device registry reads; empty when null.</param>
     /// <param name="vendorHttp">What vendor registry downloads reach; every request fails when null.</param>
     /// <param name="dhcpNetwork">The interfaces DHCP scopes turn on against; none when null.</param>
+    /// <param name="blockLists">What each block list URL serves; every URL answers 404 when null.</param>
     public static async Task<WebServiceHarness> StartAsync(
         Action<AuthManager>? configureAuth = null,
         Action<RouteGroupBuilder>? configureApi = null,
         FakeArpSource? arp = null,
         VendorHttpHandlerFactory? vendorHttp = null,
-        FakeDhcpNetwork? dhcpNetwork = null
+        FakeDhcpNetwork? dhcpNetwork = null,
+        ConcurrentDictionary<string, string>? blockLists = null
     )
     {
         for (int attempt = 1; ; attempt++)
@@ -110,6 +114,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
                 ConfigureApiV1 = configureApi,
                 ArpSource = arp ?? new FakeArpSource(),
                 VendorRegistryHttpHandler = vendorHttp ?? FakeIeee.Unreachable,
+                BlockListHttpHandler = () => new FakeWeb(blockLists ?? new ConcurrentDictionary<string, string>()),
                 DhcpNetwork = dhcpNetwork ?? new FakeDhcpNetwork(),
             };
             try

@@ -163,7 +163,6 @@ public sealed class CoreBlockingEndToEndTests
                 harness.Server.LogManager,
                 static () => new FakeWeb(new ConcurrentDictionary<string, string>()),
                 static _ => null,
-                static () => 0,
                 TimeProvider.System,
                 TestContext.Current.CancellationToken
             );

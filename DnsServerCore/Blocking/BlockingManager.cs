@@ -92,6 +92,7 @@ internal sealed class BlockingManager : IAsyncDisposable
     public const int MaxListBytes = 64 * 1024 * 1024;
     public const int MaxNameLength = 100;
     public const int MaxCommentLength = 255;
+    public const int MaxUpdateIntervalHours = 168;
 
     private const int SqliteConstraint = 19;
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(2);
@@ -101,7 +102,7 @@ internal sealed class BlockingManager : IAsyncDisposable
     private readonly LogManager _log;
     private readonly BlockListHttpHandlerFactory _createHandler;
     private readonly DeviceOfAddress _deviceOf;
-    private readonly Func<int> _updateIntervalHours;
+    private volatile int _updateIntervalHours = 24;
     private readonly TimeProvider _time;
 
     // Held across each change: the write to porter.db, the change in memory, and the new snapshot.
@@ -130,7 +131,6 @@ internal sealed class BlockingManager : IAsyncDisposable
         LogManager log,
         BlockListHttpHandlerFactory createHandler,
         DeviceOfAddress deviceOf,
-        Func<int> updateIntervalHours,
         TimeProvider time
     )
     {
@@ -138,7 +138,6 @@ internal sealed class BlockingManager : IAsyncDisposable
         _log = log;
         _createHandler = createHandler;
         _deviceOf = deviceOf;
-        _updateIntervalHours = updateIntervalHours;
         _time = time;
         _hitsDay = Today();
     }
@@ -150,18 +149,16 @@ internal sealed class BlockingManager : IAsyncDisposable
     public event Action<BlockingPauseView>? PauseChanged;
 
     /// <summary>Loads blocking from porter.db and reads each list's stored download.</summary>
-    /// <param name="updateIntervalHours">Hours between a list's downloads, read at each check; 0 for never.</param>
     public static async Task<BlockingManager> OpenAsync(
         SqliteDataSource database,
         LogManager log,
         BlockListHttpHandlerFactory createHandler,
         DeviceOfAddress deviceOf,
-        Func<int> updateIntervalHours,
         TimeProvider time,
         CancellationToken cancellationToken
     )
     {
-        BlockingManager manager = new(database, log, createHandler, deviceOf, updateIntervalHours, time);
+        BlockingManager manager = new(database, log, createHandler, deviceOf, time);
         await manager.LoadAsync(cancellationToken);
         return manager;
     }
@@ -287,6 +284,25 @@ internal sealed class BlockingManager : IAsyncDisposable
     }
 
     public BlockingPauseView Pause() => View(_pauses, _time.GetUtcNow().UtcDateTime);
+
+    /// <summary>The hours a list's download is good for; 0 never downloads it again.</summary>
+    public int UpdateIntervalHours => _updateIntervalHours;
+
+    /// <param name="hours">From 0, for never, to <see cref="MaxUpdateIntervalHours"/>.</param>
+    public Task SetUpdateIntervalAsync(int hours) =>
+        ChangeAsync(
+            async connection =>
+            {
+                ArgumentOutOfRangeException.ThrowIfNegative(hours);
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(hours, MaxUpdateIntervalHours);
+
+                await BlockingCommands.UpdateBlockingOptionsAsync(connection, hours, CancellationToken.None)
+                    .ExecuteAsync(CancellationToken.None);
+                _updateIntervalHours = hours;
+                return true;
+            },
+            static _ => true
+        );
 
     /// <summary>Makes a group that uses the given lists.</summary>
     /// <exception cref="BlockingChangeException">The name is taken or empty, or a list doesn't exist.</exception>
@@ -1174,6 +1190,10 @@ internal sealed class BlockingManager : IAsyncDisposable
         SqliteConnection c = connection;
         CancellationToken ct = cancellationToken;
 
+        List<long> options = await BlockingCommands.SelectBlockingOptionsAsync(c, ct).ToListAsync(ct);
+        if (options.Count > 0)
+            _updateIntervalHours = (int)Math.Clamp(options[0], 0, MaxUpdateIntervalHours);
+
         List<BlockingGroupRow> groups = await BlockingCommands.SelectBlockingGroupsAsync(c, ct).ToListAsync(ct);
         Dictionary<long, List<BlockingGroupListRow>> groupLists =
             await RowGroups.ReadAsync(BlockingCommands.SelectBlockingGroupListsAsync(c, ct), static r => r.GroupId, ct);
@@ -1237,7 +1257,7 @@ internal sealed class BlockingManager : IAsyncDisposable
         {
             do
             {
-                int hours = _updateIntervalHours();
+                int hours = _updateIntervalHours;
                 DateTime now = _time.GetUtcNow().UtcDateTime;
 
                 // A list never downloaded is due at once, whatever the interval.

@@ -54,6 +54,20 @@ internal sealed record BlockingDevicePauseRow(string DeviceId, DateTimeOffset Un
 [CommandDatabase(DatabaseName.Porter)]
 internal static partial class BlockingCommands
 {
+    /// <summary>The hours a list's download is good for; 0 never downloads again.</summary>
+    [DatabaseCommand("Sql/SelectBlockingOptions.sql")]
+    public static partial IAsyncEnumerable<long> SelectBlockingOptionsAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken
+    );
+
+    [DatabaseCommand("Sql/UpdateBlockingOptions.sql")]
+    public static partial IAsyncEnumerable<NoRows> UpdateBlockingOptionsAsync(
+        SqliteConnection connection,
+        long updateIntervalHours,
+        CancellationToken cancellationToken
+    );
+
     [DatabaseCommand("Sql/SelectBlockingGroups.sql")]
     public static partial IAsyncEnumerable<BlockingGroupRow> SelectBlockingGroupsAsync(
         SqliteConnection connection,

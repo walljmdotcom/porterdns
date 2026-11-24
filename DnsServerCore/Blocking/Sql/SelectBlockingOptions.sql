@@ -1,0 +1,2 @@
+SELECT update_interval_hours
+FROM blocking_options

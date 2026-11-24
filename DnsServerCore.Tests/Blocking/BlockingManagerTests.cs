@@ -349,7 +349,6 @@ public sealed class BlockingManagerTests
                 _log,
                 () => new FakeWeb(Web),
                 address => address.Equals(Laptop) ? "laptop" : address.Equals(Tablet) ? "tablet" : null,
-                static () => 0,
                 Time,
                 Token
             );
