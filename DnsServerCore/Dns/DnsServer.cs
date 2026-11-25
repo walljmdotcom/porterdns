@@ -7365,7 +7365,7 @@ namespace DnsServerCore.Dns
             get { return _forwarders; }
             set
             {
-                //the old API names the forwarders in use; a list kept aside by the resolve-from-root switch is dropped
+                //the caller names the forwarders in use; a list kept aside by the resolve-from-root switch is dropped
                 _forwarders = value;
                 _keptForwarders = null;
                 _resolveFromRoot = false;

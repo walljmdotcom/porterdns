@@ -15,7 +15,7 @@ namespace DnsServerCore.Api;
 
 /// <summary>
 /// The /api/v1 JSON conventions: camelCase names, lowerCamel enum strings, RFC 3339 UTC timestamps with
-/// milliseconds, and every field written even when null. The old API writes its own JSON and doesn't use these.
+/// milliseconds, and every field written even when null.
 /// </summary>
 internal static class ApiJson
 {

@@ -17,7 +17,7 @@ namespace DnsServerCore.Tests.Api;
 
 /// <summary>
 /// The records API's <c>ptr</c> option on A and AAAA records: the PTR record it writes, the reverse zone it makes,
-/// the grants it needs, and what deleting or changing the address record does to the PTR, as the old API does.
+/// the grants it needs, and what deleting or changing the address record does to the PTR, as upstream's API did.
 /// Each test uses its own address block, since reverse zones are shared by the class's server.
 /// </summary>
 public sealed class ZoneRecordPtrTests : IClassFixture<RunningWebService>
@@ -163,7 +163,7 @@ public sealed class ZoneRecordPtrTests : IClassFixture<RunningWebService>
         id = IdOf((await AsAdminAsync(_web, HttpMethod.Put, Records("ptr-change.test") + "/" + id, moved))
             .Expect(HttpStatusCode.OK).Json);
 
-        // As the old API does, every PTR record at the old address goes, not only the one naming the record.
+        // As upstream's API did, every PTR record at the old address goes, not only the one naming the record.
         Assert.Empty(PtrsAt(reverse, "1.15.0.192.in-addr.arpa"));
         DnsResourceRecord ptr = Assert.Single(PtrsAt(reverse, "2.15.0.192.in-addr.arpa"));
         Assert.Equal("web.ptr-change.test", ((DnsPTRRecordData)ptr.RDATA).Domain);

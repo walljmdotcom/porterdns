@@ -67,7 +67,7 @@ internal sealed record PtrPlan(IPAddress Address, AuthZoneInfo? Zone, IPAddress?
 /// A zone's records under /api/v1/zones/{name}/records. Listing needs view on the zone, adding and changing modify,
 /// and deleting delete. Only primary and forwarder zones take changes; secondary and stub zones copy theirs.
 /// Records page in DNSSEC's canonical name order, then by type. An A or AAAA record can keep a PTR record in the
-/// reverse zone, as the old API's <c>ptr</c> option does: see <see cref="ReversePtr"/>.
+/// reverse zone, as upstream's API's <c>ptr</c> option did: see <see cref="ReversePtr"/>.
 /// </summary>
 internal sealed class ZoneRecordEndpoints
 {
@@ -441,7 +441,7 @@ internal sealed class ZoneRecordEndpoints
     }
 
     /// <summary>
-    /// After an A or AAAA record is deleted, deletes the PTR record pointing back at its name, as the old API does:
+    /// After an A or AAAA record is deleted, deletes the PTR record pointing back at its name, as upstream's API did:
     /// only when the reverse zone takes changes and the caller holds delete on it, and otherwise leaves it.
     /// </summary>
     private async Task DeleteMatchingPtrAsync(HttpContext context, DnsResourceRecord deleted)

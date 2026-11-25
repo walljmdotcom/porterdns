@@ -12,8 +12,8 @@ using Microsoft.AspNetCore.Routing;
 namespace DnsServerCore.Api;
 
 /// <summary>
-/// The Prometheus text Grafana scrapes. The old /api/dashboard/metrics/text and /api/v1/metrics both write this, so
-/// the names and format can't drift apart.
+/// The Prometheus text Grafana scrapes, with the names and format of upstream's /api/dashboard/metrics/text, so a
+/// scrape moved to /api/v1/metrics reads the same series.
 /// </summary>
 internal static class PrometheusMetrics
 {

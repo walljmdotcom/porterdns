@@ -53,7 +53,7 @@ internal static class ApiV1
         QueryEndpoints.Map(api, host);
         StatsEndpoints.Map(api, host);
 
-        // Without the explicit catch-all, a path ending in a file name would reach the old API's fallback.
+        // The default fallback pattern leaves out paths ending in a file name, which would then get an empty 404.
         api.MapFallback("{*path}", static () => ApiProblem.NotFound()).AllowAnonymous();
 
         return api;

@@ -15,8 +15,8 @@ namespace DnsServerCore.Api;
 
 /// <summary>
 /// The PTR record an A or AAAA record's reverse option keeps for its address, in the zone that covers the address's
-/// reverse name. When no zone covers it, a /24 or /64 primary zone is made. The old API and /api/v1 both use this,
-/// each making its own permission checks first.
+/// reverse name. When no zone covers it, a /24 or /64 primary zone is made. Callers make their own permission checks
+/// first.
 /// </summary>
 internal static class ReversePtr
 {

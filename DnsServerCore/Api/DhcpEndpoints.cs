@@ -482,7 +482,8 @@ internal sealed class DhcpEndpoints
         Dhcp.Scopes.Values.OrderBy(static scope => scope.Name, StringComparer.Ordinal);
 
     /// <summary>
-    /// Another scope whose name differs only in case, which would share its file where file names ignore case.
+    /// Another scope whose name differs only in case. Upstream kept each scope in a file named for it, so it never
+    /// held two such scopes, and its scope files still import.
     /// </summary>
     private Scope? NamedLike(string name, Scope? self) =>
         Dhcp.Scopes.Values.FirstOrDefault(scope =>
