@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
+using DnsServerCore.Blocking;
 using DnsServerCore.Dns;
 using DnsServerCore.Tests.Auth;
 using DnsServerCore.Tests.EndToEnd;
@@ -155,7 +156,8 @@ public sealed class LookupTests : IClassFixture<ForwardingWebService>
     {
         const string Blocked = "blocked.lookup-blocking.example";
         _upstream.SetAddress(Blocked, "198.51.100.9");
-        _web.DnsServer.BlockedZoneManager.BlockZone(Blocked);
+        BlockingManager blocking = Assert.IsType<BlockingManager>(_web.DnsServer.Blocking);
+        await blocking.AddRuleAsync(BlockingAction.Block, BlockingRuleKind.Domain, Blocked, null, null, null);
 
         JsonElement blocked = (await LookupAsync(("name", Blocked))).Expect(HttpStatusCode.OK).Json;
         JsonElement bypassed = (await LookupAsync(("name", Blocked), ("server", "thisUnblocked")))

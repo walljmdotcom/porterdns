@@ -126,13 +126,47 @@ public sealed class BlockingImportTests
         Assert.Equal(2, fixedUp.Rules().Count);
     }
 
-    private static async Task<BlockingManager> OpenAsync(ConfigFolder folder)
+    /// <summary>
+    /// DNS_SERVER_BLOCK_LIST_URLS on a first start reads as upstream's built-in list URLs did: each list is
+    /// Everyone's, ! makes it a list of names to allow, # is a comment, and a URL that isn't http or https is left
+    /// behind. Like the files, it is read once.
+    /// </summary>
+    [Fact]
+    public async Task FirstStartListUrls_ImportOnceIntoEveryone()
+    {
+        using ConfigFolder folder = new();
+        string[] urls =
+        [
+            Home + "hosts.txt",
+            " !" + Home + "allow.txt ",
+            "# a comment",
+            "",
+            "ftp://192.0.2.1/old.txt",
+            Home + "hosts.txt",
+        ];
+
+        await using (BlockingManager first = await OpenAsync(folder, urls))
+        {
+            BlockingListView[] lists = [.. first.Lists().OrderBy(static l => l.Url, StringComparer.Ordinal)];
+            Assert.Equal([Home + "allow.txt", Home + "hosts.txt"], lists.Select(static l => l.Url));
+            Assert.Equal([BlockingAction.Allow, BlockingAction.Block], lists.Select(static l => l.Action));
+
+            BlockingGroupView everyone = Assert.Single(first.Groups());
+            Assert.Equal(lists.Select(static l => l.Id).Order(), everyone.ListIds.Order());
+        }
+
+        await using BlockingManager second = await OpenAsync(folder, [Home + "plain.txt"]);
+        Assert.DoesNotContain(second.Lists(), static l => l.Url == Home + "plain.txt");
+    }
+
+    private static async Task<BlockingManager> OpenAsync(ConfigFolder folder, string[]? firstStartListUrls = null)
     {
         DataStore data = await DataStore.OpenAsync(folder.Path, TestContext.Current.CancellationToken);
         LogManager log = new(false, folder.Path);
         return await BlockingManager.OpenAsync(
             data.Porter,
             folder.Path,
+            firstStartListUrls ?? [],
             log,
             static () => new FakeWeb(new ConcurrentDictionary<string, string>()),
             static _ => null,

@@ -40,7 +40,7 @@ Options:
 | `--sockets` | 4 | Client sockets the queries are spread over |
 | `--app` | Release build | Path to `DnsServerApp.dll`, for example a published copy |
 | `--samples` | off | Print the once-a-second samples as CSV |
-| `--block-list` | 0 | Generate a built-in block list of this many domains (`ad0.block.example` and up) as a file in the config folder, add its `file://` URL to the server's block lists, and wait until the server blocks from it before the load. None of the load's names are on it, so every query misses it after trying the name and each parent |
+| `--block-list` | 0 | Generate a block list of this many domains (`ad0.block.example` and up), serve it over HTTP on loopback, name it in an upstream `blocklist.config` that the server imports at its first start, and wait until the server blocks from it before the load. None of the load's names are on it, so every query misses it after trying the name and each parent |
 | `--clients` | 0 | Send each query with an EDNS client subnet option holding one of this many /32 addresses from 10.0.0.1 up, in turn, and set the server to take the client's address from that option when the packet comes from loopback. Queries from loopback skip the rate limit check, so this makes them reach it. The IPv4 /32 and /24 limits are set to 100,000,000 queries a minute, so nothing is dropped |
 | `--cache-entries` | off | Sign in to the web console as admin and read the cache entry count from the dashboard stats once a second during the load, then print the highest sampled, the count after the load, and the configured limit. With `--samples`, print each reading too. The stats request costs the server some CPU, so leave it off for runs whose CPU is compared |
 

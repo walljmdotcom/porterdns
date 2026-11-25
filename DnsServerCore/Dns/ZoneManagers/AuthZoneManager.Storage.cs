@@ -17,8 +17,8 @@ namespace DnsServerCore.Dns.ZoneManagers;
 
 /// <summary>
 /// How the zones reach porter.db. Memory serves every query and read; a save writes each zone it names whole, in one
-/// transaction. Only the DNS server's own manager is opened on porter.db; the managers that hold the built-in blocked,
-/// allowed, and special zones keep nothing.
+/// transaction. Only the DNS server's own manager is opened on porter.db; the one that holds the special zones keeps
+/// nothing.
 /// </summary>
 public sealed partial class AuthZoneManager
 {

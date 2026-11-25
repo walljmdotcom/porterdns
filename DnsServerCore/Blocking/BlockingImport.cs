@@ -168,16 +168,31 @@ internal static class BlockingImport
 
         int count = reader.ReadByte();
         for (int i = 0; i < count; i++)
-        {
-            string url = stream.ReadShortString().Trim();
-            if ((url.Length == 0) || (url[0] == '#'))
-                continue;
-
-            bool allow = url[0] == '!';
-            AddList(imported, everyone, allow ? url[1..] : url, allow ? BlockingAction.Allow : BlockingAction.Block);
-        }
+            AddBuiltInListUrl(imported, everyone, stream.ReadShortString());
 
         return reader.ReadInt32();
+    }
+
+    /// <summary>Adds the lists DNS_SERVER_BLOCK_LIST_URLS named on a first start to Everyone.</summary>
+    public static void AddFirstStartLists(ImportedBlocking imported, IReadOnlyList<string> urls)
+    {
+        ImportedGroup everyone = imported.Groups.Single(static group => group.Name is null);
+        foreach (string url in urls)
+            AddBuiltInListUrl(imported, everyone, url);
+    }
+
+    /// <summary>
+    /// Adds one of upstream's built-in block list URLs: one starting with ! is a list of names to allow, and one
+    /// starting with # is a comment.
+    /// </summary>
+    private static void AddBuiltInListUrl(ImportedBlocking imported, ImportedGroup everyone, string entry)
+    {
+        string url = entry.Trim();
+        if ((url.Length == 0) || (url[0] == '#'))
+            return;
+
+        bool allow = url[0] == '!';
+        AddList(imported, everyone, allow ? url[1..] : url, allow ? BlockingAction.Allow : BlockingAction.Block);
     }
 
     /// <summary>The Advanced Blocking app's config, or nothing when the file is some other app's.</summary>

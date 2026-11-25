@@ -726,60 +726,6 @@ namespace DnsServerCore.Dns.ZoneManagers
             return null;
         }
 
-        internal void LoadSpecialPrimaryZones(IReadOnlyList<string> zoneNames, DnsSOARecordData soaRecord, DnsNSRecordData ns)
-        {
-            _zoneIndexLock.EnterWriteLock();
-            try
-            {
-                foreach (string zoneName in zoneNames)
-                {
-                    PrimaryZone apexZone = new PrimaryZone(_dnsServer, zoneName, soaRecord, ns);
-
-                    if (_root.TryAdd(apexZone))
-                    {
-                        AuthZoneInfo zoneInfo = new AuthZoneInfo(apexZone);
-                        _zoneIndex.Add(zoneInfo);
-                    }
-                }
-
-                _zoneIndex.Sort();
-            }
-            finally
-            {
-                _zoneIndexLock.ExitWriteLock();
-            }
-        }
-
-        internal void LoadSpecialPrimaryZones(Func<string> getZoneName, DnsSOARecordData soaRecord, DnsNSRecordData ns)
-        {
-            _zoneIndexLock.EnterWriteLock();
-            try
-            {
-                string zoneName;
-
-                while (true)
-                {
-                    zoneName = getZoneName();
-                    if (zoneName is null)
-                        break;
-
-                    PrimaryZone apexZone = new PrimaryZone(_dnsServer, zoneName, soaRecord, ns);
-
-                    if (_root.TryAdd(apexZone))
-                    {
-                        AuthZoneInfo zoneInfo = new AuthZoneInfo(apexZone);
-                        _zoneIndex.Add(zoneInfo);
-                    }
-                }
-
-                _zoneIndex.Sort();
-            }
-            finally
-            {
-                _zoneIndexLock.ExitWriteLock();
-            }
-        }
-
         public AuthZoneInfo CreatePrimaryZone(string zoneName)
         {
             return CreatePrimaryZone(zoneName, _useSoaSerialDateScheme);

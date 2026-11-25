@@ -32,6 +32,7 @@ public sealed partial class DnsWebService
         _blocking = await BlockingManager.OpenAsync(
             data.Porter,
             _configFolder,
+            _dnsServer.FirstStartBlockListUrls,
             _log,
             BlockListHttpHandler ?? CreateBlockListHttpHandler,
             // The device registry opens after DNS starts. Until then every client is unknown, and so in Everyone.

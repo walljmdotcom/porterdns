@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Net;
 using DnsServerCore.ApplicationCommon;
 using DnsServerCore.Blocking;
+using DnsServerCore.Dns.ResourceRecords;
 using TechnitiumLibrary.Net;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.EDnsOptions;
@@ -13,12 +14,14 @@ using TechnitiumLibrary.Net.Dns.ResourceRecords;
 namespace DnsServerCore.Dns;
 
 /// <summary>
-/// The core blocking in the query path. It is asked before upstream's built-in lists, which still run after it until
-/// they are removed: a name it allows is answered, a name it blocks gets the blocked answer, and a name it has
-/// nothing on goes to them.
+/// Blocking in the query path: a name the blocking allows is answered, a name it blocks gets the blocked answer, and
+/// a name it has nothing on is resolved, with each CNAME in the answer checked the same way.
 /// </summary>
 public sealed partial class DnsServer
 {
+    /// <summary>The SOA a blocked answer carries, named for this server, with the blocked answer's TTL as minimum.</summary>
+    private readonly DnsSOARecordDataExtended _blockingSoaRecord;
+
     /// <summary>
     /// The core blocking, set by the web service once porter.db is open. Null in a server without it, which then
     /// decides nothing here.
@@ -26,24 +29,62 @@ public sealed partial class DnsServer
     internal BlockingManager? Blocking { get; set; }
 
     /// <summary>
-    /// What the core blocking says for a request's name and client. Nothing matches when there is no core blocking,
-    /// blocking is turned off, the client is in the networks blocking never applies to, or the request asks nothing.
+    /// The lists DNS_SERVER_BLOCK_LIST_URLS named when this start took the defaults, for the blocking's first import.
+    /// Empty otherwise.
     /// </summary>
-    /// <param name="countHit">False when asking again about a query already decided once.</param>
-    private BlockingVerdict DecideCoreBlocking(DnsDatagram request, IPEndPoint remoteEP, bool countHit)
-    {
-        if ((Blocking is not BlockingManager blocking) || !_enableBlocking || (request.Question.Count == 0))
-            return BlockingVerdict.NoMatch;
+    internal IReadOnlyList<string> FirstStartBlockListUrls { get; private set; } = [];
 
-        IPAddress client = remoteEP.Address;
+    /// <summary>
+    /// True when the request needs no blocking check, including on the CNAMEs in its answer: the lookup bypasses
+    /// blocking, blocking doesn't apply to this client, or the blocking allows the name. Counts the hit.
+    /// </summary>
+    private bool IsAllowed(DnsDatagram request, IPEndPoint remoteEP)
+    {
+        if (LookupBypassesBlocking || !BlockingAppliesTo(remoteEP.Address))
+            return true;
+
+        BlockingVerdict verdict = DecideCoreBlocking(request, remoteEP, countHit: true);
+        return (verdict.Source is not null) && !verdict.Blocked;
+    }
+
+    /// <summary>The blocked answer for a request the blocking blocks, or null when it doesn't.</summary>
+    private DnsDatagram? ProcessBlockedQuery(DnsDatagram request, IPEndPoint remoteEP)
+    {
+        BlockingVerdict verdict = DecideCoreBlocking(request, remoteEP, countHit: false);
+        return verdict.Blocked ? CoreBlockedResponse(request, verdict) : null;
+    }
+
+    /// <summary>
+    /// False when there is no core blocking, blocking is turned off, or the client is in the networks blocking never
+    /// applies to.
+    /// </summary>
+    private bool BlockingAppliesTo(IPAddress client)
+    {
+        if ((Blocking is null) || !_enableBlocking)
+            return false;
+
         if (_blockingBypassList is not null)
         {
             foreach (NetworkAddress network in _blockingBypassList)
             {
                 if (network.Contains(client))
-                    return BlockingVerdict.NoMatch;
+                    return false;
             }
         }
+
+        return true;
+    }
+
+    /// <summary>
+    /// What the core blocking says for a request's name and client. Nothing matches when blocking doesn't apply to
+    /// the client or the request asks nothing.
+    /// </summary>
+    /// <param name="countHit">False when asking again about a query already decided once.</param>
+    private BlockingVerdict DecideCoreBlocking(DnsDatagram request, IPEndPoint remoteEP, bool countHit)
+    {
+        IPAddress client = remoteEP.Address;
+        if ((Blocking is not BlockingManager blocking) || (request.Question.Count == 0) || !BlockingAppliesTo(client))
+            return BlockingVerdict.NoMatch;
 
         // The engine matches lower case names, and a client may send any case.
         string name = request.Question[0].Name;
@@ -67,7 +108,7 @@ public sealed partial class DnsServer
         string report = "source=porter; " + by + verdict.Rule;
         uint ttl = _blockingAnswerTtl;
 
-        DnsSOARecordData soaData = _blockedZoneManager.DnsSOARecord;
+        DnsSOARecordData soaData = _blockingSoaRecord;
 
         if (_allowTxtBlockingReport && (question.Type == DnsResourceRecordType.TXT))
         {

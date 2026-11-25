@@ -22,7 +22,7 @@ public sealed partial class DnsServer
     /// and the cache all apply as they would to that client. The query never touches a socket, so the query log and
     /// statistics don't see it.
     /// </summary>
-    /// <param name="bypassBlocking">Answers as if no block list or blocked zone matched.</param>
+    /// <param name="bypassBlocking">Answers as if no blocking list or rule matched.</param>
     /// <returns>The response, or null when the server drops the query.</returns>
     /// <exception cref="TimeoutException">No answer within <paramref name="timeout"/>.</exception>
     internal async Task<DnsDatagram?> LookupAsync(

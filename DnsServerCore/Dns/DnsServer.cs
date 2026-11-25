@@ -110,8 +110,6 @@ namespace DnsServerCore.Dns
         const int IPPROTO_IPV6 = 41;
         const int IPV6_BOUND_IF = 125;
 
-        readonly static char[] commaSeparator = new char[] { ',' };
-
         internal const int MAX_CNAME_HOPS = 16;
         internal const int SERVE_STALE_MAX_WAIT_TIME = 1800; //max time to wait before serve stale [RFC 8767]
         const int SERVE_STALE_TIME_DIFFERENCE = 200; //200ms before client timeout [RFC 8767]
@@ -145,9 +143,6 @@ namespace DnsServerCore.Dns
 
         readonly AuthZoneManager _authZoneManager;
         readonly SpecialZoneManager _specialZoneManager;
-        readonly AllowedZoneManager _allowedZoneManager;
-        readonly BlockedZoneManager _blockedZoneManager;
-        readonly BlockListZoneManager _blockListZoneManager;
         readonly CacheZoneManager _cacheZoneManager;
 
         readonly ResolverDnsCache _dnsCache;
@@ -311,9 +306,7 @@ namespace DnsServerCore.Dns
 
             _authZoneManager = new AuthZoneManager(this);
             _specialZoneManager = new SpecialZoneManager(this);
-            _allowedZoneManager = new AllowedZoneManager(this);
-            _blockedZoneManager = new BlockedZoneManager(this);
-            _blockListZoneManager = new BlockListZoneManager(this);
+            _blockingSoaRecord = new DnsSOARecordDataExtended(ServerDomain, ResponsiblePerson.Address, 1, 14400, 3600, 604800, BlockingAnswerTtl);
             _cacheZoneManager = new CacheZoneManager(this);
 
             _dnsCache = new ResolverDnsCache(this);
@@ -359,10 +352,6 @@ namespace DnsServerCore.Dns
                 _authZoneManager.Dispose();
             }
             _cacheZoneManager?.Dispose();
-
-            _allowedZoneManager?.Dispose();
-            _blockedZoneManager?.Dispose();
-            _blockListZoneManager?.Dispose();
 
             if (_statsManager is not null)
             {
@@ -472,7 +461,7 @@ namespace DnsServerCore.Dns
 
             string strBlockListUrls = Environment.GetEnvironmentVariable("DNS_SERVER_BLOCK_LIST_URLS");
             if (!string.IsNullOrEmpty(strBlockListUrls))
-                _blockListZoneManager.BlockListUrls = strBlockListUrls.Split(commaSeparator, StringSplitOptions.RemoveEmptyEntries);
+                FirstStartBlockListUrls = strBlockListUrls.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
             //proxy & forwarders
             string strForwarders = Environment.GetEnvironmentVariable("DNS_SERVER_FORWARDERS");
@@ -4204,191 +4193,6 @@ namespace DnsServerCore.Dns
             return new DnsDatagram(request.Identifier, true, DnsOpcode.StandardQuery, true, false, request.RecursionDesired, isRecursionAllowed, false, request.CheckingDisabled, rcode, request.Question, responseAnswer, authority) { Tag = response.Tag };
         }
 
-        private bool IsAllowed(DnsDatagram request, IPEndPoint remoteEP)
-        {
-            if (LookupBypassesBlocking)
-                return true;
-
-            //the core blocking decides first; a name it has nothing on goes to the built-in lists
-            BlockingVerdict coreVerdict = DecideCoreBlocking(request, remoteEP, countHit: true);
-            if (coreVerdict.Source is not null)
-                return !coreVerdict.Blocked;
-
-            if (request.Question.Count > 0)
-            {
-                DnsQuestionRecord question = request.Question[0];
-                if (question.Type == DnsResourceRecordType.DS)
-                {
-                    //DS is at parent zone which causes IsAllowed() to return null; change QTYPE to A to fix this issue that causes allowed domains to fail DNSSEC validation at downstream
-                    DnsQuestionRecord newQuestion = new DnsQuestionRecord(question.Name, DnsResourceRecordType.A, DnsClass.IN);
-                    request = new DnsDatagram(request.Identifier, request.IsResponse, request.OPCODE, request.AuthoritativeAnswer, request.Truncation, request.RecursionDesired, request.RecursionAvailable, request.AuthenticData, request.CheckingDisabled, request.RCODE, [newQuestion], request.Answer, request.Authority, request.Additional);
-                }
-            }
-
-            if (_enableBlocking)
-            {
-                if (_blockingBypassList is not null)
-                {
-                    IPAddress remoteIP = remoteEP.Address;
-
-                    foreach (NetworkAddress network in _blockingBypassList)
-                    {
-                        if (network.Contains(remoteIP))
-                            return true;
-                    }
-                }
-
-                if (_allowedZoneManager.IsAllowed(request) || _blockListZoneManager.IsAllowed(request))
-                    return true;
-            }
-
-            return false;
-        }
-
-        private DnsDatagram ProcessBlockedQuery(DnsDatagram request, IPEndPoint remoteEP)
-        {
-            BlockingVerdict coreVerdict = DecideCoreBlocking(request, remoteEP, countHit: false);
-            if (coreVerdict.Blocked)
-                return CoreBlockedResponse(request, coreVerdict);
-
-            if (_enableBlocking)
-            {
-                DnsDatagram response = _blockedZoneManager.Query(request);
-                if (response is null)
-                {
-                    //domain not blocked in blocked zone
-                    response = _blockListZoneManager.Query(request); //check in block list zone
-                    if (response is not null)
-                    {
-                        //domain is blocked in block list zone
-                        response.Tag = DnsServerResponseType.Blocked;
-                        return response;
-                    }
-
-                    //domain not blocked in block list zone
-                }
-                else
-                {
-                    //domain is blocked in blocked zone
-                    DnsQuestionRecord question = request.Question[0];
-
-                    string GetBlockedDomain()
-                    {
-                        DnsResourceRecord firstAuthority = response.FindFirstAuthorityRecord();
-                        if ((firstAuthority is not null) && (firstAuthority.Type == DnsResourceRecordType.SOA))
-                            return firstAuthority.Name;
-                        else
-                            return question.Name;
-                    }
-
-                    if (_allowTxtBlockingReport && (question.Type == DnsResourceRecordType.TXT))
-                    {
-                        //return meta data
-                        string blockedDomain = GetBlockedDomain();
-
-                        IReadOnlyList<DnsResourceRecord> answer = [new DnsResourceRecord(question.Name, DnsResourceRecordType.TXT, question.Class, _blockingAnswerTtl, new DnsTXTRecordData("source=blocked-zone; domain=" + blockedDomain))];
-
-                        return new DnsDatagram(request.Identifier, true, DnsOpcode.StandardQuery, false, false, request.RecursionDesired, false, false, false, DnsResponseCode.NoError, request.Question, answer) { Tag = DnsServerResponseType.Blocked };
-                    }
-                    else
-                    {
-                        string blockedDomain = null;
-                        EDnsOption[] options = null;
-
-                        if (_allowTxtBlockingReport && (request.EDNS is not null))
-                        {
-                            blockedDomain = GetBlockedDomain();
-                            options = [new EDnsOption(EDnsOptionCode.EXTENDED_DNS_ERROR, new EDnsExtendedDnsErrorOptionData(EDnsExtendedDnsErrorCode.Blocked, "source=blocked-zone; domain=" + blockedDomain))];
-                        }
-
-                        IReadOnlyCollection<DnsARecordData> aRecords;
-                        IReadOnlyCollection<DnsAAAARecordData> aaaaRecords;
-
-                        switch (_blockingType)
-                        {
-                            case DnsServerBlockingType.AnyAddress:
-                                aRecords = _aRecords;
-                                aaaaRecords = _aaaaRecords;
-                                break;
-
-                            case DnsServerBlockingType.CustomAddress:
-                                aRecords = _customBlockingARecords;
-                                aaaaRecords = _customBlockingAAAARecords;
-                                break;
-
-                            case DnsServerBlockingType.NxDomain:
-                                if (blockedDomain is null)
-                                    blockedDomain = GetBlockedDomain();
-
-                                string parentDomain = AuthZoneManager.GetParentZone(blockedDomain);
-                                if (parentDomain is null)
-                                    parentDomain = string.Empty;
-
-                                return new DnsDatagram(request.Identifier, true, DnsOpcode.StandardQuery, false, false, request.RecursionDesired, !_allowTxtBlockingReport, false, false, DnsResponseCode.NxDomain, request.Question, null, [new DnsResourceRecord(parentDomain, DnsResourceRecordType.SOA, question.Class, _blockingAnswerTtl, _blockedZoneManager.DnsSOARecord)], null, request.EDNS is null ? ushort.MinValue : _udpPayloadSize, EDnsHeaderFlags.None, options) { Tag = DnsServerResponseType.Blocked };
-
-                            default:
-                                throw new InvalidOperationException();
-                        }
-
-                        IReadOnlyList<DnsResourceRecord> answer;
-                        IReadOnlyList<DnsResourceRecord> authority = null;
-
-                        switch (question.Type)
-                        {
-                            case DnsResourceRecordType.A:
-                                {
-                                    if (aRecords.Count > 0)
-                                    {
-                                        DnsResourceRecord[] rrList = new DnsResourceRecord[aRecords.Count];
-                                        int i = 0;
-
-                                        foreach (DnsARecordData record in aRecords)
-                                            rrList[i++] = new DnsResourceRecord(question.Name, DnsResourceRecordType.A, question.Class, _blockingAnswerTtl, record);
-
-                                        answer = rrList;
-                                    }
-                                    else
-                                    {
-                                        answer = null;
-                                        authority = response.Authority;
-                                    }
-                                }
-                                break;
-
-                            case DnsResourceRecordType.AAAA:
-                                {
-                                    if (aaaaRecords.Count > 0)
-                                    {
-                                        DnsResourceRecord[] rrList = new DnsResourceRecord[aaaaRecords.Count];
-                                        int i = 0;
-
-                                        foreach (DnsAAAARecordData record in aaaaRecords)
-                                            rrList[i++] = new DnsResourceRecord(question.Name, DnsResourceRecordType.AAAA, question.Class, _blockingAnswerTtl, record);
-
-                                        answer = rrList;
-                                    }
-                                    else
-                                    {
-                                        answer = null;
-                                        authority = response.Authority;
-                                    }
-                                }
-                                break;
-
-                            default:
-                                answer = response.Answer;
-                                authority = response.Authority;
-                                break;
-                        }
-
-                        return new DnsDatagram(request.Identifier, true, DnsOpcode.StandardQuery, false, false, request.RecursionDesired, !_allowTxtBlockingReport, false, false, DnsResponseCode.NoError, request.Question, answer, authority, null, request.EDNS is null ? ushort.MinValue : _udpPayloadSize, EDnsHeaderFlags.None, options) { Tag = DnsServerResponseType.Blocked };
-                    }
-                }
-            }
-
-            return null;
-        }
-
         private async Task<DnsDatagram> ProcessRecursiveQueryAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, IReadOnlyList<DnsResourceRecord> conditionalForwarders, bool dnssecValidation, int clientTimeout)
         {
             bool isAllowed = IsAllowed(request, remoteEP);
@@ -4437,12 +4241,10 @@ namespace DnsServerCore.Dns
                         if (request.Metadata is not null)
                             newRequest.SetMetadata(request.Metadata.NameServer);
 
-                        //check allowed zone
                         isAllowed = IsAllowed(newRequest, remoteEP);
                         if (isAllowed)
-                            break; //CNAME is in allowed zone
+                            break; //blocking allows the CNAME
 
-                        //check blocked zone and block list zone
                         DnsDatagram blockedResponse = ProcessBlockedQuery(newRequest, remoteEP);
                         if (blockedResponse is not null)
                         {
@@ -6581,9 +6383,7 @@ namespace DnsServerCore.Dns
                     _fallbackResponsiblePerson = new MailAddress("hostadmin@" + _serverDomain);
 
                     _authZoneManager.TriggerUpdateServerDomain();
-                    _allowedZoneManager.UpdateServerDomain();
-                    _blockedZoneManager.UpdateServerDomain();
-                    _blockListZoneManager.UpdateServerDomain();
+                    _blockingSoaRecord.UpdatePrimaryNameServerAndMinimum(_serverDomain, _blockingAnswerTtl);
 
                     UpdateThisServer();
                 }
@@ -6646,15 +6446,6 @@ namespace DnsServerCore.Dns
 
         public SpecialZoneManager SpecialZoneManager
         { get { return _specialZoneManager; } }
-
-        public AllowedZoneManager AllowedZoneManager
-        { get { return _allowedZoneManager; } }
-
-        public BlockedZoneManager BlockedZoneManager
-        { get { return _blockedZoneManager; } }
-
-        public BlockListZoneManager BlockListZoneManager
-        { get { return _blockListZoneManager; } }
 
         public CacheZoneManager CacheZoneManager
         { get { return _cacheZoneManager; } }
@@ -7495,13 +7286,7 @@ namespace DnsServerCore.Dns
         public bool EnableBlocking
         {
             get { return _enableBlocking; }
-            set
-            {
-                _enableBlocking = value;
-
-                if (_enableBlocking)
-                    _blockListZoneManager.StopTemporaryDisableBlockingTimer();
-            }
+            set { _enableBlocking = value; }
         }
 
         public bool AllowTxtBlockingReport
@@ -7540,8 +7325,7 @@ namespace DnsServerCore.Dns
                     _blockingAnswerTtl = value;
 
                     //update SOA MINIMUM values
-                    _blockedZoneManager.UpdateServerDomain();
-                    _blockListZoneManager.UpdateServerDomain();
+                    _blockingSoaRecord.UpdatePrimaryNameServerAndMinimum(_serverDomain, _blockingAnswerTtl);
                 }
             }
         }

@@ -1261,10 +1261,9 @@ namespace DnsServerCore
                 // can't read is logged and skipped.
                 await _dnsServer.StatsManager.OpenAsync(data.History, CancellationToken.None);
 
-                // Opens the core blocking before DNS answers, so no query slips past a block, importing upstream's
+                // Opens the blocking before DNS answers, so no query slips past a block, importing upstream's
                 // allowed, blocked, and block list files and the Advanced Blocking app's config the first time. It
-                // fails the start on one it can't read. Upstream's built-in allowed and blocked zones and block
-                // lists are no longer loaded: the core holds what they held.
+                // fails the start on one it can't read.
                 await StartBlockingAsync(data);
 
                 // The query log and the 15-minute statistics, which the first start fills from the statistics above.

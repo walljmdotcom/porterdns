@@ -152,10 +152,14 @@ internal sealed class BlockingManager : IAsyncDisposable
     /// <param name="configFolder">
     /// Where upstream's blocking files are, read once when porter.db doesn't hold blocking yet. Null imports nothing.
     /// </param>
+    /// <param name="firstStartListUrls">
+    /// Lists for Everyone from DNS_SERVER_BLOCK_LIST_URLS on a first start, added by the same one-time import.
+    /// </param>
     /// <exception cref="InvalidDataException">One of upstream's files can't be read. Nothing was imported.</exception>
     public static async Task<BlockingManager> OpenAsync(
         SqliteDataSource database,
         string? configFolder,
+        IReadOnlyList<string> firstStartListUrls,
         LogManager log,
         BlockListHttpHandlerFactory createHandler,
         DeviceOfAddress deviceOf,
@@ -164,7 +168,7 @@ internal sealed class BlockingManager : IAsyncDisposable
     )
     {
         BlockingManager manager = new(database, log, createHandler, deviceOf, time);
-        await manager.ImportAsync(configFolder, cancellationToken);
+        await manager.ImportAsync(configFolder, firstStartListUrls, cancellationToken);
         await manager.LoadAsync(cancellationToken);
         return manager;
     }
@@ -1192,9 +1196,14 @@ internal sealed class BlockingManager : IAsyncDisposable
 
     /// <summary>
     /// Imports upstream's blocking into porter.db in one transaction, the first time only: its lists, each into the
-    /// groups that used it, its groups, and their rules. The lists download once the loop starts.
+    /// groups that used it, its groups, and their rules, with any first-start lists added to Everyone. The lists
+    /// download once the loop starts.
     /// </summary>
-    private async Task ImportAsync(string? configFolder, CancellationToken cancellationToken)
+    private async Task ImportAsync(
+        string? configFolder,
+        IReadOnlyList<string> firstStartListUrls,
+        CancellationToken cancellationToken
+    )
     {
         await using SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken);
         SqliteConnection c = connection;
@@ -1204,8 +1213,15 @@ internal sealed class BlockingManager : IAsyncDisposable
             return;
 
         ImportedBlocking imported = configFolder is null
-            ? new ImportedBlocking([], [], null, [], [])
+            ? new ImportedBlocking([], [new ImportedGroup(null, [], [])], null, [], [])
             : BlockingImport.Read(configFolder);
+
+        List<string> sources = [.. imported.Files];
+        if (firstStartListUrls.Count > 0)
+        {
+            BlockingImport.AddFirstStartLists(imported, firstStartListUrls);
+            sources.Add("DNS_SERVER_BLOCK_LIST_URLS");
+        }
 
         await using SqliteTransaction transaction = connection.BeginTransaction();
 
@@ -1267,7 +1283,7 @@ internal sealed class BlockingManager : IAsyncDisposable
         await BlockingCommands.InsertBlockingImportAsync(c, _time.GetUtcNow(), ct).ExecuteAsync(ct);
         await transaction.CommitAsync(ct);
 
-        if (imported.Files.Count == 0)
+        if (sources.Count == 0)
         {
             _log.Write("Blocking found no upstream files to import. porter.db holds blocking from now on.");
             return;
@@ -1275,7 +1291,7 @@ internal sealed class BlockingManager : IAsyncDisposable
 
         _log.Write(
             "Blocking imported " + imported.Lists.Count + " lists, " + groupIds.Count + " groups, and " + rules
-            + " rules into porter.db from: " + string.Join(", ", imported.Files) + ". They are no longer read."
+            + " rules into porter.db from: " + string.Join(", ", sources) + ". They are no longer read."
         );
         foreach (string note in imported.Notes)
             _log.Write("Blocking import: " + note);

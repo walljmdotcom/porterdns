@@ -15,8 +15,8 @@ using Xunit;
 namespace DnsServerCore.Tests.EndToEnd;
 
 /// <summary>
-/// The core blocking seen from a client: a blocked name's answer in each style, an allowed name passing upstream's
-/// built-in block, a pause, and the names it leaves to the built-in lists.
+/// The core blocking seen from a client: a blocked name's answer in each style, an allowed name under a blocked one,
+/// a CNAME to a blocked name, and a pause.
 /// </summary>
 public sealed class CoreBlockingEndToEndTests
 {
@@ -79,29 +79,69 @@ public sealed class CoreBlockingEndToEndTests
         Assert.Equal("source=porter; rule=" + Blocked, text);
     }
 
-    /// <summary>
-    /// A name the core allows is answered even where upstream's built-in blocked zone has it, and a name the core has
-    /// nothing on is still the built-in lists' to block.
-    /// </summary>
     [Fact]
-    public async Task AnAllowedName_PassesTheBuiltInBlock_AndAnUnknownNameIsLeftToIt()
+    public async Task ATxtQueryForABlockedName_IsBlockedLikeAnyType_WhenReportsAreOff()
     {
         await using Rig rig = await Rig.StartAsync();
-        rig.Server.BlockedZoneManager.BlockZone("old.example");
-        rig.Harness.Upstream.SetAddress("ok.old.example", Upstream);
-        await rig.Blocking.AddRuleAsync(
-            BlockingAction.Allow,
-            BlockingRuleKind.Domain,
-            "ok.old.example",
-            null,
-            null,
-            null
-        );
+        rig.Server.AllowTxtBlockingReport = false;
+        rig.Server.BlockingType = DnsServerBlockingType.NxDomain;
 
-        Assert.Equal([Upstream], Addresses(await rig.Harness.QueryAsync("ok.old.example")));
+        DnsDatagram response = await rig.Harness.QueryAsync(Blocked, DnsResourceRecordType.TXT);
+
+        Assert.Equal(DnsResponseCode.NxDomain, response.RCODE);
+        Assert.Empty(response.Answer);
+        Assert.Equal(0, rig.Harness.Upstream.TotalQueries);
+    }
+
+    /// <summary>An allow rule under a blocked name is answered, and the rest of the blocked name stays blocked.</summary>
+    [Fact]
+    public async Task AnAllowedName_UnderABlockedOne_IsAnswered()
+    {
+        await using Rig rig = await Rig.StartAsync();
+        rig.Harness.Upstream.SetAddress("ok." + Blocked, Upstream);
+        await rig.Blocking.AddRuleAsync(BlockingAction.Allow, BlockingRuleKind.Domain, "ok." + Blocked, null, null, null);
+
+        Assert.Equal([Upstream], Addresses(await rig.Harness.QueryAsync("ok." + Blocked)));
 
         rig.Server.BlockingType = DnsServerBlockingType.NxDomain;
-        Assert.Equal(DnsResponseCode.NxDomain, (await rig.Harness.QueryAsync("other.old.example")).RCODE);
+        Assert.Equal(DnsResponseCode.NxDomain, (await rig.Harness.QueryAsync("other." + Blocked)).RCODE);
+    }
+
+    /// <summary>
+    /// A name the blocking has nothing on, resolved through a CNAME to a blocked name, gets the blocked answer after
+    /// the CNAME. An allow rule on the name asked for lets the whole answer through.
+    /// </summary>
+    [Fact]
+    public async Task ACnameToABlockedName_GetsTheBlockedAnswer_UnlessTheNameAskedForIsAllowed()
+    {
+        await using Rig rig = await Rig.StartAsync();
+        rig.Server.BlockingType = DnsServerBlockingType.NxDomain;
+        const string Cloaked = "cdn.example";
+        const string Target = "tracker." + Blocked;
+        DnsCNAMERecordData cname = new(Target);
+        DnsARecordData address = new(IPAddress.Parse(Upstream));
+        rig.Harness.Upstream.Set(
+            Cloaked,
+            DnsResourceRecordType.A,
+            new DnsResourceRecord(Cloaked, DnsResourceRecordType.CNAME, DnsClass.IN, 300, cname),
+            new DnsResourceRecord(Target, DnsResourceRecordType.A, DnsClass.IN, 300, address)
+        );
+
+        // The forwarder resolution asks for the CNAME's target on its own too.
+        rig.Harness.Upstream.SetAddress(Target, Upstream);
+
+        DnsDatagram cloaked = await rig.Harness.QueryAsync(Cloaked);
+
+        Assert.Equal(DnsResponseCode.NxDomain, cloaked.RCODE);
+        Assert.Equal(DnsResourceRecordType.CNAME, Assert.Single(cloaked.Answer).Type);
+
+        await rig.Blocking.AddRuleAsync(BlockingAction.Allow, BlockingRuleKind.Domain, Cloaked, null, null, null);
+        rig.Server.CacheZoneManager.Flush();
+
+        DnsDatagram allowed = await rig.Harness.QueryAsync(Cloaked);
+
+        Assert.Equal(DnsResponseCode.NoError, allowed.RCODE);
+        Assert.Equal(["CNAME", Upstream], Addresses(allowed));
     }
 
     [Fact]
@@ -192,6 +232,7 @@ public sealed class CoreBlockingEndToEndTests
             BlockingManager blocking = await BlockingManager.OpenAsync(
                 data.Porter,
                 null,
+                [],
                 harness.Server.LogManager,
                 static () => new FakeWeb(new ConcurrentDictionary<string, string>()),
                 static _ => null,

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore;
@@ -60,11 +61,15 @@ internal static class ServerRun
         upstream.AnswerEveryName(UpstreamAddress, UpstreamTtl);
         upstream.ResponseDelay = upstreamDelay;
 
+        using BlockListServer? lists = blockList > 0
+            ? new BlockListServer(Enumerable.Range(0, blockList).Select(BlockedName))
+            : null;
+
         DirectoryInfo folder = Directory.CreateTempSubdirectory("porter-perf-");
         try
         {
             (ushort resolutionsPerCore, long cacheLimit) =
-                await WriteConfigAsync(folder.FullName, dns, upstream.EndPoint, perCore, blockList, load.Clients > 0);
+                await WriteConfigAsync(folder.FullName, dns, upstream.EndPoint, perCore, lists?.Url, load.Clients > 0);
 
             string adminPassword = Guid.NewGuid().ToString("N");
             using ServerProcess server =
@@ -179,8 +184,8 @@ internal static class ServerRun
     /// the config holds, which is the server's default when <paramref name="perCore"/> is null, and the
     /// cache entry limit.
     /// </summary>
-    /// <param name="blockList">
-    /// Domains in a generated built-in block list, read from a file:// URL. None when 0.
+    /// <param name="blockListUrl">
+    /// A block list for the server to import at its first start and download. None when null.
     /// </param>
     /// <param name="clientSubnets">
     /// Takes the client address from a query's client subnet option when it comes from loopback, and
@@ -191,7 +196,7 @@ internal static class ServerRun
         IPEndPoint dns,
         IPEndPoint upstream,
         ushort? perCore,
-        int blockList,
+        string? blockListUrl,
         bool clientSubnets
     )
     {
@@ -222,14 +227,19 @@ internal static class ServerRun
             };
         }
 
-        if (blockList > 0)
+        if (blockListUrl is not null)
         {
-            string path = Path.Combine(folder, "block-list.txt");
-            await File.WriteAllLinesAsync(path, Enumerable.Range(0, blockList).Select(BlockedName));
-
-            // Saved when the server is disposed. The running server downloads the list on start.
-            server.BlockListZoneManager.BlockListUrls = [new Uri(path).AbsoluteUri];
-            server.BlockListZoneManager.SaveConfigFile();
+            // Upstream's blocklist.config: "BL", version 1, the URL count, each URL as a length byte and UTF-8, the
+            // update interval in hours, and the last update time.
+            byte[] url = Encoding.UTF8.GetBytes(blockListUrl);
+            await using BinaryWriter writer = new(File.Create(Path.Combine(folder, "blocklist.config")));
+            writer.Write("BL"u8);
+            writer.Write((byte)1);
+            writer.Write((byte)1);
+            writer.Write((byte)url.Length);
+            writer.Write(url);
+            writer.Write(24);
+            writer.Write(0L);
         }
 
         await using (FileStream dnsConfig = File.Create(Path.Combine(folder, "dns.config")))
