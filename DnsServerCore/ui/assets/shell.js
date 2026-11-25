@@ -277,6 +277,8 @@ function setupKeys(visible, palette) {
             palette.open();
         } else if (pendingG) {
             pendingG = false;
+            // The letter after G is the chord's, so a page's own key for that letter doesn't also fire.
+            if (event.key.length === 1) event.preventDefault();
             const page = visible.find(p => p.key === event.key.toLowerCase());
             if (page) navigate(pageUrl(page));
         } else if (event.key === "g") {

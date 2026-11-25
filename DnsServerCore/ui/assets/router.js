@@ -76,9 +76,13 @@ export function withParam(name, value) {
 
 const listeners = new Set();
 
-/** Calls `handler` after every change of URL made here or by the browser's back and forward. */
+/**
+ * Calls `handler` after every change of URL made here or by the browser's back and forward, in the order the
+ * handlers were added. Returns a function that stops the calls.
+ */
 export function onNavigate(handler) {
     listeners.add(handler);
+    return () => listeners.delete(handler);
 }
 
 /**

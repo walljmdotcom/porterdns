@@ -3,10 +3,15 @@
 // `live=off` when the list isn't following new queries. While it is following and no end time is set, the page
 // listens to the stream's queries topic with the same filters and puts each new query on top. Allowing or blocking a
 // name from a query's detail needs blocking: modify.
+//
+// Keys, outside a text field: J and K move focus down and up the rows, Enter opens or closes the selected row's
+// detail, A allows a blocked row's name for its device (or everyone, without one), B blocks any other row's name for
+// everyone, F goes to the domain filter, and Escape closes the open row or leaves the domain filter. The selected row
+// isn't in the URL, since it is where focus is, not a place to come back to; it starts at the open row.
 
 import { api, ApiError, apiUrl, errorText } from "./api.js";
 import { esc } from "./dom.js";
-import { navigate, param } from "./router.js";
+import { navigate, onNavigate, param } from "./router.js";
 import { toast, undoToast } from "./toast.js";
 
 const ROOT = "/queries";
@@ -98,12 +103,12 @@ function resultHtml(query) {
     return `<span class="swatch ${esc(query.result)}"></span>${esc(RESULT_NAMES[query.result] ?? query.result)}${failed}<span class="detail">${esc(detail)}</span>`;
 }
 
-function rowHtml(query, open, fresh) {
+function rowHtml(query, open, fresh, selected) {
     const device = query.device
         ? `<a class="client-name" href="/clients/${encodeURIComponent(query.device.id)}">${esc(deviceLabel(query))}</a>`
         : esc(deviceLabel(query));
     return `
-        <tr class="q${fresh ? " fresh" : ""}" data-id="${query.id}">
+        <tr class="q${fresh ? " fresh" : ""}${selected ? " selected" : ""}" data-id="${query.id}">
             <td class="time col-time">${esc(clock(query.at))}</td>
             <td class="cut">${device}</td>
             <td class="cut"><button class="link-button mono" type="button" data-open="${query.id}" aria-expanded="${open}">${esc(query.name || ".")}</button></td>
@@ -112,12 +117,26 @@ function rowHtml(query, open, fresh) {
         </tr>${open ? whyHtml(query) : ""}`;
 }
 
+/**
+ * The rules a query's detail offers to add: allowing a blocked name, or blocking any other, for its device and for
+ * everyone. `key` is the letter that adds the rule from the row. None without blocking: modify.
+ */
+function ruleActions(query, me) {
+    if (!holds(me, "blocking", "modify")) return [];
+    const action = query.result === "blocked" ? "allow" : "block";
+    const verb = action === "allow" ? "Allow" : "Block";
+    const rules = [];
+    if (query.device) rules.push({ action, scope: "device", label: `${verb} for ${deviceLabel(query)}` });
+    rules.push({ action, scope: "everyone", label: `${verb} for everyone` });
+    // As in the mockup, A allows for the device when there is one, and B blocks for everyone.
+    if (action === "allow") Object.assign(rules[0], { primary: true, key: "A" });
+    else rules[rules.length - 1].key = "B";
+    return rules;
+}
+
 /** The detail under an open row: why the query ended as it did, what can be done about it, and its facts. */
 function whyHtml(query) {
     const me = view.me;
-    const canRule = holds(me, "blocking", "modify");
-    const who = query.device ? deviceLabel(query) : null;
-    const actions = [];
     let title;
     let text;
 
@@ -134,10 +153,6 @@ function whyHtml(query) {
             const scope = by.scope ? (by.scope.type === "everyone" ? "everyone" : by.scope.name ?? `this ${by.scope.type}`) : null;
             text = `Your ${by.source === "pattern" ? "pattern" : "rule"} <span class="rule">${esc(by.rule ?? "")}</span>${scope ? `, which applies to ${esc(scope)},` : ""} matched this name.`;
         }
-        if (canRule) {
-            if (who) actions.push(["allow", "device", `Allow for ${who}`, "primary"]);
-            actions.push(["allow", "everyone", "Allow for everyone", who ? "" : "primary"]);
-        }
     } else {
         title = query.result === "dropped" ? "Why it got no answer" : "How it was answered";
         const via = !query.via ? ""
@@ -147,17 +162,14 @@ function whyHtml(query) {
             : query.result === "cached" ? `Answered from the cache${via ? `, which was filled${via}` : ""}.`
             : query.result === "local" ? `Answered by your ${query.zone ? `<a href="/zones/${encodeURIComponent(query.zone)}">${esc(query.zone)}</a> zone` : "own zones"}.`
             : `Resolved${via} in ${esc(duration(query.durationMs))}. Nothing blocked it.`;
-        if (canRule) {
-            if (who) actions.push(["block", "device", `Block for ${who}`, ""]);
-            actions.push(["block", "everyone", "Block for everyone", ""]);
-        }
     }
 
     const answer = query.answer.length === 0
         ? (query.result === "dropped" ? "None sent" : "No records")
         : query.answer.map(record => `${esc(record.type)} ${esc(record.data)}`).join("<br>");
-    const buttons = actions.map(([action, scope, label, cls]) =>
-        `<button class="btn small ${cls}" type="button" data-rule="${action}" data-scope="${scope}" data-id="${query.id}">${esc(label)}</button>`).join("");
+    const buttons = ruleActions(query, me).map(rule => `
+        <button class="btn small${rule.primary ? " primary" : ""}" type="button" data-rule="${rule.action}" data-scope="${rule.scope}"
+            data-id="${query.id}"${rule.key ? ` aria-keyshortcuts="${rule.key}"` : ""}>${esc(rule.label)}</button>`).join("");
     const check = holds(me, "blocking", "view")
         ? `<a class="btn small quiet" href="/blocking?check=${encodeURIComponent(query.name)}">Check against lists</a>` : "";
     const same = `<a class="btn small quiet" href="${esc(urlFor({ domain: query.name }))}">Queries for this name</a>`;
@@ -185,9 +197,13 @@ export function renderQueries(main, { page, me }) {
     if (view === null || !main.contains(view.root)) {
         stopStream();
         main.innerHTML = `<div class="queries-page"></div>`;
-        view = { root: main.querySelector(".queries-page"), me, gen: 0, key: null, items: [], next: null, devices: [], fresh: new Set(), stream: null, streamKey: null };
+        view = {
+            root: main.querySelector(".queries-page"), me, gen: 0, key: null, items: [], next: null, devices: [],
+            fresh: new Set(), stream: null, streamKey: null, selected: param("open"),
+        };
         skeleton(view, page);
         loadDevices(view);
+        listenForKeys(view);
     }
     view.me = me;
     show(view);
@@ -200,7 +216,7 @@ function skeleton(v, page) {
             <div class="actions"><a class="btn" id="q-export" download href="#">Export CSV</a></div></div>
         <div class="toolbar query-filters">
             <label class="sr-only" for="q-domain">Filter by domain</label>
-            <input class="input" type="search" id="q-domain" placeholder="Filter by domain, like doubleclick.net" autocomplete="off" spellcheck="false">
+            <input class="input" type="search" id="q-domain" placeholder="Filter by domain, like doubleclick.net" autocomplete="off" spellcheck="false" aria-keyshortcuts="F">
             <label class="sr-only" for="q-device">Device</label>
             <select class="input" id="q-device"><option value="">All devices</option></select>
             <div class="filter-chips" id="q-chips" role="group" aria-label="Result"></div>
@@ -216,7 +232,7 @@ function skeleton(v, page) {
             <button class="btn quiet" type="button" id="q-clear">Clear all filters</button>
         </div>
         <section class="panel query-log">
-            <div class="log-head"><span id="q-status" role="status"></span></div>
+            <div class="log-head"><span id="q-status" role="status"></span>${keysHtml(v.me)}</div>
             <table class="table">
                 <thead><tr><th class="col-time">Time</th><th>Device</th><th>Domain</th><th class="col-type">Type</th><th>Result</th></tr></thead>
                 <tbody id="q-rows"><tr><td colspan="5"><div class="empty">Loading…</div></td></tr></tbody>
@@ -231,6 +247,12 @@ function skeleton(v, page) {
     domain.addEventListener("input", () => {
         clearTimeout(typing);
         typing = setTimeout(() => set("domain", domain.value.trim().toLowerCase()), FILTER_DELAY_MS);
+    });
+    // Escape leaves the filter as typed, rather than clearing it as a search field does, so J and K work again.
+    domain.addEventListener("keydown", event => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        domain.blur();
     });
     v.root.querySelector("#q-device").addEventListener("change", event => set("device", event.target.value));
     for (const name of ["type", "rcode", "protocol"]) {
@@ -261,12 +283,13 @@ function skeleton(v, page) {
     rows.addEventListener("click", event => {
         const opener = event.target.closest("[data-open]");
         if (opener) {
-            const id = opener.dataset.open;
-            navigate(urlFor(filtersOf(), { open: param("open") === id ? "" : id }), { replace: true });
+            v.selected = opener.dataset.open;
+            toggleOpen(v.selected);
             return;
         }
-        const rule = event.target.closest("[data-rule]");
-        if (rule) addRule(v, rule);
+        const button = event.target.closest("[data-rule]");
+        const query = button && v.items.find(item => String(item.id) === button.dataset.id);
+        if (query) addRule(v, query, button.dataset.rule, button.dataset.scope, button);
     });
     v.root.querySelector("#q-foot").addEventListener("click", event => {
         if (event.target.closest("#q-load-more")) loadMore(v);
@@ -422,8 +445,14 @@ function draw(v) {
         return;
     }
 
-    rows.innerHTML = v.items.map(query => rowHtml(query, String(query.id) === open, v.fresh.has(query.id))).join("");
+    // Redrawing replaces the rows, so focus in them goes back to the selected row rather than to the page.
+    const focused = rows.contains(document.activeElement);
+    rows.innerHTML = v.items.map(query => {
+        const id = String(query.id);
+        return rowHtml(query, id === open, v.fresh.has(query.id), id === v.selected);
+    }).join("");
     v.fresh.clear();
+    if (focused) rows.querySelector(`[data-open="${CSS.escape(v.selected)}"]`)?.focus({ preventScroll: true });
     foot.innerHTML = v.next === null ? "" : `<button class="btn" type="button" id="q-load-more">Show older queries</button>`;
 
     const opened = v.items.find(query => String(query.id) === open);
@@ -447,15 +476,15 @@ async function countSeen(v, query) {
     }
 }
 
-/** Adds an allow or block rule for an open query's name, for its device or for everyone. */
-async function addRule(v, button) {
-    const query = v.items.find(item => String(item.id) === button.dataset.id);
-    if (!query) return;
-    const action = button.dataset.rule;
-    const forDevice = button.dataset.scope === "device" && query.device;
+/**
+ * Adds an allow or block rule for a query's name, for its device or for everyone. `button`, when the detail's button
+ * asked, is disabled until the server answers.
+ */
+async function addRule(v, query, action, scopeName, button = null) {
+    const forDevice = scopeName === "device" && query.device;
     const scope = forDevice ? { type: "device", id: query.device.id } : { type: "everyone", id: null };
     const whom = forDevice ? deviceLabel(query) : "everyone";
-    button.disabled = true;
+    if (button) button.disabled = true;
     try {
         const rule = await api.post("/blocking/rules", { action, kind: "domain", value: query.name, scope, comment: "From the Queries page" });
         undoToast(
@@ -466,8 +495,84 @@ async function addRule(v, button) {
         if (!(error instanceof ApiError)) throw error;
         toast(error.code === "conflict" ? `That rule is already there for ${whom}.` : errorText(error), { level: "error" });
     } finally {
-        button.disabled = false;
+        if (button) button.disabled = false;
     }
+}
+
+/** The key hints over the list, as the mockup shows them, with a sentence for screen readers in their place. */
+function keysHtml(me) {
+    const canRule = holds(me, "blocking", "modify");
+    const hints = [["<kbd>J</kbd> <kbd>K</kbd>", "move"], ["<kbd>↵</kbd>", "why"]]
+        .concat(canRule ? [["<kbd>A</kbd>", "allow"], ["<kbd>B</kbd>", "block"]] : [], [["<kbd>F</kbd>", "filter"]]);
+    const said = "Keys: J and K move between rows, Enter opens or closes one"
+        + (canRule ? ", A allows its name, B blocks it" : "") + ", and F goes to the domain filter.";
+    const shown = hints.map(([keys, what]) => `<span>${keys} ${what}</span>`).join("");
+    return `<span class="keys" aria-hidden="true">${shown}</span><span class="sr-only">${said}</span>`;
+}
+
+function toggleOpen(id) {
+    navigate(urlFor(filtersOf(), { open: param("open") === id ? "" : id }), { replace: true });
+}
+
+/** Listens for the page's keys until the page is left. */
+function listenForKeys(v) {
+    const listening = new AbortController();
+    document.addEventListener("keydown", event => onKey(v, event), { signal: listening.signal });
+    // The shell draws the next page before this runs, since its handler was added first.
+    const stop = onNavigate(() => {
+        if (document.body.contains(v.root)) return;
+        listening.abort();
+        stop();
+    });
+}
+
+const PAGE_KEYS = new Set(["j", "k", "Enter", "a", "b", "f", "Escape"]);
+
+function onKey(v, event) {
+    const key = event.key;
+    if (!PAGE_KEYS.has(key) || event.defaultPrevented) return;
+    if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (document.querySelector("dialog[open]")) return;
+    // The keys belong to the page: not to a field being typed in, nor to the rail, a menu, or a toast.
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (target !== document.body && target !== v.root.parentElement && !v.root.contains(target)) return;
+    if (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+    if (event.repeat && key !== "j" && key !== "k") return;
+
+    const index = v.items.findIndex(item => String(item.id) === v.selected);
+    const query = index < 0 ? null : v.items[index];
+    if (key === "j" || key === "k") {
+        if (v.items.length === 0 || v.error) return;
+        const next = index < 0 ? 0 : Math.max(0, Math.min(v.items.length - 1, index + (key === "j" ? 1 : -1)));
+        select(v, String(v.items[next].id));
+    } else if (key === "Enter") {
+        // Enter on a button or link is that control's own.
+        if (query === null || target.closest("button, a[href], summary")) return;
+        toggleOpen(v.selected);
+    } else if (key === "a" || key === "b") {
+        const rule = query && ruleActions(query, v.me).find(r => r.key === key.toUpperCase());
+        if (!rule) return;
+        const button = v.root.querySelector(`[data-rule][data-id="${query.id}"][aria-keyshortcuts="${rule.key}"]`);
+        addRule(v, query, rule.action, rule.scope, button);
+    } else if (key === "f") {
+        v.root.querySelector("#q-domain").focus();
+    } else if (param("open")) {
+        toggleOpen(param("open"));
+    } else {
+        return;
+    }
+    event.preventDefault();
+}
+
+/** Moves the selection to a row, with focus on its domain, and scrolls it into view. */
+function select(v, id) {
+    v.selected = id;
+    for (const row of v.root.querySelectorAll("#q-rows tr.q")) row.classList.toggle("selected", row.dataset.id === id);
+    const opener = v.root.querySelector(`#q-rows [data-open="${CSS.escape(id)}"]`);
+    if (opener === null) return;
+    opener.focus({ preventScroll: true });
+    opener.closest("tr").scrollIntoView({ block: "nearest" });
 }
 
 function stopStream() {
