@@ -17,6 +17,7 @@ using DnsServerCore.Tests.Devices;
 using DnsServerCore.Tests.EndToEnd;
 using DnsServerCore.Tests.History;
 using TechnitiumLibrary.Net.Dns;
+using TechnitiumLibrary.Net.Dns.ResourceRecords;
 using Xunit;
 
 namespace DnsServerCore.Tests.Api;
@@ -97,6 +98,111 @@ public sealed class QueryApiTests
         Assert.Equal(ruleId, top[0].GetProperty("blockedBy").GetProperty("ruleId").GetInt64());
     }
 
+    /// <summary>A packet that is itself an answer gets no reply, and is listed as a dropped query.</summary>
+    [Fact]
+    public async Task ARealQueryTheServerDrops_IsListedAsDropped()
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        DnsDatagram answer = new(
+            (ushort)Random.Shared.Next(1, ushort.MaxValue),
+            true,
+            DnsOpcode.StandardQuery,
+            false,
+            false,
+            true,
+            false,
+            false,
+            false,
+            DnsResponseCode.NoError,
+            [new DnsQuestionRecord("echo.test", DnsResourceRecordType.A, DnsClass.IN)]
+        );
+
+        DnsDatagram? reply = await LoopbackServer.SendUdpAsync(
+            web.DnsServer.LocalEndPoints[0],
+            answer,
+            TimeSpan.FromMilliseconds(500)
+        );
+        Assert.Null(reply);
+
+        JsonElement[] items = [];
+        await DnsRequest.WaitUntilAsync(
+            async () =>
+            {
+                items = [.. (await ListAsync(web, "queries")).EnumerateArray()];
+                return items.Length >= 1;
+            },
+            "the dropped query to be listed"
+        );
+
+        JsonElement dropped = Assert.Single(items);
+        Assert.Equal("echo.test", dropped.GetProperty("name").GetString());
+        Assert.Equal("dropped", dropped.GetProperty("result").GetString());
+        Assert.Equal(JsonValueKind.Null, dropped.GetProperty("rcode").ValueKind);
+        Assert.Equal("udp", dropped.GetProperty("protocol").GetString());
+        Assert.Equal("127.0.0.1", dropped.GetProperty("clientAddress").GetString());
+        Assert.Equal(0, dropped.GetProperty("answer").GetArrayLength());
+    }
+
+    /// <summary>
+    /// A query the server sent no answer to is listed with result dropped and no response code or answer, picked out
+    /// or left out by the result filter, counted by result, exported, and sent on the stream. One the rate limit
+    /// dropped is only counted.
+    /// </summary>
+    [Fact]
+    public async Task ADroppedQuery_IsListedFilteredCountedExportedAndStreamed()
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        string admin = await web.AdminSessionAsync();
+        QueryHistory history = History(web);
+        await using EventStream stream = await EventStream.OpenAsync(web, admin, "queries&result=dropped");
+
+        DateTime now = DateTime.UtcNow;
+        Record(history, now, "192.0.2.1", "fine.test", DnsServerResponseType.Recursive);
+        history.Record(QueryHistoryTests.Dropped(now, "192.0.2.1", "busy.test"));
+        history.Record(QueryHistoryTests.Dropped(now, "192.0.2.1"));
+
+        (string name, string data) = await stream.NextEventAsync();
+        Assert.Equal("query", name);
+        using (JsonDocument sent = JsonDocument.Parse(data))
+        {
+            Assert.Equal("busy.test", sent.RootElement.GetProperty("name").GetString());
+            Assert.Equal("dropped", sent.RootElement.GetProperty("result").GetString());
+            Assert.Equal(JsonValueKind.Null, sent.RootElement.GetProperty("rcode").ValueKind);
+        }
+
+        JsonElement items = await ListAsync(web, "queries");
+        Assert.Equal(["busy.test", "fine.test"], Names(items));
+        JsonElement dropped = items[0];
+        Assert.Equal("dropped", dropped.GetProperty("result").GetString());
+        Assert.Equal(JsonValueKind.Null, dropped.GetProperty("rcode").ValueKind);
+        Assert.Equal(0, dropped.GetProperty("answer").GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, dropped.GetProperty("blocked").ValueKind);
+        Assert.Equal(JsonValueKind.Null, dropped.GetProperty("via").ValueKind);
+        Assert.Equal(7, dropped.GetProperty("durationMs").GetDouble());
+        Assert.Equal("noError", items[1].GetProperty("rcode").GetString());
+
+        Assert.Equal(["busy.test"], Names(await ListAsync(web, "queries?result=dropped")));
+        Assert.Equal(["fine.test"], Names(await ListAsync(web, "queries?result=resolved")));
+        Assert.Equal(["fine.test"], Names(await ListAsync(web, "queries?rcode=noError")));
+
+        JsonElement counts = (await web.V1Async(HttpMethod.Get, "queries/counts?result=resolved", session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(2, counts.GetProperty("total").GetInt64());
+        Assert.Equal(1, counts.GetProperty("byResult").GetProperty("dropped").GetInt64());
+        Assert.Equal(1, counts.GetProperty("byResult").GetProperty("resolved").GetInt64());
+
+        string[] lines = (await TextAsync(web, "queries/export?result=dropped", admin))
+            .Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        Assert.EndsWith(",192.0.2.1,,busy.test,A,dropped,,udp,7,,", lines[1], StringComparison.Ordinal);
+
+        // The statistics count both drops.
+        JsonElement stats = (await web.V1Async(HttpMethod.Get, "stats", session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(3, stats.GetProperty("totals").GetProperty("queries").GetInt64());
+        Assert.Equal(2, stats.GetProperty("rcodes").GetProperty("dropped").GetInt64());
+    }
+
     [Fact]
     public async Task ADevicesQueries_AreListedUnderIt_AndCountedForItToday()
     {
@@ -158,7 +264,7 @@ public sealed class QueryApiTests
                 "failed.test",
                 DnsServerResponseType.Recursive,
                 DnsResponseCode.ServerFailure,
-                TechnitiumLibrary.Net.Dns.ResourceRecords.DnsResourceRecordType.AAAA,
+                DnsResourceRecordType.AAAA,
                 DnsTransportProtocol.Tls,
                 answer: "192.0.2.99"
             )
@@ -211,6 +317,7 @@ public sealed class QueryApiTests
         Assert.Equal(2, byResult.GetProperty("resolved").GetInt64());
         Assert.Equal(1, byResult.GetProperty("cached").GetInt64());
         Assert.Equal(0, byResult.GetProperty("local").GetInt64());
+        Assert.Equal(0, byResult.GetProperty("dropped").GetInt64());
 
         foreach (string bad in (string[])
             [

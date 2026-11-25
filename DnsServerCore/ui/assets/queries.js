@@ -21,8 +21,8 @@ const FILTER_DELAY_MS = 300;
 const FILTERS = ["domain", "device", "result", "type", "rcode", "protocol", "from", "to"];
 const MORE_FILTERS = ["type", "rcode", "protocol", "from", "to"];
 
-const RESULTS = [["", "All"], ["blocked", "Blocked"], ["resolved", "Resolved"], ["cached", "Cached"], ["local", "Local"]];
-const RESULT_NAMES = { blocked: "Blocked", resolved: "Resolved", cached: "Cached", local: "Local" };
+const RESULTS = [["", "All"], ["blocked", "Blocked"], ["resolved", "Resolved"], ["cached", "Cached"], ["local", "Local"], ["dropped", "Dropped"]];
+const RESULT_NAMES = { blocked: "Blocked", resolved: "Resolved", cached: "Cached", local: "Local", dropped: "Dropped" };
 const TYPES = ["A", "AAAA", "HTTPS", "CNAME", "MX", "TXT", "PTR", "SRV", "NS", "SOA"];
 const RCODES = [["noError", "No error"], ["nxDomain", "Name doesn't exist"], ["serverFailure", "Server failure"], ["refused", "Refused"]];
 const PROTOCOLS = [["udp", "UDP"], ["tcp", "TCP"], ["tls", "DNS over TLS"], ["https", "DNS over HTTPS"], ["quic", "DNS over QUIC"]];
@@ -90,8 +90,11 @@ function resultHtml(query) {
     if (query.result === "blocked") {
         return `<span class="chip blocked">Blocked</span><span class="detail">${esc(blockedBy(query.blocked))}</span>`;
     }
-    const detail = query.result === "resolved" ? duration(query.durationMs) : query.result === "local" ? (query.zone ?? "") : "";
-    const failed = query.rcode !== "noError" ? ` <span class="chip">${esc(query.rcode)}</span>` : "";
+    const detail = query.result === "resolved" ? duration(query.durationMs)
+        : query.result === "local" ? (query.zone ?? "")
+        : query.result === "dropped" ? "no answer sent" : "";
+    // A dropped query has no answer code.
+    const failed = query.rcode && query.rcode !== "noError" ? ` <span class="chip">${esc(query.rcode)}</span>` : "";
     return `<span class="swatch ${esc(query.result)}"></span>${esc(RESULT_NAMES[query.result] ?? query.result)}${failed}<span class="detail">${esc(detail)}</span>`;
 }
 
@@ -136,8 +139,9 @@ function whyHtml(query) {
             actions.push(["allow", "everyone", "Allow for everyone", who ? "" : "primary"]);
         }
     } else {
-        title = "How it was answered";
-        text = query.result === "cached" ? "Answered from the cache."
+        title = query.result === "dropped" ? "Why it got no answer" : "How it was answered";
+        text = query.result === "dropped" ? "Porter sent no answer, so the device timed out or asked again. Porter drops a query it can't take on, such as one that arrives while the resolver is too busy, or a packet that was an answer rather than a question."
+            : query.result === "cached" ? "Answered from the cache."
             : query.result === "local" ? `Answered by your ${query.zone ? `<a href="/zones/${encodeURIComponent(query.zone)}">${esc(query.zone)}</a> zone` : "own zones"}.`
             : `Resolved${query.via ? ` through ${esc(query.via.forwarder)}` : ""} in ${esc(duration(query.durationMs))}. Nothing blocked it.`;
         if (canRule) {
@@ -147,7 +151,7 @@ function whyHtml(query) {
     }
 
     const answer = query.answer.length === 0
-        ? "No records"
+        ? (query.result === "dropped" ? "None sent" : "No records")
         : query.answer.map(record => `${esc(record.type)} ${esc(record.data)}`).join("<br>");
     const buttons = actions.map(([action, scope, label, cls]) =>
         `<button class="btn small ${cls}" type="button" data-rule="${action}" data-scope="${scope}" data-id="${query.id}">${esc(label)}</button>`).join("");
@@ -164,7 +168,7 @@ function whyHtml(query) {
             </div>
             <dl class="facts">
                 <dt>Answer</dt><dd class="mono">${answer}</dd>
-                <dt>Answer code</dt><dd>${esc(query.rcode)}</dd>
+                <dt>Answer code</dt><dd>${esc(query.rcode ?? "None")}</dd>
                 <dt>Asked over</dt><dd>${esc(PROTOCOL_NAMES[query.protocol] ?? query.protocol)}</dd>
                 <dt>Asked by</dt><dd>${esc(deviceLabel(query))}${query.device && query.clientAddress ? ` <span class="muted">${esc(query.clientAddress)}</span>` : ""}</dd>
                 <dt>Time</dt><dd>${esc(new Date(query.at).toLocaleString())}, in ${esc(duration(query.durationMs))}</dd>
@@ -502,7 +506,7 @@ function follow(v, query) {
         if (v.items.length > MAX_LIVE_ROWS) v.items.length = MAX_LIVE_ROWS;
         if (v.counts) {
             v.counts.total++;
-            v.counts.byResult[item.result]++;
+            if (item.result in v.counts.byResult) v.counts.byResult[item.result]++;
         }
         v.fresh.add(item.id);
         scheduleDraw(v);

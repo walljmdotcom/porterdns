@@ -24,7 +24,7 @@ internal sealed class QueryTrace
 }
 
 /// <summary>A query the server has finished with, as the statistics thread hands it on.</summary>
-/// <param name="Request">Null for a request that was dropped before it was read, such as a rate-limited one.</param>
+/// <param name="Request">Null for a request the rate limit dropped, or one dropped before it was read.</param>
 /// <param name="Response">Null when the server sent no answer.</param>
 /// <param name="Elapsed">Zero when nobody was listening as the request arrived.</param>
 internal readonly record struct AnsweredQuery(

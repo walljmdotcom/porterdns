@@ -9,12 +9,12 @@ using Microsoft.Data.Sqlite;
 
 namespace DnsServerCore.History;
 
-/// <summary>One answered query, as the queries table keeps it.</summary>
+/// <summary>One finished query, answered or dropped, as the queries table keeps it.</summary>
 /// <param name="DeviceId">Null when the client isn't a known device, or history hides addresses.</param>
 /// <param name="Client">The client's address. Null when history hides addresses.</param>
 /// <param name="Type">The DNS record type's number.</param>
 /// <param name="Result">A <see cref="QueryResult"/>.</param>
-/// <param name="Rcode">The response code's number.</param>
+/// <param name="Rcode">The response code's number; null for a dropped query, which got no response.</param>
 /// <param name="Protocol">A DnsTransportProtocol.</param>
 /// <param name="Answer">A JSON array of the answer's first records, each { type, ttl, data }.</param>
 /// <param name="BlockedSource">A <see cref="BlockedBy"/>, or null.</param>
@@ -27,7 +27,7 @@ internal sealed record QueryRow(
     string Name,
     long Type,
     long Result,
-    long Rcode,
+    long? Rcode,
     long Protocol,
     long DurationUs,
     string? Answer,
@@ -121,7 +121,7 @@ internal static partial class HistoryCommands
         string reversedName,
         long type,
         long result,
-        long rcode,
+        long? rcode,
         long protocol,
         long durationUs,
         string? answer,

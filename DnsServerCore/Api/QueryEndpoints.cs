@@ -42,7 +42,7 @@ internal sealed record QueryViaResponse(string Forwarder);
 
 /// <param name="Device">Null when the client isn't a known device, or history hides addresses.</param>
 /// <param name="ClientAddress">Null when history hides addresses.</param>
-/// <param name="Rcode">The response code in lowerCamel.</param>
+/// <param name="Rcode">The response code in lowerCamel; null for a dropped query, which got no response.</param>
 /// <param name="Answer">The first records of the answer.</param>
 /// <param name="Blocked">Set for a blocked query whose cause Porter knows.</param>
 /// <param name="Via">Set for a resolved query whose resolver is known.</param>
@@ -55,7 +55,7 @@ internal sealed record QueryResponse(
     string Name,
     string Type,
     QueryResult Result,
-    string Rcode,
+    string? Rcode,
     string Protocol,
     double DurationMs,
     IReadOnlyList<QueryAnswerResponse> Answer,
@@ -66,7 +66,7 @@ internal sealed record QueryResponse(
 
 internal sealed record QueryPageResponse(IReadOnlyList<QueryResponse> Items, string? NextCursor);
 
-internal sealed record QueryResultCounts(long Blocked, long Resolved, long Cached, long Local);
+internal sealed record QueryResultCounts(long Blocked, long Resolved, long Cached, long Local, long Dropped);
 
 internal sealed record QueryCountsResponse(long Total, QueryResultCounts ByResult);
 
@@ -101,7 +101,7 @@ internal sealed class QueryDescriber
             row.Name,
             ApiDns.TypeName((DnsResourceRecordType)row.Type),
             result,
-            ApiDns.RcodeName((DnsResponseCode)row.Rcode),
+            row.Rcode is long rcode ? ApiDns.RcodeName((DnsResponseCode)rcode) : null,
             ProtocolName((DnsTransportProtocol)row.Protocol),
             row.DurationUs / 1000.0,
             Answer(row.Answer),
@@ -197,7 +197,8 @@ internal static class QueryFilters
                 "resolved" => QueryResult.Resolved,
                 "cached" => QueryResult.Cached,
                 "local" => QueryResult.Local,
-                _ => throw Bad("result must be blocked, resolved, cached, or local."),
+                "dropped" => QueryResult.Dropped,
+                _ => throw Bad("result must be blocked, resolved, cached, local, or dropped."),
             };
         }
 
@@ -340,12 +341,13 @@ internal sealed class QueryEndpoints
             counts.GetValueOrDefault(QueryResult.Blocked),
             counts.GetValueOrDefault(QueryResult.Resolved),
             counts.GetValueOrDefault(QueryResult.Cached),
-            counts.GetValueOrDefault(QueryResult.Local)
+            counts.GetValueOrDefault(QueryResult.Local),
+            counts.GetValueOrDefault(QueryResult.Dropped)
         );
 
         return ApiJson.Ok(
             new QueryCountsResponse(
-                byResult.Blocked + byResult.Resolved + byResult.Cached + byResult.Local,
+                byResult.Blocked + byResult.Resolved + byResult.Cached + byResult.Local + byResult.Dropped,
                 byResult
             )
         );

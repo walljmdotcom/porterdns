@@ -1582,6 +1582,8 @@ a.gate-state { text-decoration: none; color: inherit; }
 
 .swatch.blocked { background: var(--s-blocked); }
 
+.swatch.dropped { background: var(--muted); }
+
 .settings-sub { font-size: 14px; font-weight: 650; margin: 8px 0 0; }
 
 .link-button {

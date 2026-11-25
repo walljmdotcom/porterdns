@@ -231,7 +231,7 @@ public sealed class QueryHistoryTests
         Assert.Equal([1, 1], oneDevice.Buckets.Select(static bucket => bucket.Counts.Queries));
         Assert.Equal(1, oneDevice.Devices);
 
-        // A dropped query is counted and never listed.
+        // A query dropped before its question was read, as the rate limit drops one, is counted and not listed.
         Assert.DoesNotContain("", await rig.NamesAsync(Everything));
         Assert.Equal(6, (await rig.NamesAsync(Everything)).Count);
 
@@ -250,6 +250,91 @@ public sealed class QueryHistoryTests
             TestContext.Current.CancellationToken
         );
         Assert.Equal(new DeviceTotals(DeviceA, 1, 0), since[DeviceA]);
+    }
+
+    /// <summary>
+    /// A query the server read and sent no answer to is listed as dropped, with no response code, answer, or
+    /// forwarder, and the answered queries beside it are listed as before. Every way of reading the list picks it out
+    /// or leaves it out by result, the response code filter never matches it, and it is counted and heard.
+    /// </summary>
+    [Fact]
+    public async Task ADroppedQuery_IsListedAsDropped_FilteredByResult_CountedAndHeard()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        List<QueryRow> logged = [];
+        rig.History.Logged += logged.Add;
+
+        rig.Record(Query(Noon, ClientA, "answered.test", DnsServerResponseType.Recursive, answer: "192.0.2.1"));
+        rig.Record(
+            Dropped(Noon.AddSeconds(1), ClientA, "Busy.Test", DnsResourceRecordType.AAAA, DnsTransportProtocol.Tcp)
+        );
+        rig.Record(Query(Noon.AddSeconds(2), ClientB, "x.ads.test", DnsServerResponseType.Blocked));
+        rig.Record(Dropped(Noon.AddSeconds(3), Stranger));
+        rig.Record(Dropped(Noon.AddSeconds(4), ClientB, "other.test"));
+
+        QueryPage page = await rig.History.PageAsync(Everything, null, 10, TestContext.Current.CancellationToken);
+        Assert.Equal(
+            [
+                "other.test Dropped dev=dev-b client=192.0.2.11 A  Udp by=//",
+                "x.ads.test Blocked dev=dev-b client=192.0.2.11 A NoError Udp by=//",
+                "busy.test Dropped dev=dev-a client=192.0.2.10 AAAA  Tcp by=//",
+                "answered.test Resolved dev=dev-a client=192.0.2.10 A NoError Udp by=//",
+            ],
+            page.Items.Select(Describe)
+        );
+
+        QueryRow busy = page.Items[2];
+        Assert.Null(busy.Rcode);
+        Assert.Null(busy.Answer);
+        Assert.Null(busy.Via);
+        Assert.Equal(7000, busy.DurationUs);
+        Assert.Equal("""[{"type":"A","ttl":300,"data":"192.0.2.1"}]""", page.Items[3].Answer);
+
+        QueryFilter dropped = Everything with { Result = QueryResult.Dropped };
+        Assert.Equal(["other.test", "busy.test"], await rig.NamesAsync(dropped));
+        Assert.Equal(["other.test"], await rig.NamesAsync(dropped with { DeviceId = DeviceB }));
+        Assert.Equal(["busy.test"], await rig.NamesAsync(dropped with { Domain = "busy.test" }));
+        Assert.Empty(await rig.NamesAsync(dropped with { Domain = "ads.test" }));
+        Assert.Equal(["answered.test"], await rig.NamesAsync(Everything with { Result = QueryResult.Resolved }));
+        Assert.Equal(["x.ads.test"], await rig.NamesAsync(Everything with { Result = QueryResult.Blocked }));
+        Assert.Equal(
+            ["x.ads.test", "answered.test"],
+            await rig.NamesAsync(Everything with { Rcode = (int)DnsResponseCode.NoError })
+        );
+        Assert.Equal(["busy.test"], await rig.NamesAsync(Everything with { Type = (int)DnsResourceRecordType.AAAA }));
+        Assert.Equal(
+            ["busy.test"],
+            await rig.NamesAsync(Everything with { Protocol = (int)DnsTransportProtocol.Tcp })
+        );
+
+        // The counts leave the filter's own result out, and take the other filters.
+        Dictionary<QueryResult, long> counts = await rig.History.CountsAsync(
+            Everything with { Result = QueryResult.Blocked },
+            TestContext.Current.CancellationToken
+        );
+        Assert.Equal(2, counts[QueryResult.Dropped]);
+        Assert.Equal(1, counts[QueryResult.Resolved]);
+        Assert.Equal(1, counts[QueryResult.Blocked]);
+        Dictionary<QueryResult, long> answered = await rig.History.CountsAsync(
+            Everything with { Rcode = (int)DnsResponseCode.NoError },
+            TestContext.Current.CancellationToken
+        );
+        Assert.False(answered.ContainsKey(QueryResult.Dropped));
+
+        // The buckets count every drop, listed or not, and no response code for any of them.
+        StatSeries series = await rig.History.StatsAsync(
+            Noon,
+            Noon.AddHours(1),
+            TimeSpan.FromHours(1),
+            null,
+            TestContext.Current.CancellationToken
+        );
+        Assert.Equal(new StatCounts(0, 0, 1, 1, 3, 2, 0, 0, 0), series.Totals);
+
+        Assert.Equal(
+            [QueryResult.Resolved, QueryResult.Dropped, QueryResult.Blocked, QueryResult.Dropped],
+            logged.Select(static row => (QueryResult)row.Result)
+        );
     }
 
     [Fact]
@@ -358,6 +443,7 @@ public sealed class QueryHistoryTests
         );
 
         rig.Record(Query(Noon, ClientA, "quiet.test", DnsServerResponseType.Recursive));
+        rig.Record(Dropped(Noon, ClientA, "quiet.test"));
 
         Assert.Empty(await rig.NamesAsync(Everything));
         StatSeries series = await rig.History.StatsAsync(
@@ -367,7 +453,8 @@ public sealed class QueryHistoryTests
             null,
             TestContext.Current.CancellationToken
         );
-        Assert.Equal(1, series.Totals.Queries);
+        Assert.Equal(2, series.Totals.Queries);
+        Assert.Equal(1, series.Totals.Dropped);
     }
 
     [Fact]
@@ -493,7 +580,7 @@ public sealed class QueryHistoryTests
 
     private static string Describe(QueryRow row) =>
         row.Name + " " + (QueryResult)row.Result + " dev=" + row.DeviceId + " client=" + row.Client + " "
-        + (DnsResourceRecordType)row.Type + " " + (DnsResponseCode)row.Rcode + " " + (DnsTransportProtocol)row.Protocol
+        + (DnsResourceRecordType)row.Type + " " + (DnsResponseCode?)row.Rcode + " " + (DnsTransportProtocol)row.Protocol
         + " by=" + (BlockedBy?)row.BlockedSource + "/" + row.BlockedListId + "/" + row.BlockedRuleId
         + (row.BlockedRule is null ? "" : " " + row.BlockedRule);
 
@@ -533,16 +620,33 @@ public sealed class QueryHistoryTests
         );
     }
 
-    private static AnsweredQuery Dropped(DateTime at, string client) =>
-        new(
+    /// <summary>
+    /// A query the server sent no answer to, after holding it 7 ms. With no name it was dropped before its question
+    /// was read, as the rate limit drops one.
+    /// </summary>
+    internal static AnsweredQuery Dropped(
+        DateTime at,
+        string client,
+        string? name = null,
+        DnsResourceRecordType type = DnsResourceRecordType.A,
+        DnsTransportProtocol protocol = DnsTransportProtocol.Udp
+    )
+    {
+        DnsDatagram? request = name is null
+            ? null
+            : new DnsDatagram(1, false, DnsOpcode.StandardQuery, false, false, true, false, false, false,
+                DnsResponseCode.NoError, [new DnsQuestionRecord(name, type, DnsClass.IN)]);
+
+        return new AnsweredQuery(
             at,
-            null,
+            request,
             new IPEndPoint(IPAddress.Parse(client), 5353),
-            DnsTransportProtocol.Udp,
+            protocol,
             null,
             DnsServerResponseType.Dropped,
-            TimeSpan.Zero
+            name is null ? TimeSpan.Zero : TimeSpan.FromMilliseconds(7)
         );
+    }
 
     /// <summary>A query history on a folder of its own, where two addresses are known devices.</summary>
     private sealed class Rig : IAsyncDisposable

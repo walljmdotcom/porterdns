@@ -1756,7 +1756,7 @@ namespace DnsServerCore.Dns
                     response = await ProcessRequestAsync(request, remoteEP, protocol, recursionAllowed);
                     if (response is null)
                     {
-                        _statsManager.QueueUpdate(null, remoteEP, protocol, null, false);
+                        _statsManager.QueueUpdate(request, remoteEP, protocol, null, false);
                         return; //drop request
                     }
                 }
@@ -2057,7 +2057,7 @@ namespace DnsServerCore.Dns
                 {
                     await stream.DisposeAsync();
 
-                    _statsManager.QueueUpdate(null, remoteEP, protocol, null, false);
+                    _statsManager.QueueUpdate(request, remoteEP, protocol, null, false);
                     return; //drop request
                 }
 
@@ -2224,7 +2224,7 @@ namespace DnsServerCore.Dns
                 DnsDatagram response = await ProcessRequestAsync(request, remoteEP, DnsTransportProtocol.Quic, IsRecursionAllowed(remoteEP.Address));
                 if (response is null)
                 {
-                    _statsManager.QueueUpdate(null, remoteEP, DnsTransportProtocol.Quic, null, false);
+                    _statsManager.QueueUpdate(request, remoteEP, DnsTransportProtocol.Quic, null, false);
                     return; //drop request
                 }
 
@@ -2424,7 +2424,7 @@ namespace DnsServerCore.Dns
                     //drop request
                     context.Connection.RequestClose();
 
-                    _statsManager.QueueUpdate(null, remoteEP, DnsTransportProtocol.Https, null, false);
+                    _statsManager.QueueUpdate(dnsRequest, remoteEP, DnsTransportProtocol.Https, null, false);
                     return;
                 }
 

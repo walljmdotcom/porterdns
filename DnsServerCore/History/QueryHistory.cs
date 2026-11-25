@@ -30,6 +30,9 @@ internal enum QueryResult
     Resolved = 1,
     Cached = 2,
     Blocked = 3,
+
+    /// <summary>The server sent no answer.</summary>
+    Dropped = 4,
 }
 
 /// <summary>What blocked a query, as the queries table numbers it.</summary>
@@ -116,7 +119,7 @@ internal sealed record BlockedDomainTotals(
 );
 
 /// <summary>
-/// The query log and the statistics the web UI charts, in history.db. Each answered query becomes a row, and every
+/// The query log and the statistics the web UI charts, in history.db. Each finished query becomes a row, and every
 /// query is counted in a bucket for its 15 minutes and device. The DNS server's statistics thread reports queries
 /// here, memory holds them for a moment, and a timer writes them in one transaction, so no query waits on the disk.
 /// </summary>
@@ -238,9 +241,8 @@ internal sealed class QueryHistory : IAsyncDisposable
     }
 
     /// <summary>
-    /// Counts a finished query and, when queries are logged and it got an answer, queues its row. Called on the
-    /// statistics thread, one query at a time. A dropped query is counted and never listed, so a flood of them
-    /// can't fill the log.
+    /// Counts a finished query and, when queries are logged and its question was read, queues its row. A query the
+    /// server sent no answer to is listed as dropped. Called on the statistics thread, one query at a time.
     /// </summary>
     public void Record(AnsweredQuery query)
     {
@@ -248,11 +250,11 @@ internal sealed class QueryHistory : IAsyncDisposable
         IPAddress address = query.RemoteEP.Address;
         string? deviceId = options.HideAddresses ? null : _deviceOf(address);
         DnsDatagram? response = query.Response;
-        QueryResult result = ResultOf(query.ResponseType);
+        QueryResult result = response is null ? QueryResult.Dropped : ResultOf(query.ResponseType);
         long start = BucketStart(new DateTimeOffset(DateTime.SpecifyKind(query.At, DateTimeKind.Utc)));
 
         PendingQuery? pending = null;
-        if (options.LogQueries && (response is not null) && (query.Request is { Question.Count: > 0 } request))
+        if (options.LogQueries && (query.Request is { Question.Count: > 0 } request))
             pending = Describe(query, request, response, result, deviceId, options.HideAddresses ? address : null);
 
         lock (_gate)
@@ -264,7 +266,7 @@ internal sealed class QueryHistory : IAsyncDisposable
                 _counters.Add(key, counter);
             }
 
-            counter.Add(response is null ? null : result, response?.RCODE);
+            counter.Add(result, response?.RCODE);
 
             if (pending is not null)
             {
@@ -809,10 +811,11 @@ internal sealed class QueryHistory : IAsyncDisposable
             _ => QueryResult.Resolved,
         };
 
+    /// <param name="response">Null for a dropped query.</param>
     private PendingQuery Describe(
         AnsweredQuery query,
         DnsDatagram request,
-        DnsDatagram response,
+        DnsDatagram? response,
         QueryResult result,
         string? deviceId,
         IPAddress? hidden
@@ -845,15 +848,15 @@ internal sealed class QueryHistory : IAsyncDisposable
             question.Name.ToLowerInvariant(),
             (long)question.Type,
             (long)result,
-            (long)response.RCODE,
+            (long?)response?.RCODE,
             (long)query.Protocol,
             (long)query.Elapsed.TotalMicroseconds,
-            AnswerJson(response),
+            response is null ? null : AnswerJson(response),
             (long?)source,
             verdict.ListId,
             verdict.RuleId,
             verdict.Rule,
-            result == QueryResult.Resolved ? response.Metadata?.NameServer?.ToString() : null
+            result == QueryResult.Resolved ? response?.Metadata?.NameServer?.ToString() : null
         );
 
         return new PendingQuery(row, hidden is null ? null : Hash(hidden));
@@ -967,12 +970,12 @@ internal sealed class QueryHistory : IAsyncDisposable
         public StatCounts Counts =>
             new(_local, _cached, _resolved, _blocked, _dropped, _noError, _nxDomain, _serverFailure, _refused);
 
-        /// <param name="result">Null for a query that got no answer.</param>
-        public void Add(QueryResult? result, DnsResponseCode? rcode)
+        /// <param name="rcode">Null for a dropped query.</param>
+        public void Add(QueryResult result, DnsResponseCode? rcode)
         {
             switch (result)
             {
-                case null:
+                case QueryResult.Dropped:
                     _dropped++;
                     return;
 
