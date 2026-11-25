@@ -14,6 +14,7 @@ namespace DnsServerCore.Api;
 /// <param name="UpstreamVersion">The Technitium release Porter forked from.</param>
 /// <param name="SecurityCheckedThrough">The upstream release whose security fixes have all been reviewed.</param>
 /// <param name="Container">Whether the server runs in a .NET container image.</param>
+/// <param name="Today">The server's date (<see cref="ServerDay"/>), which every count of today follows.</param>
 internal sealed record SystemResponse(
     string ServerName,
     string Version,
@@ -25,7 +26,8 @@ internal sealed record SystemResponse(
     string Architecture,
     bool Container,
     DateTime StartedAt,
-    string ConfigFolder
+    string ConfigFolder,
+    DateOnly Today
 );
 
 /// <summary>/api/v1/system: what is running, for the rail and About. Any caller may read it.</summary>
@@ -53,7 +55,8 @@ internal static class SystemEndpoints
                 StringComparison.OrdinalIgnoreCase
             ),
             host.StartedAt,
-            host.ConfigFolder
+            host.ConfigFolder,
+            ServerDay.Today(host.Clock)
         );
 
     private static string OsName()

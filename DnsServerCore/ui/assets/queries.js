@@ -427,13 +427,11 @@ function draw(v) {
     if (opened) countSeen(v, opened);
 }
 
-/** Fills in how often the open query's name was asked for today, and by how many devices. */
+/** Fills in how often the open query's name was asked for today, the server's day, and by how many devices. */
 async function countSeen(v, query) {
     if (!holds(v.me, "dashboard", "view")) return;
-    const midnight = new Date();
-    midnight.setHours(0, 0, 0, 0);
     try {
-        const seen = await api.get(`/stats/domains/${encodeURIComponent(query.name || ".")}?from=${encodeURIComponent(midnight.toISOString())}`);
+        const seen = await api.get(`/stats/domains/${encodeURIComponent(query.name || ".")}?days=1`);
         const cell = v.root.querySelector(`[data-seen="${query.id}"]`);
         if (cell === null) return;
         const times = `${seen.queries.toLocaleString()} ${seen.queries === 1 ? "time" : "times"} today`;

@@ -409,7 +409,8 @@ const logView = {
     },
 
     async load() {
-        return { files: (await api.get("/logs")).items };
+        const [logs, system] = await Promise.all([api.get("/logs"), api.get("/system")]);
+        return { files: logs.items, today: system.today };
     },
 
     async draw(v, route, gen) {
@@ -422,7 +423,7 @@ const logView = {
         if (document.activeElement !== filter && filter.value !== q) filter.value = q;
 
         v.root.querySelector("#log-days").innerHTML = files.length
-            ? files.map(f => `<a href="${esc(tabUrl("log", f.date, { q }))}"${f.date === date ? ` aria-current="true"` : ""}>${esc(dayLabel(f.date))}<span>${esc(formatSize(f.sizeBytes))}</span></a>`).join("")
+            ? files.map(f => `<a href="${esc(tabUrl("log", f.date, { q }))}"${f.date === date ? ` aria-current="true"` : ""}>${esc(dayLabel(f.date, v.data.today))}<span>${esc(formatSize(f.sizeBytes))}</span></a>`).join("")
             : `<p class="muted">No files.</p>`;
 
         const content = v.root.querySelector("#system-content");
@@ -456,7 +457,7 @@ const logView = {
         if (gen !== v.gen) return;
 
         if (page.items.length === 0) {
-            content.innerHTML = `<div class="empty"><strong>${q ? "No lines match" : "This log is empty"}</strong>${q ? `Nothing in ${esc(dayLabel(date))}'s log holds “${esc(q)}”.` : ""}</div>`;
+            content.innerHTML = `<div class="empty"><strong>${q ? "No lines match" : "This log is empty"}</strong>${q ? `Nothing in ${esc(dayLabel(date, v.data.today))}'s log holds “${esc(q)}”.` : ""}</div>`;
         } else {
             content.innerHTML = `<pre class="log-body" tabindex="0" aria-label="Log lines">${page.items.map(lineHtml).join("\n")}</pre>`;
         }
@@ -477,13 +478,12 @@ function lineHtml(entry) {
     return `<span class="t">${esc(time.padEnd(8))}</span> ${esc(entry.text)}`;
 }
 
-function dayLabel(date) {
-    const today = new Date();
-    const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-    if (date === iso) return "Today";
+/** A log file's date, called Today when it is the server's date, `today`. */
+function dayLabel(date, today) {
+    if (date === today) return "Today";
     const parsed = new Date(date + "T12:00:00");
     if (Number.isNaN(parsed.getTime())) return date;
-    return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: parsed.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+    return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: date.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric" });
 }
 
 function formatSize(bytes) {
@@ -495,15 +495,16 @@ function formatSize(bytes) {
 async function deleteLog(v) {
     const date = v.date;
     if (!date) return;
+    const label = dayLabel(date, v.data.today);
     const confirmed = await confirmDialog({
-        title: `Delete the log for ${dayLabel(date)}?`,
+        title: `Delete the log for ${label}?`,
         text: "The file is deleted from the server. Download it first to keep a copy.",
         confirmLabel: "Delete log",
     });
     if (!confirmed) return;
     try {
         await api.delete(`/logs/${encodeURIComponent(date)}`);
-        toast(`Deleted the log for ${dayLabel(date)}.`);
+        toast(`Deleted the log for ${label}.`);
     } catch (error) {
         fail(error);
     }

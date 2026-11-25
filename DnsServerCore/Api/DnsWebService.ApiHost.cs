@@ -28,6 +28,14 @@ public sealed partial class DnsWebService : IApiHost
     /// </summary>
     internal IDhcpNetwork? DhcpNetwork { get; set; }
 
+    /// <summary>
+    /// The clock whose time zone sets the server's day, for every count of today. Tests replace it before the
+    /// service starts to pick the zone.
+    /// </summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
+    TimeProvider IApiHost.Clock => Clock;
+
     DhcpServer IApiHost.Dhcp => _dhcpServer;
 
     AuthManager IApiHost.AuthManager => _authManager;

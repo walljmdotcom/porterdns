@@ -14,7 +14,15 @@ using Microsoft.AspNetCore.Routing;
 
 namespace DnsServerCore.Api;
 
-internal sealed record StatsBucketResponse(DateTime Start, long Local, long Cached, long Resolved, long Blocked);
+/// <param name="Date">The server's date a day bucket covers; null for the shorter buckets.</param>
+internal sealed record StatsBucketResponse(
+    DateTime Start,
+    DateOnly? Date,
+    long Local,
+    long Cached,
+    long Resolved,
+    long Blocked
+);
 
 /// <param name="Queries">Every query, the dropped ones included.</param>
 /// <param name="Devices">Known devices that asked anything.</param>
@@ -32,8 +40,12 @@ internal sealed record StatsRcodesResponse(long NoError, long NxDomain, long Ser
 
 internal sealed record StatsPreviousResponse(StatsTotalsResponse Totals, StatsRcodesResponse Rcodes);
 
+/// <param name="From">The start of the span counted, as given or as <c>days</c> worked it out.</param>
+/// <param name="To">The end of the span counted.</param>
 /// <param name="Previous">The equal span just before <c>from</c>.</param>
 internal sealed record StatsResponse(
+    DateTime From,
+    DateTime To,
     IReadOnlyList<StatsBucketResponse> Buckets,
     StatsTotalsResponse Totals,
     StatsRcodesResponse Rcodes,
@@ -57,7 +69,7 @@ internal sealed record StatsDomainResponse(long Queries, long Devices, long Bloc
 /// <summary>
 /// /api/v1/stats: the counts behind the charts, the names and devices that lead them, and one name's totals. The
 /// counts come from the 15-minute buckets, and the names from the query rows, so names go back only as far as query
-/// history is kept.
+/// history is kept. Day buckets, and the span <c>days</c> names, follow the server's day (<see cref="ServerDay"/>).
 /// </summary>
 internal sealed class StatsEndpoints
 {
@@ -92,8 +104,11 @@ internal sealed class StatsEndpoints
 
     private async Task<IResult> GetAsync(HttpRequest request, CancellationToken cancellationToken)
     {
-        (DateTimeOffset from, DateTimeOffset to) = Range(request.Query);
+        (DateTimeOffset from, DateTimeOffset to, int? days) = Range(request.Query, _host.Clock);
         TimeSpan range = to - from;
+
+        // A span of whole days is measured in days, so a daylight-saving change in it doesn't push it past a limit.
+        TimeSpan length = days is int count ? TimeSpan.FromDays(count) : range;
 
         (string Name, TimeSpan Span, TimeSpan MaxRange) bucket;
         if (ApiQuery.Single(request.Query, "bucket") is string bucketText)
@@ -107,10 +122,10 @@ internal sealed class StatsEndpoints
         else
         {
             // The smallest bucket the span allows.
-            bucket = Array.Find(Buckets, entry => range <= entry.MaxRange);
+            bucket = Array.Find(Buckets, entry => length <= entry.MaxRange);
         }
 
-        if ((bucket.Name is null) || (range > bucket.MaxRange))
+        if ((bucket.Name is null) || (length > bucket.MaxRange))
         {
             return ApiProblem.BadRequest(
                 "That span is too long: 15m buckets cover up to 7 days, 1h up to 90 days, and 1d up to "
@@ -120,15 +135,22 @@ internal sealed class StatsEndpoints
 
         string? device = ApiQuery.Single(request.Query, "device");
         QueryHistory history = _host.History;
-        StatSeries series = await history.StatsAsync(from, to, bucket.Span, device, cancellationToken);
+        TimeZoneInfo zone = _host.Clock.LocalTimeZone;
+        bool byDay = bucket.Name == "1d";
+        StatSeries series = byDay
+            ? await history.StatsAsync(from, to, ServerDay.Starts(from, to, zone), device, cancellationToken)
+            : await history.StatsAsync(from, to, bucket.Span, device, cancellationToken);
         StatSeries previous = await history.StatsAsync(from - range, from, range, device, cancellationToken);
 
         return ApiJson.Ok(
             new StatsResponse(
+                from.UtcDateTime,
+                to.UtcDateTime,
                 [
                     .. series.Buckets.Select(
-                        static b => new StatsBucketResponse(
+                        b => new StatsBucketResponse(
                             b.Start.UtcDateTime,
+                            byDay ? ServerDay.DateOf(b.Start, zone) : null,
                             b.Counts.Local,
                             b.Counts.Cached,
                             b.Counts.Resolved,
@@ -145,7 +167,7 @@ internal sealed class StatsEndpoints
 
     private async Task<IResult> TopAsync(HttpRequest request, CancellationToken cancellationToken)
     {
-        (DateTimeOffset from, DateTimeOffset to) = Range(request.Query);
+        (DateTimeOffset from, DateTimeOffset to, _) = Range(request.Query, _host.Clock);
         string? device = ApiQuery.Single(request.Query, "device");
 
         int limit = DefaultTop;
@@ -217,7 +239,7 @@ internal sealed class StatsEndpoints
         if (!ApiDomainName.TryNormalize(name, out string domain))
             return ApiProblem.BadRequest("That isn't a domain name.");
 
-        (DateTimeOffset from, DateTimeOffset to) = Range(request.Query);
+        (DateTimeOffset from, DateTimeOffset to, _) = Range(request.Query, _host.Clock);
         (long queries, long clients, long blocked) = await _host.History.DomainAsync(
             domain,
             from,
@@ -241,15 +263,36 @@ internal sealed class StatsEndpoints
         return TypedResults.NoContent();
     }
 
-    /// <summary><c>from</c> and <c>to</c>, which default to the last 24 hours ending now.</summary>
-    private static (DateTimeOffset From, DateTimeOffset To) Range(IQueryCollection query)
+    /// <summary>
+    /// The span asked for: <c>days</c>, the server's last that many days with today the last, or <c>from</c> and
+    /// <c>to</c>, which default to the last 24 hours ending now. <c>Days</c> is null unless <c>days</c> was given.
+    /// </summary>
+    private static (DateTimeOffset From, DateTimeOffset To, int? Days) Range(IQueryCollection query, TimeProvider clock)
     {
-        DateTimeOffset to = QueryFilters.Time(query, "to") ?? DateTimeOffset.UtcNow;
+        if (ApiQuery.Single(query, "days") is string daysText)
+        {
+            if (query.ContainsKey("from") || query.ContainsKey("to"))
+                throw new ApiProblemException(ApiProblem.BadRequest("days can't be given with from or to."));
+
+            if (!int.TryParse(daysText, NumberStyles.None, CultureInfo.InvariantCulture, out int days)
+                || (days < 1) || (days > QueryHistory.MaxDays))
+            {
+                throw new ApiProblemException(
+                    ApiProblem.BadRequest("days must be a whole number from 1 to " + QueryHistory.MaxDays + ".")
+                );
+            }
+
+            (DateTimeOffset start, DateTimeOffset end) =
+                ServerDay.LastDays(days, clock.GetUtcNow(), clock.LocalTimeZone);
+            return (start, end, days);
+        }
+
+        DateTimeOffset to = QueryFilters.Time(query, "to") ?? clock.GetUtcNow();
         DateTimeOffset from = QueryFilters.Time(query, "from") ?? to.AddDays(-1);
         if (from >= to)
             throw new ApiProblemException(ApiProblem.BadRequest("from must be before to."));
 
-        return (from, to);
+        return (from, to, null);
     }
 
     private static StatsTotalsResponse Totals(StatSeries series)

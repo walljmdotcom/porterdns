@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -300,6 +301,50 @@ public sealed class BlockingManagerTests
         await Assert.ThrowsAsync<BlockingChangeException>(() => rig.Manager.PauseDeviceAsync("nobody", 5));
     }
 
+    public static TheoryData<string, int, bool> HitDays { get; } = new()
+    {
+        // A minute before and after the server's midnight.
+        { "2026-01-15T04:59:00Z", 2, true },
+        // UTC's midnight is evening on the server, the same day.
+        { "2026-01-15T23:59:00Z", 2, false },
+        // The 25-hour day the clocks go back: 24 hours after its midnight it is still that day.
+        { "2026-11-01T04:01:00Z", 24 * 60, false },
+        { "2026-11-01T04:01:00Z", 25 * 60, true },
+        // The 23-hour day the clocks go forward ends 23 hours after its midnight.
+        { "2026-03-08T05:01:00Z", 22 * 60, false },
+        { "2026-03-08T05:01:00Z", 23 * 60, true },
+    };
+
+    /// <summary>
+    /// A list's and a rule's hits today start again at the server's midnight, and only then, however long the day.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(HitDays))]
+    public async Task HitsToday_StartAgainAtTheServersMidnight(string startText, int minutesLater, bool newDay)
+    {
+        DateTime start = DateTime.Parse(startText, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
+        await using Rig rig = await Rig.OpenAsync(new ManualTime(start, TestZones.Eastern));
+        rig.Web[Ads] = "tracker.example\n";
+        BlockingListView list = await rig.Manager.AddListAsync(Ads, "Ads", BlockingAction.Block);
+        await rig.Manager.IdleAsync();
+        Assert.Null(await rig.Manager.RefreshListAsync(list.Id, Rig.Token));
+        await rig.Manager.AddRuleAsync(BlockingAction.Block, BlockingRuleKind.Domain, "ads.example", null, null, null);
+
+        Assert.True(rig.Manager.Decide("tracker.example", Laptop).Blocked);
+        Assert.True(rig.Manager.Decide("ads.example", Laptop).Blocked);
+        Assert.Equal(1, rig.Manager.Lists().Single(l => l.Id == list.Id).HitsToday);
+        Assert.Equal(1, rig.Manager.Rules().Single().HitsToday);
+
+        rig.Time.Advance(TimeSpan.FromMinutes(minutesLater));
+
+        long expected = newDay ? 0 : 1;
+        Assert.Equal(expected, rig.Manager.Lists().Single(l => l.Id == list.Id).HitsToday);
+        Assert.Equal(expected, rig.Manager.Rules().Single().HitsToday);
+
+        Assert.True(rig.Manager.Decide("tracker.example", Laptop).Blocked);
+        Assert.Equal(expected + 1, rig.Manager.Lists().Single(l => l.Id == list.Id).HitsToday);
+    }
+
     /// <summary>Blocking over porter.db in a throwaway folder, with two known devices and a web of list files.
     /// </summary>
     private sealed class Rig : IAsyncDisposable
@@ -309,9 +354,10 @@ public sealed class BlockingManagerTests
         private DataStore? _data;
         private BlockingManager? _manager;
 
-        private Rig()
+        private Rig(ManualTime time)
         {
             _log = new LogManager(false, _folder.Path);
+            Time = time;
         }
 
         public static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -319,13 +365,14 @@ public sealed class BlockingManagerTests
         /// <summary>What each URL serves. A URL not here answers 404.</summary>
         public ConcurrentDictionary<string, string> Web { get; } = new();
 
-        public ManualTime Time { get; } = new(ManualTime.WholeMillisecondNow());
+        public ManualTime Time { get; }
 
         public BlockingManager Manager => _manager ?? throw new InvalidOperationException("The rig isn't open.");
 
-        public static async Task<Rig> OpenAsync()
+        /// <param name="time">Blocking's clock; now, in the host's zone, when null.</param>
+        public static async Task<Rig> OpenAsync(ManualTime? time = null)
         {
-            Rig rig = new();
+            Rig rig = new(time ?? new ManualTime(ManualTime.WholeMillisecondNow()));
             rig._data = await DataStore.OpenAsync(rig._folder.Path, Token);
             await AuthStore.ExecuteAsync(
                 rig._folder.Path,

@@ -253,6 +253,41 @@ public sealed class QueryHistoryTests
     }
 
     /// <summary>
+    /// Day buckets are the server's days: a query a minute either side of its midnight lands in the day it was asked
+    /// in, and the 23-hour day the clocks go forward holds everything from its midnight to the next.
+    /// </summary>
+    [Fact]
+    public async Task DayBuckets_SplitAtTheServersMidnight_AcrossADaylightSavingChange()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        TimeZoneInfo zone = TestZones.Eastern;
+        DateTime springForward = new(2026, 3, 8, 5, 0, 0, DateTimeKind.Utc);
+        DateTime nextMidnight = new(2026, 3, 9, 4, 0, 0, DateTimeKind.Utc);
+        const DnsServerResponseType resolved = DnsServerResponseType.Recursive;
+
+        rig.Record(Query(springForward.AddMinutes(-1), ClientA, "before.test", resolved));
+        rig.Record(Query(springForward.AddMinutes(1), ClientA, "after.test", resolved));
+        rig.Record(Query(nextMidnight.AddMinutes(-1), ClientA, "late.test", resolved));
+        rig.Record(Query(nextMidnight.AddMinutes(1), ClientA, "next.test", resolved));
+
+        (DateTimeOffset from, DateTimeOffset to) =
+            ServerDay.LastDays(3, new DateTimeOffset(nextMidnight.AddHours(12)), zone);
+        StatSeries days = await rig.History.StatsAsync(
+            from,
+            to,
+            ServerDay.Starts(from, to, zone),
+            null,
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Equal(
+            [new DateTimeOffset(springForward.AddDays(-1)), new DateTimeOffset(springForward), new(nextMidnight)],
+            days.Buckets.Select(static bucket => bucket.Start)
+        );
+        Assert.Equal([1, 2, 1], days.Buckets.Select(static bucket => bucket.Counts.Queries));
+    }
+
+    /// <summary>
     /// A query the server read and sent no answer to is listed as dropped, with no response code, answer, or
     /// forwarder, and the answered queries beside it are listed as before. Every way of reading the list picks it out
     /// or leaves it out by result, the response code filter never matches it, and it is counted and heard.

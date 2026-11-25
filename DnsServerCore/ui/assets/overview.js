@@ -13,13 +13,13 @@ const MINUTE = 60000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-/** Each range, its span, the bucket it is charted in, and what to call it. */
+/** Each range, its span or the server's days it covers, the bucket it is charted in, and what to call it. */
 const RANGES = {
     "1h": { span: HOUR, bucket: "15m", step: 15 * MINUTE, title: "Last hour" },
     "24h": { span: DAY, bucket: "15m", step: 15 * MINUTE, title: "Last 24 hours" },
     "7d": { span: 7 * DAY, bucket: "1h", step: HOUR, title: "Last 7 days" },
-    "30d": { span: 30 * DAY, bucket: "1d", step: DAY, title: "Last 30 days" },
-    "1y": { span: 365 * DAY, bucket: "1d", step: DAY, title: "Last year" },
+    "30d": { days: 30, bucket: "1d", step: DAY, title: "Last 30 days" },
+    "1y": { days: 365, bucket: "1d", step: DAY, title: "Last year" },
 };
 
 const SERIES = ["local", "cached", "resolved", "blocked"];
@@ -52,20 +52,15 @@ function rangeOf() {
 }
 
 /**
- * The span to chart: it ends at the next bucket boundary after now, so the newest bucket is the one still filling.
- * A day's buckets start at this browser's midnight.
+ * The span to chart, as /stats parameters. Hours end at the next bucket boundary after now, so the newest bucket is
+ * the one still filling. Days are the server's days with today the last, since only the server knows where its
+ * midnights fall.
  */
 function spanOf(range) {
-    const { span, step } = RANGES[range];
-    let to;
-    if (step === DAY) {
-        const midnight = new Date();
-        midnight.setHours(24, 0, 0, 0);
-        to = midnight.getTime();
-    } else {
-        to = Math.ceil(Date.now() / step) * step;
-    }
-    return { from: new Date(to - span), to: new Date(to) };
+    const { span, step, days } = RANGES[range];
+    if (days) return `days=${days}`;
+    const to = Math.ceil(Date.now() / step) * step;
+    return `from=${encodeURIComponent(new Date(to - span).toISOString())}&to=${encodeURIComponent(new Date(to).toISOString())}`;
 }
 
 /** Draws the page for the URL. Called on every change of URL while the page is showing. */
@@ -173,12 +168,10 @@ function skeleton(v) {
 async function load(v, quiet) {
     const gen = ++v.gen;
     const range = v.range;
-    const { from, to } = spanOf(range);
-    const span = `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`;
 
     let stats;
     try {
-        stats = await api.get(`/stats?bucket=${RANGES[range].bucket}&${span}`);
+        stats = await api.get(`/stats?bucket=${RANGES[range].bucket}&${spanOf(range)}`);
     } catch (error) {
         if (!(error instanceof ApiError)) throw error;
         if (gen !== v.gen || quiet) return;
@@ -187,12 +180,14 @@ async function load(v, quiet) {
         return;
     }
     if (gen !== v.gen) return;
-    v.data = { stats, from, to };
+    v.data = { stats };
     drawSummary(v);
     drawDoor(v);
     drawTable(v);
     drawHealth(v);
 
+    // The lists cover the span the counts did, which the server worked out for a range of days.
+    const span = `from=${encodeURIComponent(stats.from)}&to=${encodeURIComponent(stats.to)}`;
     const lists = await Promise.allSettled([
         api.get(`/stats/top?kind=blockedDomains&limit=${TOP}&${span}`),
         api.get(`/stats/top?kind=devices&limit=${TOP}&${span}`),
@@ -217,9 +212,12 @@ function drawSummary(v) {
         </div>`).join("");
 }
 
-function bucketLabel(v, start) {
+/** A bucket's name: a day bucket by the server's date it covers, a shorter one by its start in this browser. */
+function bucketLabel(v, bucket) {
     const step = RANGES[v.range].step;
-    if (step === DAY) return start.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    // Read as this browser's noon on that date, so formatting it shows the same date.
+    if (step === DAY) return new Date(bucket.date + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const start = new Date(bucket.start);
     const time = start.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
     return step === HOUR ? start.toLocaleDateString(undefined, { weekday: "short" }) + " " + time : time;
 }
@@ -270,7 +268,7 @@ function drawDoor(v) {
         if (down > 0) bars += `<rect class="bar blocked" x="${x.toFixed(2)}" y="${(base + 1).toFixed(2)}" width="${bar.toFixed(2)}" height="${down.toFixed(2)}"/>`;
         hits += `<rect class="hit" data-i="${i}" x="${(padLeft + i * slot).toFixed(2)}" y="${padTop}" width="${slot.toFixed(2)}" height="${plot}"/>`;
         if (i % everyNth === 0) {
-            ticks += `<text class="axis-label" x="${(x + bar / 2).toFixed(2)}" y="${height - 6}" text-anchor="middle">${esc(bucketLabel(v, new Date(bucket.start)))}</text>`;
+            ticks += `<text class="axis-label" x="${(x + bar / 2).toFixed(2)}" y="${height - 6}" text-anchor="middle">${esc(bucketLabel(v, bucket))}</text>`;
         }
     });
 
@@ -289,13 +287,15 @@ function drawDoor(v) {
         </svg>`;
 
     const tip = v.root.querySelector("#ov-tip");
-    const stepMs = RANGES[v.range].step;
     for (const hit of host.querySelectorAll(".hit")) {
-        const bucket = buckets[Number(hit.dataset.i)];
+        const i = Number(hit.dataset.i);
+        const bucket = buckets[i];
+        // A bucket runs to the next one's start, since a server day can be 23 or 25 hours.
+        const end = i + 1 < buckets.length ? buckets[i + 1].start : v.data.stats.to;
         hit.addEventListener("pointerenter", () => {
             const total = SERIES.reduce((sum, key) => sum + bucket[key], 0);
             tip.innerHTML = `
-                <div class="when">${esc(bucketLabel(v, new Date(bucket.start)))}</div>
+                <div class="when">${esc(bucketLabel(v, bucket))}</div>
                 ${["resolved", "cached", "local"].map(key => `<div class="row"><span class="swatch ${key}"></span>${NAMES[key]}<b>${fmt(bucket[key])}</b></div>`).join("")}
                 <div class="row split"><span class="swatch blocked"></span>Blocked<b>${fmt(bucket.blocked)} (${pct(bucket.blocked, total)})</b></div>`;
             tip.hidden = false;
@@ -309,9 +309,7 @@ function drawDoor(v) {
         if (holds(v.me, "logs", "view")) {
             hit.classList.add("opens");
             hit.addEventListener("click", () => {
-                const from = new Date(bucket.start);
-                const to = new Date(from.getTime() + stepMs);
-                navigate(`/queries?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&live=off`);
+                navigate(`/queries?from=${encodeURIComponent(bucket.start)}&to=${encodeURIComponent(end)}&live=off`);
             });
         }
     }
@@ -322,7 +320,7 @@ function drawTable(v) {
     const rows = v.data.stats.buckets
         .filter(bucket => SERIES.some(key => bucket[key] > 0))
         .reverse()
-        .map(bucket => `<tr><th scope="row">${esc(bucketLabel(v, new Date(bucket.start)))}</th>${SERIES.map(key => `<td class="num">${fmt(bucket[key])}</td>`).join("")}</tr>`)
+        .map(bucket => `<tr><th scope="row">${esc(bucketLabel(v, bucket))}</th>${SERIES.map(key => `<td class="num">${fmt(bucket[key])}</td>`).join("")}</tr>`)
         .join("");
     v.root.querySelector("#ov-table").innerHTML = rows === ""
         ? `<div class="empty">Nothing was asked in this span.</div>`

@@ -50,7 +50,7 @@ internal sealed record DeviceLeaseResponse(string Scope, string Address, ApiLeas
 /// <param name="GroupId">The blocking group the device is in.</param>
 /// <param name="Online">Seen in the last 10 minutes.</param>
 /// <param name="PausedUntil">When the device's own pause of blocking ends; null when it has none.</param>
-/// <param name="QueriesToday">Queries since midnight, server time.</param>
+/// <param name="QueriesToday">Queries since the server's midnight (<see cref="ServerDay"/>).</param>
 /// <param name="BlockedToday">How many of those were blocked.</param>
 internal sealed record DeviceResponse(
     string Id,
@@ -256,12 +256,9 @@ internal sealed class DeviceEndpoints
         return ApiJson.Ok(Describe(device, vendors, DateTime.UtcNow, await TodayAsync()));
     }
 
-    /// <summary>Each device's queries since midnight, server time, as blocking counts its hits today.</summary>
-    private Task<Dictionary<string, DeviceTotals>> TodayAsync()
-    {
-        DateTimeOffset now = TimeProvider.System.GetLocalNow();
-        return _host.History.DeviceTotalsAsync(new DateTimeOffset(now.Date, now.Offset), CancellationToken.None);
-    }
+    /// <summary>Each device's queries since the server's midnight, as blocking counts its hits today.</summary>
+    private Task<Dictionary<string, DeviceTotals>> TodayAsync() =>
+        _host.History.DeviceTotalsAsync(ServerDay.TodayStart(_host.Clock), CancellationToken.None);
 
     private DeviceResponse Describe(
         DeviceView device,

@@ -34,7 +34,9 @@ internal sealed record BlockingGroupView(
 );
 
 /// <param name="Format">Of the last good download; <see cref="BlockListFormat.Domains"/> before the first.</param>
-/// <param name="HitsToday">Names this list decided since local midnight, or since the server started if later.</param>
+/// <param name="HitsToday">
+/// Names this list decided since the server's midnight (<see cref="ServerDay"/>), or since it started if later.
+/// </param>
 internal sealed record BlockingListView(
     long Id,
     string Name,
@@ -48,6 +50,7 @@ internal sealed record BlockingListView(
     string? LastError
 );
 
+/// <param name="HitsToday">Names this rule decided, counted as a list's are.</param>
 internal sealed record BlockingRuleView(
     long Id,
     BlockingAction Action,
@@ -960,7 +963,7 @@ internal sealed class BlockingManager : IAsyncDisposable
         }
     }
 
-    private DateOnly Today() => DateOnly.FromDateTime(_time.GetLocalNow().DateTime);
+    private DateOnly Today() => ServerDay.Today(_time);
 
     private void Count(ConcurrentDictionary<long, long> hits, long id)
     {

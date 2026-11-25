@@ -35,17 +35,23 @@ internal sealed class FakeArpSource : IArpSource
         Task.FromResult(_entries);
 }
 
-/// <summary>A clock a test moves by hand. Timers made from it never fire.</summary>
+/// <summary>
+/// A clock a test moves by hand, in the time zone the test gives or the host's. Timers made from it never fire.
+/// </summary>
 internal sealed class ManualTime : TimeProvider
 {
+    private readonly TimeZoneInfo _zone;
     private DateTimeOffset _now;
 
-    public ManualTime(DateTime start)
+    public ManualTime(DateTime start, TimeZoneInfo? zone = null)
     {
         _now = new DateTimeOffset(start, TimeSpan.Zero);
+        _zone = zone ?? TimeZoneInfo.Local;
     }
 
     public DateTime UtcNow => _now.UtcDateTime;
+
+    public override TimeZoneInfo LocalTimeZone => _zone;
 
     /// <summary>Now, cut to the millisecond, the precision porter.db keeps times at.</summary>
     public static DateTime WholeMillisecondNow()
@@ -71,6 +77,19 @@ internal sealed class ManualTime : TimeProvider
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
+}
+
+/// <summary>The real clock in a time zone the test picks, so the server's day doesn't depend on the host's zone.</summary>
+internal sealed class ZonedClock : TimeProvider
+{
+    private readonly TimeZoneInfo _zone;
+
+    public ZonedClock(TimeZoneInfo zone)
+    {
+        _zone = zone;
+    }
+
+    public override TimeZoneInfo LocalTimeZone => _zone;
 }
 
 /// <summary>Stands in for standards-oui.ieee.org. Answers each registry's address with what a test gives it.</summary>

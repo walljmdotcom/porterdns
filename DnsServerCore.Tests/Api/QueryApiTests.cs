@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -243,6 +244,122 @@ public sealed class QueryApiTests
         Assert.Equal(2, top.GetProperty("queries").GetInt64());
         Assert.Equal(1, top.GetProperty("blocked").GetInt64());
         Assert.Equal(["b.test"], Names(await ListAsync(web, "stats/top?kind=blockedDomains&device=" + deviceId)));
+    }
+
+    /// <summary>
+    /// A device's counts for today start at the server's midnight: a query a minute before it is yesterday's, and one
+    /// a minute after is today's, whatever UTC's date or the host's zone.
+    /// </summary>
+    [Fact]
+    public async Task ADevicesCountsToday_StartAtTheServersMidnight()
+    {
+        const string address = "192.168.50.21";
+        FakeArpSource arp = new();
+        ZonedClock clock = new(TestZones.Eastern);
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync(arp: arp, clock: clock);
+        string admin = await web.AdminSessionAsync();
+        arp.Set((address, "3c:22:fb:00:00:21"));
+        await ((IApiHost)web.WebService).Devices.PollAsync(TestContext.Current.CancellationToken);
+
+        DateTime midnight = ServerDay.TodayStart(clock).UtcDateTime;
+        QueryHistory history = History(web);
+        Record(history, midnight.AddMinutes(-1), address, "yesterday.test", DnsServerResponseType.Blocked);
+        Record(history, midnight.AddMinutes(-1), address, "yesterday.test", DnsServerResponseType.Recursive);
+        Record(history, midnight.AddMinutes(1), address, "today.test", DnsServerResponseType.Recursive);
+
+        string deviceId = (await ListAsync(web, "queries"))[0].GetProperty("device").GetProperty("id").GetString()
+            ?? "";
+        JsonElement device = (await web.V1Async(HttpMethod.Get, "devices/" + deviceId, session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(1, device.GetProperty("queriesToday").GetInt64());
+        Assert.Equal(0, device.GetProperty("blockedToday").GetInt64());
+    }
+
+    /// <summary>
+    /// <c>days</c> asks for the server's last days with today the last, and says the span it counted. Day buckets
+    /// are the server's days, dated, across the 23-hour day the clocks go forward. <c>/system</c> says the date.
+    /// </summary>
+    [Fact]
+    public async Task Stats_CountTheServersDays()
+    {
+        ZonedClock clock = new(TestZones.Eastern);
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync(clock: clock);
+        string admin = await web.AdminSessionAsync();
+        QueryHistory history = History(web);
+
+        DateOnly today = ServerDay.Today(clock);
+        DateTime midnight = ServerDay.TodayStart(clock).UtcDateTime;
+        DateTime tomorrow = ServerDay.StartOf(today.AddDays(1), TestZones.Eastern).UtcDateTime;
+        Record(history, midnight.AddMinutes(-1), "192.0.2.1", "yesterday.test", DnsServerResponseType.Recursive);
+        Record(history, midnight.AddMinutes(1), "192.0.2.1", "today.test", DnsServerResponseType.Recursive);
+
+        JsonElement system = (await web.V1Async(HttpMethod.Get, "system", session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(
+            today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            system.GetProperty("today").GetString()
+        );
+
+        JsonElement day = (await web.V1Async(HttpMethod.Get, "stats?days=1", session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(midnight, day.GetProperty("from").GetDateTime().ToUniversalTime());
+        Assert.Equal(tomorrow, day.GetProperty("to").GetDateTime().ToUniversalTime());
+        Assert.Equal(1, day.GetProperty("totals").GetProperty("queries").GetInt64());
+        Assert.Equal(1, day.GetProperty("previous").GetProperty("totals").GetProperty("queries").GetInt64());
+        Assert.Equal(JsonValueKind.Null, day.GetProperty("buckets")[0].GetProperty("date").ValueKind);
+
+        Assert.Equal(["today.test"], Names(await ListAsync(web, "stats/top?kind=domains&days=1")));
+        JsonElement seen = (await web.V1Async(HttpMethod.Get, "stats/domains/yesterday.test?days=1", session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(0, seen.GetProperty("queries").GetInt64());
+        JsonElement twoDays = (await web.V1Async(HttpMethod.Get, "stats/domains/yesterday.test?days=2", session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(1, twoDays.GetProperty("queries").GetInt64());
+
+        DateTime springForward = new(2026, 3, 8, 5, 0, 0, DateTimeKind.Utc);
+        DateTime nextMidnight = new(2026, 3, 9, 4, 0, 0, DateTimeKind.Utc);
+        Record(history, springForward.AddMinutes(-1), "192.0.2.1", "a.test", DnsServerResponseType.Recursive);
+        Record(history, springForward.AddMinutes(1), "192.0.2.1", "b.test", DnsServerResponseType.Recursive);
+        Record(history, nextMidnight.AddMinutes(-1), "192.0.2.1", "c.test", DnsServerResponseType.Recursive);
+        Record(history, nextMidnight.AddMinutes(1), "192.0.2.1", "d.test", DnsServerResponseType.Recursive);
+
+        string span = "from=" + Uri.EscapeDataString(ApiJson.FormatTimestamp(springForward.AddDays(-1)))
+            + "&to=" + Uri.EscapeDataString(ApiJson.FormatTimestamp(nextMidnight.AddDays(1)));
+        JsonElement days = (await web.V1Async(HttpMethod.Get, "stats?bucket=1d&" + span, session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        JsonElement[] buckets = [.. days.GetProperty("buckets").EnumerateArray()];
+        Assert.Equal(
+            [springForward.AddDays(-1), springForward, nextMidnight],
+            buckets.Select(static b => b.GetProperty("start").GetDateTime().ToUniversalTime())
+        );
+        Assert.Equal(
+            ["2026-03-07", "2026-03-08", "2026-03-09"],
+            buckets.Select(static b => b.GetProperty("date").GetString())
+        );
+        Assert.Equal(
+            [1L, 2L, 1L],
+            buckets.Select(static b => b.GetProperty("local").GetInt64() + b.GetProperty("resolved").GetInt64())
+        );
+
+        // Ten years of days is allowed, though daylight-saving changes may make it an hour more than 3650 * 24 hours.
+        (await web.V1Async(HttpMethod.Get, "stats?bucket=1d&days=3650", session: admin)).Expect(HttpStatusCode.OK);
+
+        string from = Uri.EscapeDataString(ApiJson.FormatTimestamp(midnight));
+        foreach (string bad in (string[])
+            [
+                "stats?days=0",
+                "stats?days=3651",
+                "stats?days=one",
+                "stats?days=-1",
+                "stats?days=1&days=2",
+                "stats?days=1&from=" + from,
+                "stats?days=1&to=" + from,
+                "stats/top?kind=domains&days=0",
+                "stats/domains/a.test?days=1&from=" + from,
+            ])
+        {
+            (await web.V1Async(HttpMethod.Get, bad, session: admin)).Expect(HttpStatusCode.BadRequest, "bad-request");
+        }
     }
 
     [Fact]

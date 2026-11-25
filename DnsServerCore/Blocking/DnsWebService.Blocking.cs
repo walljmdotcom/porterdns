@@ -37,7 +37,7 @@ public sealed partial class DnsWebService
             BlockListHttpHandler ?? CreateBlockListHttpHandler,
             // The device registry opens after DNS starts. Until then every client is unknown, and so in Everyone.
             address => _deviceRegistry?.IdOfAddress(address),
-            TimeProvider.System,
+            Clock,
             CancellationToken.None
         );
 

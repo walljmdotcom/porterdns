@@ -62,6 +62,9 @@ internal interface IApiHost
     /// <summary>When the server started, in UTC.</summary>
     DateTime StartedAt { get; }
 
+    /// <summary>The server's clock. Its time zone sets the server's day (<see cref="ServerDay"/>).</summary>
+    TimeProvider Clock { get; }
+
     /// <summary>The server's domain name, which names it in authenticator apps.</summary>
     string ServerDomain { get; }
 

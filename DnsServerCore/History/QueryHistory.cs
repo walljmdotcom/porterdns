@@ -488,13 +488,34 @@ internal sealed class QueryHistory : IAsyncDisposable
 
     /// <summary>
     /// The counts from <paramref name="from"/> to <paramref name="to"/> in buckets of <paramref name="span"/>, which
-    /// is a whole number of stored buckets. Buckets are counted from <paramref name="from"/>, so a caller that wants
-    /// days in its own time zone starts at its own midnight.
+    /// is a whole number of stored buckets, counted from <paramref name="from"/>.
+    /// </summary>
+    public Task<StatSeries> StatsAsync(
+        DateTimeOffset from,
+        DateTimeOffset to,
+        TimeSpan span,
+        string? deviceId,
+        CancellationToken cancellationToken
+    )
+    {
+        int count = (int)Math.Max(0, Math.Ceiling((to - from) / span));
+        DateTimeOffset[] starts = new DateTimeOffset[count];
+        for (int i = 0; i < count; i++)
+            starts[i] = from + (span * i);
+
+        return StatsAsync(from, to, starts, deviceId, cancellationToken);
+    }
+
+    /// <summary>
+    /// The counts from <paramref name="from"/> to <paramref name="to"/> in buckets that start at
+    /// <paramref name="starts"/>, oldest first, each on a stored bucket's start and the first at
+    /// <paramref name="from"/>. Each bucket runs to the next one's start, so buckets may differ in length, as the
+    /// server's days do (<see cref="ServerDay.Starts"/>).
     /// </summary>
     public async Task<StatSeries> StatsAsync(
         DateTimeOffset from,
         DateTimeOffset to,
-        TimeSpan span,
+        DateTimeOffset[] starts,
         string? deviceId,
         CancellationToken cancellationToken
     )
@@ -504,7 +525,7 @@ internal sealed class QueryHistory : IAsyncDisposable
         SqliteConnection c = connection;
         CancellationToken ct = cancellationToken;
 
-        int count = (int)Math.Max(0, Math.Ceiling((to - from) / span));
+        int count = starts.Length;
         StatCounts[] sums = new StatCounts[count];
         StatCounts totals = default;
 
@@ -524,8 +545,12 @@ internal sealed class QueryHistory : IAsyncDisposable
                 row.Refused ?? 0
             );
 
-            int index = (int)((row.Start - from) / span);
-            if ((index < 0) || (index >= count))
+            // The bucket holding the row is the last one that starts at or before it.
+            int index = Array.BinarySearch(starts, row.Start);
+            if (index < 0)
+                index = ~index - 1;
+
+            if (index < 0)
                 continue;
 
             sums[index] += counts;
@@ -534,7 +559,7 @@ internal sealed class QueryHistory : IAsyncDisposable
 
         StatBucket[] buckets = new StatBucket[count];
         for (int i = 0; i < count; i++)
-            buckets[i] = new StatBucket(from + (span * i), sums[i]);
+            buckets[i] = new StatBucket(starts[i], sums[i]);
 
         long devices = deviceId is null
             ? await HistoryCommands.SelectStatDeviceCountAsync(c, from, to, ct).SingleAsync(ct) ?? 0
