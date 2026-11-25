@@ -113,14 +113,14 @@ namespace DnsServerApp
                     else
                         serviceUrl = $"http://{Environment.MachineName.ToLowerInvariant()}:{service.WebServiceHttpPort}";
 
-                    Console.WriteLine($"Technitium DNS Server v{service.Version} was started successfully.\r\nStarted on: {service.UpTimeStamp.ToLocalTime()} Local Time\r\nUsing config folder: {service.ConfigFolder}\r\n\r\nNote: Open {serviceUrl} in web browser to access the web UI.\r\n\r\nPress [CTRL + C] to stop...");
+                    Console.WriteLine($"PorterDNS was started successfully.\r\nStarted on: {service.UpTimeStamp.ToLocalTime()} Local Time\r\nUsing config folder: {service.ConfigFolder}\r\n\r\nNote: Open {serviceUrl} in web browser to access the web UI.\r\n\r\nPress [CTRL + C] to stop...");
 
                     waitHandle.WaitOne();
 
                     if (s_stopping || !s_restart)
                         break;
 
-                    Console.WriteLine("\r\nTechnitium DNS Server is restarting to apply a restored backup...");
+                    Console.WriteLine("\r\nPorterDNS is restarting to apply a restored backup...");
                     service.Dispose();
                     service = null;
 
@@ -139,12 +139,12 @@ namespace DnsServerApp
             }
             finally
             {
-                Console.WriteLine("\r\nTechnitium DNS Server is stopping...");
+                Console.WriteLine("\r\nPorterDNS is stopping...");
 
                 service?.Dispose();
                 psr?.Dispose();
 
-                Console.WriteLine("Technitium DNS Server was stopped successfully.");
+                Console.WriteLine("PorterDNS was stopped successfully.");
                 exitHandle.Set();
             }
         }

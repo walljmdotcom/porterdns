@@ -242,11 +242,11 @@ namespace DnsServerCore
                     switch (Environment.OSVersion.Platform)
                     {
                         case PlatformID.Win32NT:
-                            _logFolder = Path.Combine(Environment.GetEnvironmentVariable("ProgramData"), "Technitium DNS Server", "logs");
+                            _logFolder = Path.Combine(Environment.GetEnvironmentVariable("ProgramData"), "PorterDNS", "logs");
                             break;
 
                         case PlatformID.Unix:
-                            _logFolder = "/var/log/technitium/dns";
+                            _logFolder = "/var/log/porterdns";
                             break;
 
                         default:

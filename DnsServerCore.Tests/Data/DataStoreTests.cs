@@ -144,7 +144,7 @@ public sealed class DataStoreTests
         }
 
         string text = string.Concat(Directory.GetFiles(log, "*.log").Select(File.ReadAllText));
-        Assert.Contains("Failed to start DNS Server", text, StringComparison.Ordinal);
+        Assert.Contains("Failed to start PorterDNS", text, StringComparison.Ordinal);
         Assert.Contains("porter.db: ", text, StringComparison.Ordinal);
         Assert.Contains("0001_CreateDevices.sql", text, StringComparison.Ordinal);
         Assert.Contains("table devices already exists", text, StringComparison.Ordinal);

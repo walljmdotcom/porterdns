@@ -9,14 +9,14 @@
 		<ApplicationIcon>logo2.ico</ApplicationIcon>
 		<Version>15.6.2</Version>
 		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-		<Company>Technitium</Company>
-		<Product>Technitium DNS Server</Product>
+		<Company>Jason Wall</Company>
+		<Product>PorterDNS</Product>
 		<Authors>Shreyas Zare</Authors>
 		<AssemblyName>DnsServerApp</AssemblyName>
 		<RootNamespace>DnsServerApp</RootNamespace>
 		<StartupObject>DnsServerApp.Program</StartupObject>
-		<PackageProjectUrl>https://technitium.com/dns/</PackageProjectUrl>
-		<RepositoryUrl>https://github.com/TechnitiumSoftware/DnsServer</RepositoryUrl>
+		<PackageProjectUrl>https://github.com/walljmdotcom/porterdns</PackageProjectUrl>
+		<RepositoryUrl>https://github.com/walljmdotcom/porterdns</RepositoryUrl>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -29,16 +29,10 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<None Update="openrc.service">
-		  <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-		</None>
 		<None Update="start.bat">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</None>
 		<None Update="start.sh">
-			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-		</None>
-		<None Update="systemd.service">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</None>
 	</ItemGroup>

@@ -4,10 +4,10 @@
 		<TargetFramework>net10.0</TargetFramework>
 		<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
 		<Authors>Shreyas Zare</Authors>
-		<Company>Technitium</Company>
-		<Product>Technitium DNS Server</Product>
-		<PackageProjectUrl>https://technitium.com/dns/</PackageProjectUrl>
-		<RepositoryUrl>https://github.com/TechnitiumSoftware/DnsServer</RepositoryUrl>
+		<Company>Jason Wall</Company>
+		<Product>PorterDNS</Product>
+		<PackageProjectUrl>https://github.com/walljmdotcom/porterdns</PackageProjectUrl>
+		<RepositoryUrl>https://github.com/walljmdotcom/porterdns</RepositoryUrl>
 		<RepositoryType></RepositoryType>
 		<Description></Description>
 		<PackageId>DnsServerCore.HttpApi</PackageId>

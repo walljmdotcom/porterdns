@@ -1296,11 +1296,11 @@ namespace DnsServerCore
             }
             catch (Exception ex)
             {
-                _log.Write("Failed to start DNS Server (v" + _currentVersion.ToString() + ").", ex);
+                _log.Write("Failed to start PorterDNS.", ex);
 
                 // Without its settings the log writes nowhere, so a start that failed before they loaded says why here.
                 if (!_log.SettingsLoaded)
-                    Console.WriteLine("Failed to start DNS Server (v" + _currentVersion.ToString() + "): " + ex);
+                    Console.WriteLine("Failed to start PorterDNS: " + ex);
 
                 throw;
             }
