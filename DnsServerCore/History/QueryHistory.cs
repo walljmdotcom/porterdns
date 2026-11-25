@@ -463,27 +463,99 @@ internal sealed class QueryHistory : IAsyncDisposable
         CancellationToken ct = cancellationToken;
 
         Dictionary<QueryResult, long> counts = [];
-        if (await IdRangeAsync(c, filter.From, filter.To, ct) is not (long firstId, long lastId))
+        bool needsRows = (filter.Domain is not null) || (filter.Type is not null) || (filter.Rcode is not null)
+            || (filter.Protocol is not null);
+
+        if (needsRows)
+        {
+            await AddRowCountsAsync(c, counts, filter, filter.From, filter.To, ct);
+            return counts;
+        }
+
+        // Filtered by time and device alone, whole 15-minute buckets are summed from the bucket counts, and only the
+        // part-buckets at each end are counted from rows. The range is kept within the stored rows, since buckets
+        // outlive them.
+        QueryTimesRow times = await HistoryCommands.SelectQueryTimesAsync(c, ct).FirstAsync(ct);
+        if (times is not { FirstAt: long firstAt, LastAt: long lastAt })
             return counts;
 
-        (string From, string Before)? names = filter.Domain is string domain ? NameRange(domain) : null;
-        List<QueryCountRow> rows = await HistoryCommands.SelectQueryCountsAsync(
-            c,
-            firstId,
-            lastId,
-            filter.DeviceId,
-            names?.From,
-            names?.Before,
-            filter.Type,
-            filter.Rcode,
-            filter.Protocol,
-            ct
-        ).ToListAsync(ct);
+        long fromMs = Math.Max(filter.From?.ToUnixTimeMilliseconds() ?? long.MinValue, firstAt);
+        long toMs = Math.Min(filter.To?.ToUnixTimeMilliseconds() ?? long.MaxValue, lastAt + 1);
+        if (fromMs >= toMs)
+            return counts;
 
-        foreach (QueryCountRow row in rows)
-            counts[(QueryResult)row.Result] = row.Queries ?? 0;
+        long span = (long)BucketSpan.TotalMilliseconds;
+        long wholeFrom = (fromMs + span - 1) / span * span;
+        long wholeTo = toMs / span * span;
+        DateTimeOffset from = DateTimeOffset.FromUnixTimeMilliseconds(fromMs);
+        DateTimeOffset to = DateTimeOffset.FromUnixTimeMilliseconds(toMs);
 
+        if (wholeFrom >= wholeTo)
+        {
+            await AddRowCountsAsync(c, counts, filter, from, to, ct);
+            return counts;
+        }
+
+        DateTimeOffset bucketsFrom = DateTimeOffset.FromUnixTimeMilliseconds(wholeFrom);
+        DateTimeOffset bucketsTo = DateTimeOffset.FromUnixTimeMilliseconds(wholeTo);
+        await AddRowCountsAsync(c, counts, filter, from, bucketsFrom, ct);
+        await AddRowCountsAsync(c, counts, filter, bucketsTo, to, ct);
+
+        StatResultTotalsRow totals = await HistoryCommands
+            .SelectStatResultTotalsAsync(c, bucketsFrom, bucketsTo, filter.DeviceId, ct)
+            .FirstAsync(ct);
+        Add(counts, QueryResult.Local, totals.Local);
+        Add(counts, QueryResult.Cached, totals.Cached);
+        Add(counts, QueryResult.Resolved, totals.Resolved);
+        Add(counts, QueryResult.Blocked, totals.Blocked);
+        Add(counts, QueryResult.Dropped, totals.Dropped);
         return counts;
+    }
+
+    /// <summary>
+    /// Adds the count of each result among the rows from <paramref name="from"/> to before <paramref name="to"/>
+    /// that the filter matches, apart from its result, read through the device or name index when it has one.
+    /// </summary>
+    private static async Task AddRowCountsAsync(
+        SqliteConnection connection,
+        Dictionary<QueryResult, long> counts,
+        QueryFilter filter,
+        DateTimeOffset? from,
+        DateTimeOffset? to,
+        CancellationToken cancellationToken
+    )
+    {
+        SqliteConnection c = connection;
+        CancellationToken ct = cancellationToken;
+        if (await IdRangeAsync(c, from, to, ct) is not (long firstId, long lastId))
+            return;
+
+        IAsyncEnumerable<QueryCountRow> command;
+        if (filter.Domain is string domain)
+        {
+            (string nameFrom, string nameBefore) = NameRange(domain);
+            command = HistoryCommands.SelectQueryCountsByDomainAsync(c, nameFrom, nameBefore, firstId, lastId,
+                filter.DeviceId, filter.Type, filter.Rcode, filter.Protocol, ct);
+        }
+        else if (filter.DeviceId is string deviceId)
+        {
+            command = HistoryCommands.SelectQueryCountsByDeviceAsync(c, deviceId, firstId, lastId, filter.Type,
+                filter.Rcode, filter.Protocol, ct);
+        }
+        else
+        {
+            command = HistoryCommands.SelectQueryCountsAsync(c, firstId, lastId, filter.Type, filter.Rcode,
+                filter.Protocol, ct);
+        }
+
+        foreach (QueryCountRow row in await command.ToListAsync(ct))
+            Add(counts, (QueryResult)row.Result, row.Queries);
+    }
+
+    private static void Add(Dictionary<QueryResult, long> counts, QueryResult result, long? queries)
+    {
+        if (queries is long n && (n > 0))
+            counts[result] = counts.GetValueOrDefault(result) + n;
     }
 
     /// <summary>

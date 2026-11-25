@@ -43,6 +43,12 @@ internal sealed record QueryRow(
 
 internal sealed record QueryCountRow(long Result, long? Queries);
 
+/// <param name="FirstAt">Unix milliseconds.</param>
+/// <param name="LastAt">Unix milliseconds.</param>
+internal sealed record QueryTimesRow(long? FirstAt, long? LastAt);
+
+internal sealed record StatResultTotalsRow(long? Local, long? Cached, long? Resolved, long? Blocked, long? Dropped);
+
 /// <summary>The counts of every device in one 15 minutes, summed.</summary>
 internal sealed record StatBucketRow(
     DateTimeOffset Start,
@@ -223,12 +229,57 @@ internal static partial class HistoryCommands
         SqliteConnection connection,
         long firstId,
         long lastId,
-        string? deviceId,
-        string? nameFrom,
-        string? nameBefore,
         long? type,
         long? rcode,
         long? protocol,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>How many of one device's queries in a range of ids ended each way, read through its index.</summary>
+    [DatabaseCommand("Sql/SelectQueryCountsByDevice.sql")]
+    public static partial IAsyncEnumerable<QueryCountRow> SelectQueryCountsByDeviceAsync(
+        SqliteConnection connection,
+        string deviceId,
+        long firstId,
+        long lastId,
+        long? type,
+        long? rcode,
+        long? protocol,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// How many queries for a name and its subdomains in a range of ids ended each way, read through the reversed
+    /// name index.
+    /// </summary>
+    [DatabaseCommand("Sql/SelectQueryCountsByDomain.sql")]
+    public static partial IAsyncEnumerable<QueryCountRow> SelectQueryCountsByDomainAsync(
+        SqliteConnection connection,
+        string nameFrom,
+        string nameBefore,
+        long firstId,
+        long lastId,
+        string? deviceId,
+        long? type,
+        long? rcode,
+        long? protocol,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>When the oldest and newest stored queries were answered, both null when there are none.</summary>
+    [DatabaseCommand("Sql/SelectQueryTimes.sql")]
+    public static partial IAsyncEnumerable<QueryTimesRow> SelectQueryTimesAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>The 15-minute counts in a range summed by result, for one device or for all.</summary>
+    [DatabaseCommand("Sql/SelectStatResultTotals.sql")]
+    public static partial IAsyncEnumerable<StatResultTotalsRow> SelectStatResultTotalsAsync(
+        SqliteConnection connection,
+        DateTimeOffset from,
+        DateTimeOffset before,
+        string? deviceId,
         CancellationToken cancellationToken
     );
 

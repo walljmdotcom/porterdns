@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Net;
+using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.ApplicationCommon;
 using DnsServerCore.Blocking;
@@ -180,6 +181,72 @@ public sealed class QueryHistoryTests
         Assert.Equal(1, counts[QueryResult.Blocked]);
         Assert.Equal(1, counts[QueryResult.Resolved]);
         Assert.False(counts.ContainsKey(QueryResult.Cached));
+    }
+
+    /// <summary>
+    /// The result counts filtered by time and device come from the 15-minute buckets where whole ones fit and from
+    /// rows at the ends. Each window must count what listing its rows does, whether its ends fall on a bucket or
+    /// inside one, are left open, or lie inside a single bucket. Buckets from before the oldest stored row, as from
+    /// a time history logged nothing, aren't counted.
+    /// </summary>
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData(null, null, DeviceA)]
+    [InlineData(null, null, DeviceB)]
+    [InlineData(0, 60, null)]
+    [InlineData(15, 45, null)]
+    [InlineData(7, 52, null)]
+    [InlineData(7, 52, DeviceA)]
+    [InlineData(16, 29, null)]
+    [InlineData(16, 29, DeviceB)]
+    [InlineData(44, null, null)]
+    [InlineData(null, 31, DeviceB)]
+    [InlineData(-60, 200, null)]
+    [InlineData(200, 260, null)]
+    [InlineData(-300, -200, null)]
+    public async Task Counts_ByTimeAndDevice_MatchTheListedRows(int? fromMinute, int? toMinute, string? deviceId)
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // Buckets only, from before history logged queries.
+        await rig.History.SetOptionsAsync(rig.History.Options with { LogQueries = false }, ct);
+        for (int i = 0; i < 5; i++)
+            rig.Record(Query(Noon.AddMinutes(-240 + i), ClientA, "unlogged.test", DnsServerResponseType.Cached));
+
+        await rig.History.FlushAsync(ct);
+        await rig.History.SetOptionsAsync(rig.History.Options with { LogQueries = true }, ct);
+
+        DnsServerResponseType[] types =
+        [
+            DnsServerResponseType.Authoritative,
+            DnsServerResponseType.Cached,
+            DnsServerResponseType.Recursive,
+            DnsServerResponseType.Blocked,
+            DnsServerResponseType.Cached,
+        ];
+        string[] clients = [ClientA, ClientB, Stranger];
+        for (int i = 0; i < 40; i++)
+        {
+            DateTime at = Noon.AddMinutes(i * 3).AddSeconds(i % 7);
+            rig.Record(Query(at, clients[i % clients.Length], "n" + i + ".test", types[i % types.Length]));
+        }
+
+        QueryFilter filter = Everything with
+        {
+            From = fromMinute is int f ? new DateTimeOffset(Noon.AddMinutes(f)) : null,
+            To = toMinute is int t ? new DateTimeOffset(Noon.AddMinutes(t)) : null,
+            DeviceId = deviceId,
+        };
+
+        Dictionary<QueryResult, long> counts = await rig.History.CountsAsync(filter, ct);
+
+        QueryPage page = await rig.History.PageAsync(filter, null, 1000, ct);
+        Dictionary<QueryResult, long> listed = page.Items
+            .GroupBy(static row => (QueryResult)row.Result)
+            .ToDictionary(static group => group.Key, static group => (long)group.Count());
+
+        Assert.Equal(listed.OrderBy(static p => p.Key), counts.OrderBy(static p => p.Key));
     }
 
     [Fact]
