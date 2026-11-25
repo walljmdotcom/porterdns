@@ -1,6 +1,6 @@
-# Technitium DNS Server Docker Environment Variables
+# Docker environment variables
 
-Technitium DNS Server supports environment variables to allow initializing the config when the DNS server starts for the first time. These environment variables are useful for creating docker container and can be used as shown in the [docker-compose.yml](https://github.com/TechnitiumSoftware/DnsServer/blob/master/docker-compose.yml) file.
+PorterDNS reads these environment variables to set up its config when it starts for the first time. They are useful in a container, as [docker-compose.yml](docker-compose.yml) shows.
 
 NOTE! These environment variables are read by the DNS server only when it starts for the first time: when `porter.db` holds no settings yet and the config folder has no upstream config file for them to come from (`dns.config`, `webservice.config`, or `log.config`, or `auth.config` for the admin password).
 
@@ -9,17 +9,17 @@ The environment variables are described below:
 | Environment Variable                              | Type    | Description                                                                                                                              |
 | ------------------------------------------------- | ------- | -----------------------------------------------------------------------------------------------------------------------------------------|
 | DNS_SERVER_DOMAIN                                 | String  | The primary fully qualified domain name used by this DNS Server to identify itself.                                                      |
-| DNS_SERVER_ADMIN_PASSWORD                         | String  | The DNS web console admin user password.                                                                                                 |
-| DNS_SERVER_ADMIN_PASSWORD_FILE                    | String  | The path to a file that contains a plain text password for the DNS web console admin user.                                               |
+| DNS_SERVER_ADMIN_PASSWORD                         | String  | The web UI admin user password.                                                                                                 |
+| DNS_SERVER_ADMIN_PASSWORD_FILE                    | String  | The path to a file that contains a plain text password for the web UI admin user.                                               |
 | DNS_SERVER_PREFER_IPV6                            | Boolean | DNS Server will use IPv6 for querying whenever possible with this option enabled.                                                        |
-| DNS_SERVER_WEB_SERVICE_LOCAL_ADDRESSES            | String  | A comma separated list of IP addresses for the DNS web console to listen on.                                                             |
-| DNS_SERVER_WEB_SERVICE_HTTP_PORT                  | Integer | The TCP port number for the DNS web console over HTTP protocol.                                                                          |
-| DNS_SERVER_WEB_SERVICE_HTTPS_PORT                 | Integer | The TCP port number for the DNS web console over HTTPS protocol.                                                                         |
-| DNS_SERVER_WEB_SERVICE_ENABLE_HTTPS               | Boolean | Enables HTTPS for the DNS web console.                                                                                                   |
-| DNS_SERVER_WEB_SERVICE_USE_SELF_SIGNED_CERT       | Boolean | Enables self signed TLS certificate for the DNS web console.                                                                             |
-| DNS_SERVER_WEB_SERVICE_TLS_CERTIFICATE_PATH       | String  | The file path to the TLS certificate for the DNS web console.                                                                            |
-| DNS_SERVER_WEB_SERVICE_TLS_CERTIFICATE_PASSWORD   | String  | The password for the TLS certificate for the DNS web console.                                                                            |
-| DNS_SERVER_WEB_SERVICE_HTTP_TO_TLS_REDIRECT       | Boolean | Enables HTTP to HTTPS redirection for the DNS web console.                                                                               |
+| DNS_SERVER_WEB_SERVICE_LOCAL_ADDRESSES            | String  | A comma separated list of IP addresses for the web UI to listen on.                                                             |
+| DNS_SERVER_WEB_SERVICE_HTTP_PORT                  | Integer | The TCP port number for the web UI over HTTP protocol.                                                                          |
+| DNS_SERVER_WEB_SERVICE_HTTPS_PORT                 | Integer | The TCP port number for the web UI over HTTPS protocol.                                                                         |
+| DNS_SERVER_WEB_SERVICE_ENABLE_HTTPS               | Boolean | Enables HTTPS for the web UI.                                                                                                   |
+| DNS_SERVER_WEB_SERVICE_USE_SELF_SIGNED_CERT       | Boolean | Enables self signed TLS certificate for the web UI.                                                                             |
+| DNS_SERVER_WEB_SERVICE_TLS_CERTIFICATE_PATH       | String  | The file path to the TLS certificate for the web UI.                                                                            |
+| DNS_SERVER_WEB_SERVICE_TLS_CERTIFICATE_PASSWORD   | String  | The password for the TLS certificate for the web UI.                                                                            |
+| DNS_SERVER_WEB_SERVICE_HTTP_TO_TLS_REDIRECT       | Boolean | Enables HTTP to HTTPS redirection for the web UI.                                                                               |
 | DNS_SERVER_WEB_SERVICE_REVERSE_PROXY_ADDRESSES    | String  | A comma separated list of IP addresses or network addresses to define allowed reverse proxy servers. Add ! character at the start to deny, e.g. !192.168.10.0/24 will deny entire subnet. The ACL is processed in the same order its listed. If no networks match, the default policy is to deny all.
 | DNS_SERVER_OPTIONAL_PROTOCOL_DNS_OVER_HTTP        | Boolean | Enables DNS server optional protocol DNS-over-HTTP on TCP port 80 to be used with a TLS terminating reverse proxy like nginx.            |
 | DNS_SERVER_RECURSION                              | String  | Recursion options: `Allow`, `Deny`, `AllowOnlyForPrivateNetworks`, `UseSpecifiedNetworkACL`.                                             |

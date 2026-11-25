@@ -12,7 +12,7 @@ The `JMW.*` packages come from the private walljmdotcom GitHub Packages feed, wh
 export NuGetPackageSourceCredentials_walljmdotcom="Username=walljm;Password=$(gh auth token -h github.com)"
 ```
 
-The solution builds the five DNS apps PorterDNS uses: AdvancedBlockingApp, AdvancedForwardingApp, AutoPtrApp, DnsRebindingProtectionApp, and QueryLogsSqliteApp.
+Package versions are set in one place, `Directory.Packages.props` at the repo root, so a `PackageReference` names no version.
 
 The tests in `DnsServerCore.Tests/` run from the repo root, where `global.json` switches `dotnet test` to Microsoft.Testing.Platform:
 
