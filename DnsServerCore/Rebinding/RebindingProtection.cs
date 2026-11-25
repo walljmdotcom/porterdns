@@ -107,7 +107,8 @@ internal sealed record RebindingSettings(
 /// inside the house, so a web page can reach devices there. An answer the server resolved loses every A and AAAA
 /// record whose address is in a private network, unless the record's name is in a private domain. Answers from the
 /// server's own zones are left alone, since pointing a name inward there is deliberate, and so are blocked answers.
-/// The settings live in porter.db, and the first start takes them from the app's config when there is one.
+/// The settings live in porter.db. The first start takes them from the app's config when there is one; otherwise a
+/// new server starts with protection on, and an imported upstream config, which had no protection, starts with it off.
 /// </summary>
 internal sealed class RebindingProtection
 {
@@ -124,9 +125,11 @@ internal sealed class RebindingProtection
 
     /// <exception cref="InvalidDataException">The app's config is there and can't be read. Nothing was imported.
     /// </exception>
+    /// <param name="newServer">This start made a new server rather than importing an upstream config.</param>
     public static async Task<RebindingProtection> OpenAsync(
         SqliteDataSource database,
         string? configFolder,
+        bool newServer,
         LogManager log,
         CancellationToken cancellationToken
     )
@@ -156,7 +159,8 @@ internal sealed class RebindingProtection
         }
 
         // Saving also notes that the app's settings were looked for, so no later start looks again.
-        await protection.SetAsync(found ?? protection.Settings, cancellationToken);
+        RebindingSettings defaults = protection.Settings with { Enabled = newServer };
+        await protection.SetAsync(found ?? defaults, cancellationToken);
         return protection;
     }
 

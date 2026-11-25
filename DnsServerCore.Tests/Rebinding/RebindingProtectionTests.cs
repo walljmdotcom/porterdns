@@ -196,6 +196,30 @@ public sealed class RebindingProtectionTests
     }
 
     /// <summary>
+    /// With no app config to import, a new server starts protected and an imported upstream config, which had no
+    /// protection, starts unprotected. The app's own config wins either way, and only the first start decides.
+    /// </summary>
+    [Theory]
+    [InlineData(true, null, true)]
+    [InlineData(false, null, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, true)]
+    public async Task TheFirstStart_PicksTheDefault_ByWhetherTheServerIsNew(bool newServer, bool? app, bool expected)
+    {
+        using ConfigFolder folder = new();
+        if (app is bool on)
+        {
+            string config = $$"""
+                { "enableProtection": {{(on ? "true" : "false")}}, "privateNetworks": [], "privateDomains": [] }
+                """;
+            WriteApp(folder, "Rebinding", config);
+        }
+
+        Assert.Equal(expected, (await OpenAsync(folder, newServer: newServer)).Settings.Enabled);
+        Assert.Equal(expected, (await OpenAsync(folder, newServer: !newServer)).Settings.Enabled);
+    }
+
+    /// <summary>
     /// The endpoint's settings are the ones the DNS server filters by, a bad list is refused whole, and changing
     /// them needs settings: modify.
     /// </summary>
@@ -254,13 +278,18 @@ public sealed class RebindingProtectionTests
             .Expect(HttpStatusCode.Forbidden, "forbidden");
     }
 
-    private static async Task<RebindingProtection> OpenAsync(ConfigFolder folder, bool enabled = false)
+    private static async Task<RebindingProtection> OpenAsync(
+        ConfigFolder folder,
+        bool enabled = false,
+        bool newServer = false
+    )
     {
         DataStore data = await DataStore.OpenAsync(folder.Path, TestContext.Current.CancellationToken);
         LogManager log = new(false, folder.Path);
         RebindingProtection protection = await RebindingProtection.OpenAsync(
             data.Porter,
             folder.Path,
+            newServer,
             log,
             TestContext.Current.CancellationToken
         );

@@ -34,10 +34,21 @@ public sealed partial class DnsServer
     internal void ImportConfig(Stream? dnsConfig)
     {
         if (dnsConfig is null)
+        {
             ApplyDefaultSettings();
+            TookDefaultSettings = true;
+        }
         else
+        {
             ReadConfig(dnsConfig);
+        }
     }
+
+    /// <summary>
+    /// True when this start made a new server: porter.db held no settings and there was no upstream dns.config to
+    /// import. The one-time imports of other features use it to pick a new server's defaults.
+    /// </summary>
+    internal bool TookDefaultSettings { get; private set; }
 
     /// <summary>Every setting dns.config held, and the certificate the encrypted DNS listeners present.</summary>
     internal StoredDnsSettings CaptureSettings()

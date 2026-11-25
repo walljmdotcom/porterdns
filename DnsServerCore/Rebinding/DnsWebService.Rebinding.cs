@@ -25,7 +25,13 @@ public sealed partial class DnsWebService
     /// </summary>
     private async Task StartRebindingAsync(DataStore data)
     {
-        _rebinding = await RebindingProtection.OpenAsync(data.Porter, _configFolder, _log, CancellationToken.None);
+        _rebinding = await RebindingProtection.OpenAsync(
+            data.Porter,
+            _configFolder,
+            _dnsServer.TookDefaultSettings,
+            _log,
+            CancellationToken.None
+        );
         _dnsServer.Rebinding = _rebinding;
     }
 
