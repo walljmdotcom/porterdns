@@ -141,8 +141,9 @@ internal sealed record ForwardingRule(
 /// </summary>
 /// <remarks>
 /// The rules live in porter.db. The first start takes them from the app's config when it is there: each of a
-/// group's forwardings becomes a rule for the networks mapped to that group. The app's proxy per forwarder and its
-/// AdGuard upstream files aren't carried over, and the log says so for each.
+/// group's forwardings becomes a rule for the networks mapped to that group, and so does each line of the group's
+/// AdGuard upstreams files that the app could reach. The app's proxy per forwarder isn't carried over, and the log
+/// says so for each. The files are read once; the app reread one whenever it changed.
 /// </remarks>
 internal sealed class ForwardingRules
 {
@@ -453,7 +454,7 @@ internal sealed class ForwardingRules
 
                 try
                 {
-                    return ReadAppRules(root, forwarders, map, groups, notes);
+                    return ReadAppRules(root, forwarders, map, groups, folder, notes);
                 }
                 catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException
                     or KeyNotFoundException)
@@ -475,6 +476,7 @@ internal sealed class ForwardingRules
         JsonElement forwarders,
         JsonElement map,
         JsonElement groups,
+        string appFolder,
         List<string> notes
     )
     {
@@ -536,15 +538,6 @@ internal sealed class ForwardingRules
         foreach (JsonElement group in groups.EnumerateArray())
         {
             string name = group.GetProperty("name").GetString() ?? "";
-            if (group.TryGetProperty("adguardUpstreams", out JsonElement upstreams)
-                && (upstreams.ValueKind == JsonValueKind.Array) && (upstreams.GetArrayLength() > 0))
-            {
-                notes.Add(
-                    "The group '" + name + "' also read " + upstreams.GetArrayLength() + " AdGuard upstream files. "
-                    + "Those weren't imported, so add their names as rules."
-                );
-            }
-
             if (!networksOf.TryGetValue(name, out List<NetworkAddress>? mapped))
             {
                 notes.Add(
@@ -559,13 +552,16 @@ internal sealed class ForwardingRules
                 && (!group.TryGetProperty("enableForwarding", out JsonElement groupOn)
                     || (groupOn.ValueKind != JsonValueKind.False));
 
-            if (!group.TryGetProperty("forwardings", out JsonElement forwardings)
-                || (forwardings.ValueKind != JsonValueKind.Array))
-            {
-                continue;
-            }
+            // The domains the group's forwardings and its earlier AdGuard files answer for. The app asked each source
+            // in turn and stopped at the first that matched, where a rule here wins by the longest domain, so a later
+            // source keeps only the domains no earlier one matched.
+            List<string> claimed = [];
+            IEnumerable<JsonElement> forwardings =
+                group.TryGetProperty("forwardings", out JsonElement f) && (f.ValueKind == JsonValueKind.Array)
+                    ? f.EnumerateArray()
+                    : [];
 
-            foreach (JsonElement forwarding in forwardings.EnumerateArray())
+            foreach (JsonElement forwarding in forwardings)
             {
                 List<RuleForwarder> to = [];
                 foreach (JsonElement forwarderName in forwarding.GetProperty("forwarders").EnumerateArray())
@@ -585,11 +581,224 @@ internal sealed class ForwardingRules
                 ];
 
                 if ((domains.Count > 0) && (to.Count > 0))
+                {
                     rules.Add(new ForwardingRule(0, enabled, domains, networks, to));
+                    claimed.AddRange(domains);
+                }
+            }
+
+            if (group.TryGetProperty("adguardUpstreams", out JsonElement upstreams)
+                && (upstreams.ValueKind == JsonValueKind.Array))
+            {
+                foreach (JsonElement upstream in upstreams.EnumerateArray())
+                {
+                    if (claimed.Contains(Everything))
+                    {
+                        notes.Add(
+                            "The group '" + name + "' sent every name elsewhere before it read the AdGuard upstreams "
+                            + "file '" + (upstream.TryGetProperty("configFile", out JsonElement c) ? c.GetString() : "")
+                            + "', so the app never used that file. Nothing was imported from it."
+                        );
+                        continue;
+                    }
+
+                    List<AdGuardLine>? lines = ReadAdGuardUpstreams(appFolder, name, upstream, notes);
+                    if (lines is not null)
+                        AddAdGuardRules(lines, claimed, enabled, networks, rules, name, notes);
+                }
             }
         }
 
         return rules;
+    }
+
+    /// <summary>
+    /// One line of an AdGuard upstreams file: the domains it names, or none for the file's default upstreams, and
+    /// its upstreams, or none for a <c>#</c> line, which sends its domains to the defaults.
+    /// </summary>
+    private sealed record AdGuardLine(List<string> Domains, List<RuleForwarder> Forwarders);
+
+    /// <summary>
+    /// The lines of one of a group's AdGuard upstreams files, read as the app read them: blank lines and <c>#</c>
+    /// comments skipped, <c>[/a/b/]upstream...</c> for names, and any other line a default upstream. Null, with a
+    /// note, when the app couldn't have used the file either: it isn't there, or a line is malformed.
+    /// </summary>
+    private static List<AdGuardLine>? ReadAdGuardUpstreams(
+        string appFolder,
+        string group,
+        JsonElement upstream,
+        List<string> notes
+    )
+    {
+        string name = upstream.TryGetProperty("configFile", out JsonElement c) ? c.GetString() ?? "" : "";
+        string file = Path.IsPathRooted(name) ? name : Path.Combine(appFolder, name);
+        bool dnssec = !upstream.TryGetProperty("dnssecValidation", out JsonElement d)
+            || (d.ValueKind != JsonValueKind.False);
+
+        if (upstream.TryGetProperty("proxy", out JsonElement proxy) && (proxy.ValueKind == JsonValueKind.String))
+        {
+            notes.Add(
+                "The AdGuard upstreams file '" + name + "' went through the app's proxy '" + proxy.GetString()
+                + "'. Porter reaches every forwarder through the one proxy in Settings, so set that one."
+            );
+        }
+
+        if ((name.Length == 0) || !File.Exists(file))
+        {
+            notes.Add(
+                "The group '" + group + "' read the AdGuard upstreams file '" + name + "', which isn't at " + file
+                + ". Nothing was imported from it; copy it there and import again, or add its names as rules."
+            );
+            return null;
+        }
+
+        List<AdGuardLine> lines = [];
+        bool defaults = false;
+        try
+        {
+            foreach (string raw in File.ReadLines(file))
+            {
+                string line = raw.TrimStart();
+                if ((line.Length == 0) || line.StartsWith('#'))
+                    continue;
+
+                if (!line.StartsWith('['))
+                {
+                    lines.Add(new AdGuardLine([], [Forwarder(line.Trim(), dnssec)]));
+                    defaults = true;
+                    continue;
+                }
+
+                int close = line.LastIndexOf(']');
+                if (close < 0)
+                    throw new FormatException("A line is missing its ']'.");
+
+                List<string> domains =
+                [
+                    .. line[1..close].Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Select(static domain => domain.ToLowerInvariant())
+                        .Where(IsDomain),
+                ];
+
+                string rest = line[(close + 1)..].Trim();
+                if (rest == "#")
+                {
+                    if (!defaults)
+                        throw new FormatException("A '#' line comes before any default upstream.");
+
+                    lines.Add(new AdGuardLine(domains, []));
+                    continue;
+                }
+
+                List<RuleForwarder> to = [.. AdGuardWords(rest).Select(word => Forwarder(word, dnssec))];
+                if (to.Count == 0)
+                    throw new FormatException("A line names no upstream.");
+
+                lines.Add(new AdGuardLine(domains, to));
+            }
+        }
+        // The ones the address parser throws, as ApiNameServer lists them, and the file's own.
+        catch (Exception ex) when (ex is FormatException or ArgumentException or OverflowException
+            or NotSupportedException or IndexOutOfRangeException or DnsClientException or IOException
+            or UnauthorizedAccessException)
+        {
+            notes.Add(
+                "The AdGuard upstreams file '" + file + "' couldn't be read, so the app didn't use it either, and "
+                + "nothing was imported from it: " + ex.Message
+            );
+            return null;
+        }
+
+        return lines;
+
+        static RuleForwarder Forwarder(string address, bool dnssec)
+        {
+            NameServerAddress parsed = NameServerAddress.Parse(address);
+            return new RuleForwarder(parsed.Protocol, parsed.OriginalAddress, dnssec);
+        }
+    }
+
+    /// <summary>
+    /// The upstreams on an AdGuard line, split on spaces, with a <c>(address)</c> word kept with the upstream before
+    /// it, as in <c>https://dns.example/dns-query (192.0.2.1)</c>.
+    /// </summary>
+    private static IEnumerable<string> AdGuardWords(string text)
+    {
+        string[] words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < words.Length; i++)
+        {
+            if ((i + 1 < words.Length) && words[i + 1].StartsWith('('))
+            {
+                yield return words[i] + " " + words[i + 1];
+                i++;
+            }
+            else
+            {
+                yield return words[i];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Turns a file's lines into rules for its group, keeping only what the app could reach: a domain that the
+    /// group's forwardings or an earlier file already matched is dropped. Within the file, a named domain beats the
+    /// defaults, as the longest match does here.
+    /// </summary>
+    private static void AddAdGuardRules(
+        List<AdGuardLine> lines,
+        List<string> claimed,
+        bool enabled,
+        List<NetworkAddress> networks,
+        List<ForwardingRule> rules,
+        string group,
+        List<string> notes
+    )
+    {
+        List<RuleForwarder> defaults =
+            [.. lines.Where(static line => line.Domains.Count == 0).SelectMany(static line => line.Forwarders)];
+        List<string> added = [];
+        int dropped = 0;
+
+        foreach (AdGuardLine line in lines.Where(static line => line.Domains.Count > 0))
+        {
+            List<string> reachable = [.. line.Domains.Where(domain => !Covered(domain, claimed))];
+            dropped += line.Domains.Count - reachable.Count;
+            List<RuleForwarder> to = line.Forwarders.Count > 0 ? line.Forwarders : defaults;
+            if ((reachable.Count > 0) && (to.Count > 0))
+            {
+                rules.Add(new ForwardingRule(0, enabled, reachable, networks, to));
+                added.AddRange(reachable);
+            }
+        }
+
+        if (defaults.Count > 0)
+        {
+            rules.Add(new ForwardingRule(0, enabled, [Everything], networks, defaults));
+            added.Add(Everything);
+        }
+
+        if (dropped > 0)
+        {
+            notes.Add(
+                "An AdGuard upstreams file of the group '" + group + "' named " + dropped + " domains that the group's "
+                + "forwardings or an earlier file already matched, so the app never used them. They were left behind."
+            );
+        }
+
+        claimed.AddRange(added);
+
+        // Whether an earlier source of the app's matched every name under this domain first.
+        static bool Covered(string domain, List<string> earlier)
+        {
+            string name = domain.StartsWith("*.", StringComparison.Ordinal) ? domain[2..] : domain;
+            return earlier.Any(
+                claim =>
+                {
+                    string other = claim.StartsWith("*.", StringComparison.Ordinal) ? claim[2..] : claim;
+                    return (name == other) || name.EndsWith("." + other, StringComparison.Ordinal);
+                }
+            );
+        }
     }
 
     /// <summary>Whether text is a rule's domain: <c>*</c>, a name, or <c>*.</c> and a name.</summary>

@@ -246,7 +246,11 @@ public sealed class ForwardingRulesTests
         string log = await LogOfAsync(folder);
         Assert.Contains("imported 3 rules", log, StringComparison.Ordinal);
         Assert.Contains("'proxied' went through the app's proxy 'local-proxy'", log, StringComparison.Ordinal);
-        Assert.Contains("'everyone' also read 1 AdGuard upstream files", log, StringComparison.Ordinal);
+        Assert.Contains(
+            "'everyone' sent every name elsewhere before it read the AdGuard upstreams file 'adguard-upstreams.txt'",
+            log,
+            StringComparison.Ordinal
+        );
         Assert.Contains("'unused' had no network mapped", log, StringComparison.Ordinal);
 
         WriteApp(folder, "Advanced Forwarding", """{ "forwarders": [], "networkGroupMap": {}, "groups": [] }""");
@@ -277,6 +281,89 @@ public sealed class ForwardingRulesTests
             """
         );
         Assert.False(Assert.Single((await OpenAsync(off)).Rules).Enabled);
+    }
+
+    /// <summary>
+    /// A group's AdGuard upstreams files become rules for the group, sending each name where the app sent it: the
+    /// group's forwardings first, then each file's named domains, then its default upstreams, with <c>#</c> sending
+    /// names to the defaults. What the app never reached, and files it couldn't read, are logged and left behind.
+    /// </summary>
+    [Fact]
+    public async Task TheAppsAdGuardFiles_AreImported_AsTheAppReachedThem()
+    {
+        using ConfigFolder folder = new();
+        WriteApp(
+            folder,
+            "Advanced Forwarding",
+            """
+            { "forwarders": [{ "name": "f", "forwarderProtocol": "Udp", "forwarderAddresses": ["192.0.2.9"] }],
+              "networkGroupMap": { "0.0.0.0/0": "everyone" },
+              "groups": [{ "name": "everyone",
+                "forwardings": [{ "forwarders": ["f"], "domains": ["example.com"] }],
+                "adguardUpstreams": [
+                  { "configFile": "upstreams.txt", "dnssecValidation": false },
+                  { "configFile": "late.txt" }
+                ] }] }
+            """
+        );
+        WriteAppFile(
+            folder,
+            "Advanced Forwarding",
+            "upstreams.txt",
+            """
+            # Comments and blank lines are skipped.
+
+            192.0.2.1
+            udp://192.0.2.2
+            [/Host.test/other.test/]tls://192.0.2.3 https://dns.example/dns-query (192.0.2.4)
+            [/maps.host.test/]#
+            [/sub.example.com/]192.0.2.5
+            [/home/]192.0.2.6
+            """
+        );
+        WriteAppFile(folder, "Advanced Forwarding", "late.txt", "[/late.test/]192.0.2.7");
+
+        ForwardingRules rules = await OpenAsync(folder);
+
+        Assert.Equal(
+            ["example.com", "host.test other.test", "maps.host.test", "home", "*"],
+            rules.Rules.Select(static rule => string.Join(' ', rule.Domains))
+        );
+        Assert.Equal(
+            ["Tls tls://192.0.2.3 False", "Https https://dns.example/dns-query (192.0.2.4) False"],
+            rules.Rules[1].Forwarders.Select(static f => f.Protocol + " " + f.Address + " " + f.DnssecValidation)
+        );
+        Assert.Equal("192.0.2.9", To(rules, "www.example.com"));
+        Assert.Equal("192.0.2.9", To(rules, "x.sub.example.com"));
+        Assert.Equal("192.0.2.1", To(rules, "maps.host.test"));
+        Assert.Equal("192.0.2.6", To(rules, "nas.home"));
+        Assert.Equal("192.0.2.1", To(rules, "late.test"));
+        Assert.Equal(
+            ["Udp 192.0.2.1 False", "Udp udp://192.0.2.2 False"],
+            rules.Rules[4].Forwarders.Select(static f => f.Protocol + " " + f.Address + " " + f.DnssecValidation)
+        );
+
+        string log = await LogOfAsync(folder);
+        Assert.Contains("named 1 domains that the group's forwardings or an earlier file", log, StringComparison.Ordinal);
+        Assert.Contains("before it read the AdGuard upstreams file 'late.txt'", log, StringComparison.Ordinal);
+
+        // A file the app couldn't load, missing or malformed, imports nothing and doesn't stop the start.
+        using ConfigFolder unread = new();
+        WriteApp(
+            unread,
+            "Forwarding",
+            """
+            { "forwarders": [], "networkGroupMap": { "0.0.0.0/0": "g" },
+              "groups": [{ "name": "g",
+                "adguardUpstreams": [{ "configFile": "gone.txt" }, { "configFile": "bad.txt" }] }] }
+            """
+        );
+        WriteAppFile(unread, "Forwarding", "bad.txt", "[/x.test/]#\n192.0.2.1");
+
+        Assert.Empty((await OpenAsync(unread)).Rules);
+        string unreadLog = await LogOfAsync(unread);
+        Assert.Contains("file 'gone.txt', which isn't at", unreadLog, StringComparison.Ordinal);
+        Assert.Contains("A '#' line comes before any default upstream.", unreadLog, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -466,10 +553,13 @@ public sealed class ForwardingRulesTests
         return text;
     }
 
-    private static void WriteApp(ConfigFolder folder, string app, string config)
+    private static void WriteApp(ConfigFolder folder, string app, string config) =>
+        WriteAppFile(folder, app, "dnsApp.config", config);
+
+    private static void WriteAppFile(ConfigFolder folder, string app, string file, string text)
     {
         string path = folder.PathOf("apps/" + app);
         Directory.CreateDirectory(path);
-        File.WriteAllText(Path.Combine(path, "dnsApp.config"), config);
+        File.WriteAllText(Path.Combine(path, file), text);
     }
 }
