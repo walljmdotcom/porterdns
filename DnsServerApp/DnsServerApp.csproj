@@ -11,7 +11,7 @@
 		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
 		<Company>Jason Wall</Company>
 		<Product>PorterDNS</Product>
-		<Authors>Shreyas Zare</Authors>
+		<Authors>Jason Wall with Claude</Authors>
 		<AssemblyName>DnsServerApp</AssemblyName>
 		<RootNamespace>DnsServerApp</RootNamespace>
 		<StartupObject>DnsServerApp.Program</StartupObject>

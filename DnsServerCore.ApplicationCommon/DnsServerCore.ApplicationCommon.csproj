@@ -3,7 +3,7 @@
 	<PropertyGroup>
 		<TargetFramework>net10.0</TargetFramework>
 		<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-		<Authors>Shreyas Zare</Authors>
+		<Authors>Jason Wall with Claude</Authors>
 		<Company>Jason Wall</Company>
 		<Product>PorterDNS</Product>
 		<PackageProjectUrl>https://github.com/walljmdotcom/porterdns</PackageProjectUrl>
