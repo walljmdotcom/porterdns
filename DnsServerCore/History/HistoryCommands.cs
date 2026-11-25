@@ -18,7 +18,10 @@ namespace DnsServerCore.History;
 /// <param name="Protocol">A DnsTransportProtocol.</param>
 /// <param name="Answer">A JSON array of the answer's first records, each { type, ttl, data }.</param>
 /// <param name="BlockedSource">A <see cref="BlockedBy"/>, or null.</param>
-/// <param name="Via">The forwarder that answered, when one did.</param>
+/// <param name="Via">
+/// Where a resolved or cached answer came from: the forwarder's address as configured, or
+/// <see cref="Dns.AnswerSource.RootServersVia"/> for the root servers. Null when nothing says.
+/// </param>
 internal sealed record QueryRow(
     long Id,
     DateTimeOffset At,

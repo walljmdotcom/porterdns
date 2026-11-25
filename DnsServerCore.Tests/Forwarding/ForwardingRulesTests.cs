@@ -494,7 +494,7 @@ public sealed class ForwardingRulesTests
         Assert.Equal(valid, ForwardingRules.IsDomain(text));
     }
 
-    private static ForwardingRule Rule(string[] domains, string forwarder) =>
+    internal static ForwardingRule Rule(string[] domains, string forwarder) =>
         new(0, true, domains, [], [new RuleForwarder(DnsTransportProtocol.Udp, forwarder, false)]);
 
     /// <summary>The first forwarder of the rule a query gets, or null when no rule takes it.</summary>
@@ -521,7 +521,7 @@ public sealed class ForwardingRulesTests
     private static string Address(DnsDatagram response) =>
         Assert.IsType<DnsARecordData>(Assert.Single(response.Answer).RDATA).Address.ToString();
 
-    private static async Task<ForwardingRules> OpenAsync(ConfigFolder folder, Func<string, bool>? servedHere = null)
+    internal static async Task<ForwardingRules> OpenAsync(ConfigFolder folder, Func<string, bool>? servedHere = null)
     {
         DataStore data = await DataStore.OpenAsync(folder.Path, TestContext.Current.CancellationToken);
         await using LogManager log = NewLog(folder);

@@ -140,10 +140,13 @@ function whyHtml(query) {
         }
     } else {
         title = query.result === "dropped" ? "Why it got no answer" : "How it was answered";
+        const via = !query.via ? ""
+            : query.via.source === "root" ? " from the root servers"
+            : ` through ${esc(query.via.forwarder ?? "")}`;
         text = query.result === "dropped" ? "Porter sent no answer, so the device timed out or asked again. Porter drops a query it can't take on, such as one that arrives while the resolver is too busy, or a packet that was an answer rather than a question."
-            : query.result === "cached" ? "Answered from the cache."
+            : query.result === "cached" ? `Answered from the cache${via ? `, which was filled${via}` : ""}.`
             : query.result === "local" ? `Answered by your ${query.zone ? `<a href="/zones/${encodeURIComponent(query.zone)}">${esc(query.zone)}</a> zone` : "own zones"}.`
-            : `Resolved${query.via ? ` through ${esc(query.via.forwarder)}` : ""} in ${esc(duration(query.durationMs))}. Nothing blocked it.`;
+            : `Resolved${via} in ${esc(duration(query.durationMs))}. Nothing blocked it.`;
         if (canRule) {
             if (who) actions.push(["block", "device", `Block for ${who}`, ""]);
             actions.push(["block", "everyone", "Block for everyone", ""]);

@@ -4505,7 +4505,7 @@ namespace TechnitiumLibrary.Net.Dns
                     }
 
                     DnsDatagram finalResponse = new DnsDatagram(0, true, DnsOpcode.StandardQuery, false, false, true, true, false, false, rcode, [question], newAnswer, authority, additional);
-                    finalResponse.SetMetadata(null, responseRtt);
+                    finalResponse.SetMetadata(response.Metadata?.NameServer, responseRtt); //name the server that answered the question asked
 
                     return finalResponse;
                 }

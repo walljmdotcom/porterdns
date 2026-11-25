@@ -881,7 +881,7 @@ internal sealed class QueryHistory : IAsyncDisposable
             verdict.ListId,
             verdict.RuleId,
             verdict.Rule,
-            result == QueryResult.Resolved ? response?.Metadata?.NameServer?.ToString() : null
+            result is QueryResult.Resolved or QueryResult.Cached ? AnswerSource.ViaOf(response?.Metadata) : null
         );
 
         return new PendingQuery(row, hidden is null ? null : Hash(hidden));

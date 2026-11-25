@@ -4008,7 +4008,7 @@ namespace DnsServerCore.Dns
                 }
             }
 
-            finalResponse.SetMetadata(null, responseRtt);
+            finalResponse.SetMetadata(response.Metadata?.NameServer, responseRtt); //name the source of the answer to the question asked
 
             return finalResponse;
         }
@@ -4536,14 +4536,16 @@ namespace DnsServerCore.Dns
                     else
                     {
                         //do force recursive resolution
+                        RootServersDnsCache rootCache = new RootServersDnsCache(dnsCache);
+
                         response = await TechnitiumLibrary.TaskExtensions.TimeoutAsync(async delegate (CancellationToken cancellationToken1)
                         {
                             Stopwatch stopwatch = Stopwatch.StartNew();
 
-                            DnsDatagram response = await DnsClient.RecursiveResolveAsync(question, dnsCache, _proxy, _ipv6Mode, _udpPayloadSize, _randomizeName, _qnameMinimization, dnssecValidation, eDnsClientSubnet, _resolverRetries, _resolverTimeout, _resolverConcurrency, _resolverMaxStackCount, true, true, cancellationToken: cancellationToken1);
+                            DnsDatagram response = await DnsClient.RecursiveResolveAsync(question, rootCache, _proxy, _ipv6Mode, _udpPayloadSize, _randomizeName, _qnameMinimization, dnssecValidation, eDnsClientSubnet, _resolverRetries, _resolverTimeout, _resolverConcurrency, _resolverMaxStackCount, true, true, cancellationToken: cancellationToken1);
 
                             stopwatch.Stop();
-                            response = response.CloneWithMetadata(response.Metadata?.NameServer, stopwatch.Elapsed.TotalMilliseconds);
+                            response = response.CloneWithMetadata(AnswerSource.RootServers, stopwatch.Elapsed.TotalMilliseconds);
 
                             return response;
                         }, RECURSIVE_RESOLUTION_TIMEOUT);
@@ -4877,14 +4879,16 @@ namespace DnsServerCore.Dns
             else
             {
                 //do recursive resolution
+                RootServersDnsCache rootCache = new RootServersDnsCache(dnsCache);
+
                 return await TechnitiumLibrary.TaskExtensions.TimeoutAsync(async delegate (CancellationToken cancellationToken1)
                 {
                     Stopwatch stopwatch = Stopwatch.StartNew();
 
-                    DnsDatagram response = await DnsClient.RecursiveResolveAsync(question, dnsCache, _proxy, _ipv6Mode, _udpPayloadSize, _randomizeName, _qnameMinimization, dnssecValidation, eDnsClientSubnet, _resolverRetries, _resolverTimeout, _resolverConcurrency, _resolverMaxStackCount, true, true, null, context, cancellationToken1);
+                    DnsDatagram response = await DnsClient.RecursiveResolveAsync(question, rootCache, _proxy, _ipv6Mode, _udpPayloadSize, _randomizeName, _qnameMinimization, dnssecValidation, eDnsClientSubnet, _resolverRetries, _resolverTimeout, _resolverConcurrency, _resolverMaxStackCount, true, true, null, context, cancellationToken1);
 
                     stopwatch.Stop();
-                    response = response.CloneWithMetadata(response.Metadata?.NameServer, stopwatch.Elapsed.TotalMilliseconds);
+                    response = response.CloneWithMetadata(AnswerSource.RootServers, stopwatch.Elapsed.TotalMilliseconds);
 
                     return response;
                 }, RECURSIVE_RESOLUTION_TIMEOUT, cancellationToken);
@@ -5345,9 +5349,10 @@ namespace DnsServerCore.Dns
             }
 
             DnsDatagram finalResponse = new DnsDatagram(request.Identifier, true, DnsOpcode.StandardQuery, false, false, true, true, authenticData, checkingDisabled, rCode, request.Question, answer, authority, additional);
+            //every client waiting on a shared resolution gets the same metadata, and with it the answer's source
             DnsDatagramMetadata metadata = response.Metadata;
             if (metadata is not null)
-                finalResponse.SetMetadata(metadata.NameServer, metadata.RoundTripTime);
+                finalResponse.SetMetadata(metadata);
 
             return finalResponse;
         }

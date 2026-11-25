@@ -608,6 +608,67 @@ public sealed class QueryHistoryTests
         Assert.Equal(reversed, QueryHistory.ReverseName(name));
     }
 
+    public static TheoryData<string, DnsServerResponseType, string?, string?> Sources() =>
+        new()
+        {
+            { "resolved through a forwarder", DnsServerResponseType.Recursive, "192.0.2.53", "192.0.2.53" },
+            {
+                "resolved through a DoH forwarder",
+                DnsServerResponseType.Recursive,
+                "https://dns.example/dns-query",
+                "https://dns.example/dns-query"
+            },
+            { "resolved from the root servers", DnsServerResponseType.Recursive, "root", AnswerSource.RootServersVia },
+            { "resolved with no source", DnsServerResponseType.Recursive, null, null },
+            { "cached from a forwarder", DnsServerResponseType.Cached, "192.0.2.53:5353", "192.0.2.53:5353" },
+            { "cached from the root servers", DnsServerResponseType.Cached, "root", AnswerSource.RootServersVia },
+            { "local", DnsServerResponseType.Authoritative, "192.0.2.53", null },
+            { "blocked", DnsServerResponseType.Blocked, "192.0.2.53", null },
+            { "blocked upstream", DnsServerResponseType.UpstreamBlocked, "192.0.2.53", null },
+            { "blocked upstream, cached", DnsServerResponseType.UpstreamBlockedCached, "192.0.2.53", null },
+        };
+
+    /// <summary>
+    /// A resolved or cached query's row names where its answer came from, and every other row names nothing, even
+    /// when its response carries a name server.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Sources))]
+    public async Task Via_NamesTheSourceOfAResolvedOrCachedAnswer_AndNothingElse(
+        string what,
+        DnsServerResponseType type,
+        string? source,
+        string? via
+    )
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        NameServerAddress? server = source switch
+        {
+            null => null,
+            "root" => AnswerSource.RootServers,
+            _ when source.StartsWith("https:", StringComparison.Ordinal) =>
+                NameServerAddress.Parse(source, DnsTransportProtocol.Https),
+            _ => NameServerAddress.Parse(source, DnsTransportProtocol.Udp),
+        };
+
+        rig.Record(Query(Noon, ClientA, "via.test", type, source: server));
+
+        QueryRow row = Assert.Single(await rig.RowsAsync());
+        Assert.True(via == row.Via, what + " recorded " + (row.Via ?? "null"));
+    }
+
+    [Fact]
+    public async Task Via_IsNullForADroppedQuery()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+
+        rig.Record(Dropped(Noon, ClientA, "dropped.test"));
+
+        QueryRow row = Assert.Single(await rig.RowsAsync());
+        Assert.Equal(QueryResult.Dropped, (QueryResult)row.Result);
+        Assert.Null(row.Via);
+    }
+
     private static readonly QueryFilter Everything = new(null, null, null, null, null, null, null, null);
 
     private static string Ms(DateTime at) =>
@@ -629,7 +690,8 @@ public sealed class QueryHistoryTests
         DnsResourceRecordType type = DnsResourceRecordType.A,
         DnsTransportProtocol protocol = DnsTransportProtocol.Udp,
         string? answer = null,
-        BlockingVerdict? blocked = null
+        BlockingVerdict? blocked = null,
+        NameServerAddress? source = null
     )
     {
         DnsQuestionRecord[] question = [new(name, type, DnsClass.IN)];
@@ -643,6 +705,8 @@ public sealed class QueryHistoryTests
             : [new(name, DnsResourceRecordType.A, DnsClass.IN, 300, new DnsARecordData(IPAddress.Parse(answer)))];
         DnsDatagram response = new(1, true, DnsOpcode.StandardQuery, false, false, true, true, false, false, rcode,
             question, records);
+        if (source is not null)
+            response.SetMetadata(source);
 
         return new AnsweredQuery(
             at,
@@ -730,6 +794,9 @@ public sealed class QueryHistoryTests
         }
 
         public void Record(AnsweredQuery query) => History.Record(query);
+
+        public async Task<IReadOnlyList<QueryRow>> RowsAsync() =>
+            (await History.PageAsync(Everything, null, 100, TestContext.Current.CancellationToken)).Items;
 
         public async Task<List<string>> NamesAsync(QueryFilter filter) =>
             [

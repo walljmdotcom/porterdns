@@ -195,13 +195,61 @@ public sealed class QueryApiTests
         string[] lines = (await TextAsync(web, "queries/export?result=dropped", admin))
             .Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(2, lines.Length);
-        Assert.EndsWith(",192.0.2.1,,busy.test,A,dropped,,udp,7,,", lines[1], StringComparison.Ordinal);
+        Assert.EndsWith(",192.0.2.1,,busy.test,A,dropped,,udp,7,,,", lines[1], StringComparison.Ordinal);
 
         // The statistics count both drops.
         JsonElement stats = (await web.V1Async(HttpMethod.Get, "stats", session: admin))
             .Expect(HttpStatusCode.OK).Json;
         Assert.Equal(3, stats.GetProperty("totals").GetProperty("queries").GetInt64());
         Assert.Equal(2, stats.GetProperty("rcodes").GetProperty("dropped").GetInt64());
+    }
+
+    /// <summary>
+    /// A resolved or cached query's <c>via</c> names its forwarder, or says the root servers answered, in the list
+    /// and in the export.
+    /// </summary>
+    [Fact]
+    public async Task Via_NamesTheForwarderOrTheRootServers_InTheListAndTheExport()
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        string admin = await web.AdminSessionAsync();
+        QueryHistory history = History(web);
+        DateTime now = DateTime.UtcNow;
+        NameServerAddress forwarder = NameServerAddress.Parse("192.0.2.53", DnsTransportProtocol.Udp);
+
+        history.Record(
+            QueryHistoryTests.Query(
+                now,
+                "192.0.2.1",
+                "forwarded.test",
+                DnsServerResponseType.Recursive,
+                source: forwarder
+            )
+        );
+        history.Record(
+            QueryHistoryTests.Query(
+                now,
+                "192.0.2.1",
+                "root.test",
+                DnsServerResponseType.Cached,
+                source: AnswerSource.RootServers
+            )
+        );
+
+        JsonElement items = await ListAsync(web, "queries");
+        Assert.Equal(["root.test", "forwarded.test"], Names(items));
+        JsonElement root = items[0].GetProperty("via");
+        Assert.Equal("root", root.GetProperty("source").GetString());
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("forwarder").ValueKind);
+        JsonElement forwarded = items[1].GetProperty("via");
+        Assert.Equal("forwarder", forwarded.GetProperty("source").GetString());
+        Assert.Equal("192.0.2.53", forwarded.GetProperty("forwarder").GetString());
+
+        string[] lines = (await TextAsync(web, "queries/export", admin))
+            .Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(3, lines.Length);
+        Assert.EndsWith(",root.test,A,cached,noError,udp,3,,,root", lines[1], StringComparison.Ordinal);
+        Assert.EndsWith(",forwarded.test,A,resolved,noError,udp,3,,,192.0.2.53", lines[2], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -449,10 +497,10 @@ public sealed class QueryApiTests
         // The export is the same rows as CSV.
         string csv = await TextAsync(web, "queries/export?result=resolved", admin);
         string[] lines = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal("at,client,device,name,type,result,rcode,protocol,durationMs,answer,blockedBy", lines[0]);
+        Assert.Equal("at,client,device,name,type,result,rcode,protocol,durationMs,answer,blockedBy,via", lines[0]);
         Assert.Equal(3, lines.Length);
         Assert.EndsWith(
-            ",192.0.2.2,,failed.test,AAAA,resolved,serverFailure,tls,3,192.0.2.99,",
+            ",192.0.2.2,,failed.test,AAAA,resolved,serverFailure,tls,3,192.0.2.99,,",
             lines[1],
             StringComparison.Ordinal
         );

@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
 using DnsServerCore.Blocking;
+using DnsServerCore.Dns;
 using DnsServerCore.History;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -37,15 +38,35 @@ internal sealed record QueryBlockedResponse(
     BlockingRuleScope? Scope
 );
 
-/// <param name="Forwarder">The resolver that answered.</param>
-internal sealed record QueryViaResponse(string Forwarder);
+/// <summary>Where a resolved or cached answer came from.</summary>
+internal enum QueryViaSource
+{
+    /// <summary>A forwarder: one of the server's, a forwarding rule's, or a forwarder zone's.</summary>
+    Forwarder,
+
+    /// <summary>The server resolved the name itself, from the root servers.</summary>
+    Root,
+}
+
+/// <param name="Forwarder">The forwarder's address as configured; null for the root servers.</param>
+internal sealed record QueryViaResponse(QueryViaSource Source, string? Forwarder)
+{
+    /// <summary>The response for a stored row's via, or null when the row has none.</summary>
+    public static QueryViaResponse? Of(string? via) =>
+        via switch
+        {
+            null => null,
+            AnswerSource.RootServersVia => new QueryViaResponse(QueryViaSource.Root, null),
+            _ => new QueryViaResponse(QueryViaSource.Forwarder, via),
+        };
+}
 
 /// <param name="Device">Null when the client isn't a known device, or history hides addresses.</param>
 /// <param name="ClientAddress">Null when history hides addresses.</param>
 /// <param name="Rcode">The response code in lowerCamel; null for a dropped query, which got no response.</param>
 /// <param name="Answer">The first records of the answer.</param>
 /// <param name="Blocked">Set for a blocked query whose cause Porter knows.</param>
-/// <param name="Via">Set for a resolved query whose resolver is known.</param>
+/// <param name="Via">Set for a resolved or cached query whose answer's source is known.</param>
 /// <param name="Zone">Set for a query answered from a zone this server holds.</param>
 internal sealed record QueryResponse(
     long Id,
@@ -106,7 +127,7 @@ internal sealed class QueryDescriber
             row.DurationUs / 1000.0,
             Answer(row.Answer),
             Blocked((BlockedBy?)row.BlockedSource, row.BlockedListId, row.BlockedRuleId, row.BlockedRule),
-            row.Via is string forwarder ? new QueryViaResponse(forwarder) : null,
+            QueryViaResponse.Of(row.Via),
             result == QueryResult.Local ? _host.DnsServer.AuthZoneManager.FindAuthZoneInfo(row.Name)?.Name : null
         );
     }
@@ -364,7 +385,7 @@ internal sealed class QueryEndpoints
         response.Headers.ContentDisposition = "attachment; filename=\"queries.csv\"";
 
         StringBuilder text = new();
-        text.Append("at,client,device,name,type,result,rcode,protocol,durationMs,answer,blockedBy\r\n");
+        text.Append("at,client,device,name,type,result,rcode,protocol,durationMs,answer,blockedBy,via\r\n");
 
         long? before = null;
         do
@@ -383,7 +404,11 @@ internal sealed class QueryEndpoints
                 CsvCell(text,query.Protocol).Append(',');
                 CsvCell(text,query.DurationMs.ToString("0.###", CultureInfo.InvariantCulture)).Append(',');
                 CsvCell(text,string.Join(" ", query.Answer.Select(static answer => answer.Data))).Append(',');
-                CsvCell(text,query.Blocked is null ? null : query.Blocked.ListName ?? query.Blocked.Rule ?? "upstream");
+                string? blockedBy = query.Blocked is null
+                    ? null
+                    : query.Blocked.ListName ?? query.Blocked.Rule ?? "upstream";
+                CsvCell(text,blockedBy).Append(',');
+                CsvCell(text,query.Via is null ? null : query.Via.Forwarder ?? "root");
                 text.Append("\r\n");
             }
 

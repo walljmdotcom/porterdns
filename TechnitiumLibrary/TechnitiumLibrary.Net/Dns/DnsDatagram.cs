@@ -980,6 +980,14 @@ namespace TechnitiumLibrary.Net.Dns
             _metadata = new DnsDatagramMetadata(server, _size, rtt);
         }
 
+        public void SetMetadata(DnsDatagramMetadata metadata)
+        {
+            if (_metadata is not null)
+                throw new InvalidOperationException("Cannot overwrite existing Metadata.");
+
+            _metadata = metadata;
+        }
+
         public void SetIdentifier(ushort id)
         {
             _ID = id;
