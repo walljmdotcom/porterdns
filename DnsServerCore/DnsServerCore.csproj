@@ -59,8 +59,8 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
-		<PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.13" />
+		<PackageReference Include="BouncyCastle.Cryptography" />
+		<PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
 	</ItemGroup>
 
 	<!-- porter.db and history.db: typed commands from .sql files, and migrations embedded in this assembly. -->
@@ -69,10 +69,10 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="JMW.Database.Sqlite.Abstractions" Version="0.2.0" />
-		<PackageReference Include="JMW.Database.Sqlite.Generators" Version="0.2.0" PrivateAssets="all" />
-		<PackageReference Include="JMW.Migrations.Sqlite" Version="0.2.0" />
-		<PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="10.0.11" />
+		<PackageReference Include="JMW.Database.Sqlite.Abstractions" />
+		<PackageReference Include="JMW.Database.Sqlite.Generators" PrivateAssets="all" />
+		<PackageReference Include="JMW.Migrations.Sqlite" />
+		<PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" />
 	</ItemGroup>
 
 	<!-- Each database's migrations are its own folder under Data/Migrations, read by path from the embedded file

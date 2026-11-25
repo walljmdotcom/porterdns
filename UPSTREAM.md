@@ -86,4 +86,5 @@ List each change PorterDNS makes inside `TechnitiumLibrary/` here, with the file
 
 - The six project folders on the skip list are deleted, since nothing referenced them. A library commit that also touches one of them fails to apply as a whole, so limit the diff to the folders that remain: `git show <commit> -- <folder>... | git apply -3 --directory=TechnitiumLibrary`.
 - `TechnitiumLibrary.sln` no longer lists those six projects.
+- `TechnitiumLibrary.Net/TechnitiumLibrary.Net.csproj` names no BouncyCastle version. The repo's `Directory.Packages.props` sets every package version, so a library commit that bumps BouncyCastle conflicts there: move the new version into `Directory.Packages.props` instead.
 - `TechnitiumLibrary.Security.OTP/AuthenticatorKeyUri.cs` has no `GetQRCodePngImage`, and `TechnitiumLibrary.Security.OTP.csproj` has no QRCoder reference. The web UI shows the setup secret as text, so nothing drew a QR code and the package was carried for nothing.
