@@ -60,9 +60,6 @@ sealed partial class AuthManager
             else
                 throw Damaged("it holds users, groups, grants, or sessions but no sign-in settings");
 
-            _staticSessions = null;
-            LoadStaticSessions();
-
             if (resetAdmin)
                 ResetAdmin();
 
