@@ -44,14 +44,6 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
         Assert.Equal(files.Split(',').Order(StringComparer.Ordinal), download.Entries);
     }
 
-    [Fact]
-    public async Task TheAppsPart_HoldsOnlyTheAppsFolder()
-    {
-        string[] entries = (await BackupCalls.DownloadAsync(_web, "apps")).Entries;
-
-        Assert.All(entries, static entry => Assert.StartsWith("apps/", entry, StringComparison.Ordinal));
-    }
-
     /// <summary>
     /// The copy is a whole database a server could start on, taken while this one runs, with a zone made a moment
     /// ago and not yet saved by its timer in it. No copy is left in the config folder.
@@ -87,6 +79,7 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
     [InlineData("porter,nope", "isn't a part")]
     [InlineData("zones", "isn't a part")]
     [InlineData("signIn", "isn't a part")]
+    [InlineData("apps", "isn't a part")]
     public async Task BadParts_AreRefused(string parts, string message)
     {
         BackupDownload download = await BackupCalls.DownloadAsync(_web, parts);
@@ -139,7 +132,6 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
     [Theory]
     [InlineData("porter", "administration", "delete", "delete")]
     [InlineData("history", "logs", "view", "delete")]
-    [InlineData("apps", "apps", "view", "delete")]
     public async Task APart_NeedsItsSectionsFlag(string part, string section, string download, string restore)
     {
         string user = await _web.CreateUserAsync("backup-" + part);
@@ -154,9 +146,9 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
             new { settings = WebServiceHarness.Flags(view: true, modify: true, delete: true) },
             "settings only " + part
         );
-        byte[] other = part == "apps"
+        byte[] other = part == "porter"
             ? Zips.Of(("history.db", "x"u8.ToArray()))
-            : Zips.Of(("apps/Example/dnsApp.config", "x"u8.ToArray()));
+            : Zips.Of(("porter.db", "x"u8.ToArray()));
 
         BackupDownload refused = await BackupCalls.DownloadAsync(_web, part, token: settingsOnly);
         Assert.Equal(HttpStatusCode.Forbidden, refused.Status);
@@ -224,14 +216,13 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
     {
         string folder = _web.WebService.ConfigFolder;
         string parent = Path.GetDirectoryName(folder) ?? folder;
-        byte[] zip = Zips.Of(("apps/Kept/dnsApp.config", "kept"u8.ToArray()), (entry, "planted"u8.ToArray()));
+        byte[] zip = Zips.Of(("history.db", "kept"u8.ToArray()), (entry, "planted"u8.ToArray()));
 
-        V1Reply reply = await BackupCalls.RestoreAsync(_web, zip, "apps");
+        V1Reply reply = await BackupCalls.RestoreAsync(_web, zip, "history");
 
         Assert.Contains("outside", BackupCalls.FieldErrors(reply, "file")[0], StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(parent, "evil.dll")));
         Assert.False(File.Exists(Path.Combine(parent, "evil.config")));
-        Assert.False(Directory.Exists(Path.Combine(folder, "apps", "Kept")));
         AssertNothingStaged();
     }
 

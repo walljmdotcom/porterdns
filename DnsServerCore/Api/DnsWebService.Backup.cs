@@ -42,7 +42,6 @@ public sealed partial class DnsWebService
             zip,
             parts.HasFlag(BackupParts.Porter),
             parts.HasFlag(BackupParts.History),
-            parts.HasFlag(BackupParts.Apps),
             cancellationToken
         );
     }
@@ -58,7 +57,6 @@ public sealed partial class DnsWebService
             archive,
             parts.HasFlag(BackupParts.Porter),
             parts.HasFlag(BackupParts.History),
-            parts.HasFlag(BackupParts.Apps),
             cancellationToken
         );
     }

@@ -7,7 +7,6 @@ using DnsServerCore.Api;
 using DnsServerCore.Auth;
 using DnsServerCore.Dhcp;
 using DnsServerCore.Dns;
-using DnsServerCore.Dns.Applications;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using TechnitiumLibrary.Net;
@@ -38,8 +37,6 @@ public sealed partial class DnsWebService : IApiHost
     ApiEvents IApiHost.Events => _apiEvents;
 
     StatsManager IApiHost.Stats => _dnsServer.StatsManager;
-
-    DnsApplicationManager IApiHost.Apps => _dnsServer.DnsApplicationManager;
 
     DnsServer IApiHost.DnsServer => _dnsServer;
 

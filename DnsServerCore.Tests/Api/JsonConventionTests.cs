@@ -20,7 +20,6 @@ public sealed class JsonConventionTests : IClassFixture<RunningWebService>
     private static readonly string[] Sections =
     [
         "administration",
-        "apps",
         "blocking",
         "cache",
         "dashboard",

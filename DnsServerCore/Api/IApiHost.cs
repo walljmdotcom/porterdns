@@ -11,7 +11,6 @@ using DnsServerCore.Blocking;
 using DnsServerCore.Devices;
 using DnsServerCore.Dhcp;
 using DnsServerCore.Dns;
-using DnsServerCore.Dns.Applications;
 using DnsServerCore.History;
 using Microsoft.AspNetCore.Http;
 
@@ -29,9 +28,6 @@ internal interface IApiHost
 
     /// <summary>The DNS server's statistics.</summary>
     StatsManager Stats { get; }
-
-    /// <summary>The installed DNS apps.</summary>
-    DnsApplicationManager Apps { get; }
 
     /// <summary>The DNS server the web service runs, for lookups and its cache.</summary>
     DnsServer DnsServer { get; }

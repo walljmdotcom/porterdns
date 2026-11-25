@@ -905,28 +905,6 @@ fieldset.field legend { font-weight: 600; font-size: 13px; padding: 0; margin-bo
 
 /* ---------- System ---------- */
 
-.toolbar .toolbar-text { margin: 0; flex: 1; min-width: 240px; }
-
-.apps { display: grid; gap: 12px; }
-
-.app { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; padding: 16px 20px; align-items: center; }
-
-.app h3 { margin: 0; font-size: 15px; display: flex; gap: 8px; align-items: center; }
-
-.app p { margin: 4px 0 0; color: var(--ink-2); font-size: 13px; max-width: 70ch; white-space: pre-line; }
-
-.app p.muted { color: var(--muted); }
-
-.app .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-
-.json { font-family: var(--mono); font-size: 12.5px; min-height: 380px; white-space: pre; tab-size: 2; }
-
-.json-state { font-size: 12.5px; }
-
-.json-state.ok { color: var(--good); }
-
-.json-state.err { color: var(--bad); }
-
 .section-title .btn { margin-left: auto; align-self: center; }
 
 .section-gap { margin-bottom: 28px; }
@@ -977,8 +955,6 @@ code { font-family: var(--mono); font-size: .92em; }
     .logs { grid-template-columns: 1fr; }
     .log-days { border-right: 0; border-bottom: 1px solid var(--line); display: flex; overflow-x: auto; }
     .about dl { grid-template-columns: 1fr; }
-    .app { grid-template-columns: 1fr; }
-    .app .acts { justify-content: flex-start; }
 }
 
 /* ---------- Look up ---------- */

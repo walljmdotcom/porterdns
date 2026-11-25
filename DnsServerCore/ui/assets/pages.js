@@ -53,7 +53,7 @@ export const pages = [
     },
     {
         id: "system", path: "system", label: "System", key: "y", sections: [], secondary: true,
-        title: "System", blurb: "Apps, who has access, the server's own log, and what's running.",
+        title: "System", blurb: "Who has access, the server's own log, and what's running.",
         render: renderSystem, commands: systemCommands,
     },
     {

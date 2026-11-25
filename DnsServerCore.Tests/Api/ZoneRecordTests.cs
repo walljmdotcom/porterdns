@@ -764,16 +764,10 @@ public sealed class ZoneRecordTests : IClassFixture<RunningWebService>
     }
 
     [Fact]
-    public async Task AppRecords_NameAnInstalledAppAndItsRecordClass()
+    public async Task AppRecords_TakeOnlyAutoPtrsRecordClass()
     {
         const string zone = "rec-app.test";
         await CreatePrimaryAsync(_web, zone);
-        MultipartFormDataContent upload = new()
-        {
-            { new StringContent("AutoPtr"), "name" },
-            { new ByteArrayContent(Zips.AutoPtrApp()), "file", "app.zip" },
-        };
-        (await AsAdminAsync(_web, HttpMethod.Post, "apps", upload)).Expect(HttpStatusCode.Created);
 
         const string data = """
             {"app":"AutoPtr","class":"AutoPtr.App","data":"{\"prefix\":\"\",\"suffix\":\".home\"}"}
@@ -782,37 +776,24 @@ public sealed class ZoneRecordTests : IClassFixture<RunningWebService>
         AssertJson(data, added.GetProperty("data"));
 
         (await Send(HttpMethod.Post, zone, Body("*", "APP", data))).Expect(HttpStatusCode.Conflict, "conflict");
-        Assert.Equal(["data.app"], RefusedFields(await Send(HttpMethod.Post, zone,
-            Body("x", "APP", """{"app":"Missing","class":"Other.App","data":""}"""))));
 
-        // The server makes Auto PTR's answers itself, so a record of that class needs no app, named or installed.
+        // The server makes Auto PTR's answers itself, so a record of that class needs no app named.
         const string unnamed = """{"class":"AutoPtr.App","data":"{\"suffix\":\".home\"}"}""";
         JsonElement noApp = await AddAsync(zone, "ptr-a", "APP", unnamed);
         Assert.Equal("Auto PTR", noApp.GetProperty("data").GetProperty("app").GetString());
         await AddAsync(zone, "ptr-b", "APP", """{"app":"Missing","class":"AutoPtr.App","data":"{}"}""");
         Assert.Equal(["data.data"], RefusedFields(await Send(HttpMethod.Post, zone,
             Body("x", "APP", """{"app":"Missing","class":"AutoPtr.App","data":""}"""))));
-        Assert.Equal(["data.class"], RefusedFields(await Send(HttpMethod.Post, zone,
-            Body("x", "APP", """{"app":"AutoPtr","class":"AutoPtr.Nope","data":""}"""))));
         Assert.Equal(["data.data"], RefusedFields(await Send(HttpMethod.Post, zone,
             Body("x", "APP", """{"app":"AutoPtr","class":"AutoPtr.App","data":"{broken"}"""))));
-        Assert.Equal(["data.app", "data.class"], RefusedFields(await Send(HttpMethod.Post, zone,
-            Body("x", "APP", """{"data":""}"""))));
 
-        // A zone editor picks the app and class from GET /apps, whose apps: view Everyone holds by default.
-        string editor = await UserSessionAsync(_web, "rec-app-editor", PermissionFlag.ViewModifyDelete);
-        GrantZone(_web, zone, "rec-app-editor", PermissionFlag.ViewModifyDelete);
-        Assert.True(_web.AuthManager.IsPermitted(
-            PermissionSection.Apps,
-            UserNamed(_web, "rec-app-editor"),
-            PermissionFlag.View
-        ));
-        JsonElement app = Assert.Single(
-            (await _web.V1Async(HttpMethod.Get, "apps", session: editor)).Expect(HttpStatusCode.OK).Json
-                .GetProperty("items").EnumerateArray(),
-            static item => item.GetProperty("name").GetString() == "AutoPtr"
-        );
-        Assert.Equal("AutoPtr.App", app.GetProperty("recordClasses")[0].GetProperty("class").GetString());
+        // No other class has anything to answer it.
+        Assert.Equal(["data.class"], RefusedFields(await Send(HttpMethod.Post, zone,
+            Body("x", "APP", """{"app":"Missing","class":"Other.App","data":""}"""))));
+        Assert.Equal(["data.class"], RefusedFields(await Send(HttpMethod.Post, zone,
+            Body("x", "APP", """{"app":"AutoPtr","class":"AutoPtr.Nope","data":""}"""))));
+        Assert.Equal(["data.class"], RefusedFields(await Send(HttpMethod.Post, zone,
+            Body("x", "APP", """{"data":""}"""))));
     }
 
     [Fact]

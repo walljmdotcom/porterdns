@@ -31,9 +31,6 @@ internal enum BackupParts : byte
 
     /// <summary>history.db: statistics and the query log.</summary>
     History = 2,
-
-    /// <summary>Installed DNS apps and their configs.</summary>
-    Apps = 4,
 }
 
 internal sealed record BackupInspectResponse(IReadOnlyList<string> Parts);
@@ -44,26 +41,23 @@ internal sealed record BackupRestoreResponse(IReadOnlyList<string> Parts);
 internal static class BackupZip
 {
     private const string Field = "parts";
-    private const string PartList = "Use porter, history, or apps.";
+    private const string PartList = "Use porter or history.";
 
     private static readonly (string Name, BackupParts Part)[] Parts =
     [
         ("porter", BackupParts.Porter),
         ("history", BackupParts.History),
-        ("apps", BackupParts.Apps),
     ];
 
     /// <summary>
     /// The section each part belongs to, and the flag it needs there on top of the settings: delete every backup
     /// call holds. porter.db holds password hashes, sessions, and keys, so it needs administration: delete to
-    /// download as well as to restore. The others need view to download and delete to restore, since a restored app
-    /// runs its own code.
+    /// download as well as to restore. history.db needs logs: view to download and delete to restore.
     /// </summary>
     private static readonly PartOwner[] Owners =
     [
         new(BackupParts.Porter, PermissionSection.Administration, PermissionFlag.Delete, PermissionFlag.Delete),
         new(BackupParts.History, PermissionSection.Logs, PermissionFlag.View, PermissionFlag.Delete),
-        new(BackupParts.Apps, PermissionSection.Apps, PermissionFlag.View, PermissionFlag.Delete),
     ];
 
     /// <summary>
@@ -138,8 +132,6 @@ internal static class BackupZip
                 parts |= BackupParts.Porter;
             else if (entry.FullName == DataStore.FileName(DatabaseName.History))
                 parts |= BackupParts.History;
-            else if (IsAppFile(entry))
-                parts |= BackupParts.Apps;
         }
 
         return parts;
@@ -148,11 +140,8 @@ internal static class BackupZip
     /// <summary>Refuses a zip that holds no part, for <see cref="ZipUpload.OpenAsync"/>.</summary>
     public static string? HasParts(ZipArchive archive) =>
         PartsIn(archive) == BackupParts.None
-            ? "The file isn't a Porter backup: it holds no porter.db, history.db, or apps."
+            ? "The file isn't a Porter backup: it holds no porter.db or history.db."
             : null;
-
-    private static bool IsAppFile(ZipArchiveEntry entry) =>
-        entry.FullName.StartsWith(DatabaseBackup.AppsFolder + "/", StringComparison.Ordinal) && (entry.Name.Length > 0);
 }
 
 /// <summary>
@@ -163,7 +152,7 @@ internal static class BackupZip
 /// </summary>
 internal sealed class BackupEndpoints
 {
-    /// <summary>A backup holds whole databases, so it may be far larger than an app's zip.</summary>
+    /// <summary>A backup holds whole databases, so its limits are large.</summary>
     internal static ZipUploadLimits UploadLimits { get; } =
         new(1024L * 1024 * 1024, 8L * 1024 * 1024 * 1024, 10_000);
 

@@ -13,9 +13,9 @@ using TechnitiumLibrary.Net.Dns.ResourceRecords;
 namespace DnsServerCore.Dns;
 
 /// <summary>
-/// The core blocking in the query path. It is asked before upstream's built-in lists and the blocking apps, which
-/// still run after it until they are removed: a name it allows is answered, a name it blocks gets the blocked answer,
-/// and a name it has nothing on goes to them.
+/// The core blocking in the query path. It is asked before upstream's built-in lists, which still run after it until
+/// they are removed: a name it allows is answered, a name it blocks gets the blocked answer, and a name it has
+/// nothing on goes to them.
 /// </summary>
 public sealed partial class DnsServer
 {

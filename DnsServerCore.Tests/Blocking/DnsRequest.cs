@@ -26,17 +26,6 @@ internal static class DnsRequest
         );
 
     /// <summary>
-    /// A request as the server hands it to a blocking handler after it arrived on
-    /// <paramref name="localEndPoint"/>.
-    /// </summary>
-    public static DnsDatagram ArrivedOn(NameServerAddress localEndPoint, string name)
-    {
-        DnsDatagram request = For(name);
-        request.SetMetadata(localEndPoint);
-        return request;
-    }
-
-    /// <summary>
     /// Lists load on a thread pool item the caller cannot await, so tests poll for a domain the list
     /// is known to decide.
     /// </summary>

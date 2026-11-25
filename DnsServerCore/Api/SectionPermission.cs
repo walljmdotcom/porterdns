@@ -46,7 +46,6 @@ internal static class ApiSections
     public static ReadOnlySpan<PermissionSection> All =>
         [
             PermissionSection.Administration,
-            PermissionSection.Apps,
             PermissionSection.Blocking,
             PermissionSection.Cache,
             PermissionSection.Dashboard,
@@ -63,7 +62,6 @@ internal static class ApiSections
         section switch
         {
             PermissionSection.Administration => "administration",
-            PermissionSection.Apps => "apps",
             PermissionSection.Blocking => "blocking",
             PermissionSection.Cache => "cache",
             PermissionSection.Dashboard => "dashboard",

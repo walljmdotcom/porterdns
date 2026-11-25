@@ -33,7 +33,6 @@ const FLAG_LABELS = { view: "View", modify: "Modify", delete: "Delete" };
 const BACKUP_PARTS = [
     { id: "porter", label: "Everything Porter keeps", hint: "Settings, users and sign-in, zones and their keys, DHCP, devices, blocking, and certificates. It holds password hashes and keys, so keep the file somewhere safe.", section: "administration", sectionLabel: "Administration", download: "delete", restore: "delete", included: true },
     { id: "history", label: "Charts and history", hint: "Statistics and query history, which can be large.", section: "logs", sectionLabel: "Logs", download: "view", restore: "delete", included: false },
-    { id: "apps", label: "Apps and their settings", hint: "Installed DNS apps, their code, and their configs.", section: "apps", sectionLabel: "Apps", download: "view", restore: "delete", included: true },
 ];
 
 /** The largest backup file a restore takes, as the server limits it. */

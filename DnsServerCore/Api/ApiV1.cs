@@ -41,7 +41,6 @@ internal static class ApiV1
         BackupEndpoints.Map(api, host);
         MetricsEndpoints.Map(api, host);
         EventEndpoints.Map(api, host);
-        AppEndpoints.Map(api, host);
         ServerLogEndpoints.Map(api, host);
         SystemEndpoints.Map(api, host);
         LookupEndpoints.Map(api, host);

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
-using System.Net.Http;
 using System.Text.Json;
 using System.Threading.Tasks;
 using DnsServerCore.Data;
@@ -89,30 +88,6 @@ public sealed class BackupRestoreTests
         Assert.False(File.Exists(Path.Combine(folder, "porter.db" + DatabaseBackup.ReplacedSuffix)));
     }
 
-    [Fact]
-    public async Task RestoringApps_PutsBackAnUninstalledApp_AndDropsALaterOne()
-    {
-        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
-        string admin = await web.AdminSessionAsync();
-        (await InstallAsync(web, admin, "Restored")).Expect(HttpStatusCode.Created);
-        byte[] zip = await BackupCalls.TakeAsync(web, "apps");
-        Assert.Contains("apps/Restored/dnsApp.config", Zips.EntriesOf(zip));
-
-        (await web.V1Async(HttpMethod.Delete, "apps/Restored", session: admin)).Expect(HttpStatusCode.NoContent);
-        (await InstallAsync(web, admin, "Later")).Expect(HttpStatusCode.Created);
-
-        (await BackupCalls.RestoreAsync(web, zip, "apps")).Expect(HttpStatusCode.OK);
-        await web.RestartAsync();
-
-        JsonElement apps = (await web.V1Async(HttpMethod.Get, "apps", session: await web.AdminSessionAsync()))
-            .Expect(HttpStatusCode.OK).Json;
-        string[] names = [.. apps.GetProperty("items").EnumerateArray()
-            .Select(static app => app.GetProperty("name").GetString() ?? "")];
-        Assert.Equal(["Restored"], names);
-        string replaced = Path.Combine(web.WebService.ConfigFolder, "apps" + DatabaseBackup.ReplacedSuffix);
-        Assert.True(Directory.Exists(replaced));
-    }
-
     /// <summary>
     /// A second restore before the restart replaces the first, and a second restore after one keeps only the newest
     /// replaced copy.
@@ -186,16 +161,6 @@ public sealed class BackupRestoreTests
         Dictionary<string, object?> cache = SettingsCalls.Editable(await SettingsCalls.GetAsync(web, "cache"));
         cache["maximumTtl"] = seconds;
         (await SettingsCalls.PutAsync(web, "cache", cache)).Expect(HttpStatusCode.OK);
-    }
-
-    private static Task<V1Reply> InstallAsync(WebServiceHarness web, string session, string name)
-    {
-        MultipartFormDataContent install = new()
-        {
-            { new StringContent(name), "name" },
-            { new ByteArrayContent(Zips.RebindingApp()), "file", "app.zip" },
-        };
-        return web.V1Async(HttpMethod.Post, "apps", install, session);
     }
 
     private static string[] Strings(JsonElement array) =>

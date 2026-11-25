@@ -223,8 +223,6 @@ internal sealed class MergePatch
 [JsonSerializable(typeof(SignInSettingsRequest))]
 [JsonSerializable(typeof(SignInSettingsResponse))]
 [JsonSerializable(typeof(NoticeEvent))]
-[JsonSerializable(typeof(AppResponse))]
-[JsonSerializable(typeof(ItemsResponse<AppResponse>))]
 [JsonSerializable(typeof(ItemsResponse<ServerLogFileResponse>))]
 [JsonSerializable(typeof(ServerLogPageResponse))]
 [JsonSerializable(typeof(SystemResponse))]

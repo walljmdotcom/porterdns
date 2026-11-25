@@ -32,8 +32,8 @@ namespace DnsServerCore.Dns
 
         #region constructor
 
-        public ResolverPrefetchDnsCache(DnsServer dnsServer, bool skipDnsAppAuthoritativeRequestHandlers, DnsQuestionRecord prefetchQuestion)
-            : base(dnsServer, skipDnsAppAuthoritativeRequestHandlers)
+        public ResolverPrefetchDnsCache(DnsServer dnsServer, DnsQuestionRecord prefetchQuestion)
+            : base(dnsServer)
         {
             _prefetchQuestion = prefetchQuestion;
         }
@@ -52,7 +52,7 @@ namespace DnsServerCore.Dns
                     return Task.FromResult<DnsDatagram>(null); //dont give answer from cache for prefetch question
 
                 //return closest name servers so that the recursive resolver queries them to refreshes cache instead of returning response from cache
-                return QueryClosestDelegationAsync(request);
+                return Task.FromResult(QueryClosestDelegation(request));
             }
 
             return base.QueryAsync(request, serveStale, findClosestNameServers, resetExpiry);

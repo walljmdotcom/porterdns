@@ -1,11 +1,11 @@
-// The System page. The path picks the tab: /system/apps, /access (also reached as /tokens and /sessions),
-// /log, and /about. The query holds the rest: the app whose settings are open (`app`), and on the log tab, after the
-// day in the path, the text filter (`q`) and the page of older lines (`cursor`).
+// The System page. The path picks the tab: /system/access (also reached as /tokens and /sessions), /log, and
+// /about. On the log tab the query holds the rest, after the day in the path: the text filter (`q`) and the page of
+// older lines (`cursor`).
 
 import { api, ApiError, apiUrl, errorText } from "./api.js";
 import { confirmDialog, esc, formatAgo, setError, sheet, showModal, wireCopy } from "./dom.js";
 import { LOGIN, currentLocation, navigate, param, parseRoute, withParam } from "./router.js";
-import { closeSheet, closeSheetOffPage, showSheet, syncSheet } from "./sheets.js";
+import { closeSheet, closeSheetOffPage } from "./sheets.js";
 import { toast } from "./toast.js";
 import { SECTIONS, sectionLabel } from "./users.js";
 
@@ -17,7 +17,6 @@ const FLAGS = ["view", "modify", "delete"];
 closeSheetOffPage(SHEET_ID, "system");
 
 const TABS = [
-    { id: "apps", label: "Apps", can: me => me.permissions.apps?.view === true },
     { id: "access", label: "Access", can: () => true },
     { id: "log", label: "Server log", can: me => me.permissions.logs?.view === true },
     { id: "about", label: "About", can: () => true },
@@ -120,345 +119,6 @@ async function show(v, route, anchor) {
         target.innerHTML = `<div class="empty"><strong>${error.code === "forbidden" ? "No access" : "This didn't load"}</strong>${esc(errorText(error))}<br><button class="btn" type="button" id="system-retry">Try again</button></div>`;
         target.querySelector("#system-retry").addEventListener("click", () => refresh());
     }
-}
-
-/** Copies the text of an input to the clipboard, or selects it for the user to copy. */
-// Apps
-
-const appsView = {
-    skeleton: v => `
-        <div class="toolbar">
-            <p class="muted toolbar-text">Apps add behavior to the DNS engine. Install one from its zip; there's no app store.</p>
-            ${can(v.me, "apps", "delete") ? `<button class="btn primary" type="button" id="install-app">Install from a zip</button>` : ""}
-        </div>
-        <div class="apps" id="system-content"><div class="panel"><div class="empty">Loading…</div></div></div>`,
-
-    wire(v, body) {
-        body.querySelector("#install-app")?.addEventListener("click", () => openInstallSheet());
-        body.querySelector("#system-content").addEventListener("click", event => {
-            const button = event.target instanceof Element ? event.target.closest("button[data-action]") : null;
-            if (button === null) return;
-            const name = button.dataset.app;
-            if (button.dataset.action === "update") openUpdateSheet(name);
-            else if (button.dataset.action === "uninstall") uninstall(name);
-        });
-    },
-
-    async load() {
-        return (await api.get("/apps")).items;
-    },
-
-    async draw(v) {
-        const content = v.root.querySelector("#system-content");
-        const manage = can(v.me, "apps", "delete");
-        if (v.data.length === 0) {
-            content.innerHTML = `<div class="panel"><div class="empty"><strong>No apps are installed</strong>${manage ? "Install one from its zip." : "Someone with Delete on Apps can install one."}</div></div>`;
-        } else {
-            content.innerHTML = v.data.map(app => `
-                <div class="panel app">
-                    <div>
-                        <h3>${esc(app.name)} <span class="chip">${esc(app.version)}</span></h3>
-                        ${app.description ? `<p>${esc(app.description)}</p>` : ""}
-                        ${app.recordClasses.length ? `<p class="muted">Adds the APP record ${app.recordClasses.length === 1 ? "class" : "classes"} ${app.recordClasses.map(c => esc(c.class)).join(", ")}.</p>` : ""}
-                    </div>
-                    <div class="acts">
-                        <a class="btn small" href="${esc(tabUrl("apps", "", { app: app.name }))}">Settings</a>
-                        ${manage ? `
-                        <button class="btn small quiet" type="button" data-action="update" data-app="${esc(app.name)}">Update from a zip</button>
-                        <button class="btn small quiet bad" type="button" data-action="uninstall" data-app="${esc(app.name)}">Uninstall</button>` : ""}
-                    </div>
-                </div>`).join("");
-        }
-
-        syncAppSheet(v);
-    },
-};
-
-/** Opens, keeps, or closes the app settings sheet to match the URL's `app`. */
-function syncAppSheet(v) {
-    const name = param("app");
-    const key = name ? "app:" + name : "";
-    syncSheet(SHEET_ID, key, () => openAppSheet(v, name, key));
-}
-
-async function openAppSheet(v, name, key) {
-    const app = v.data.find(a => a.name === name);
-    if (app === undefined) {
-        toast(`There's no app named ${name}.`, { level: "warning" });
-        navigate(withParam("app", ""), { replace: true });
-        return;
-    }
-
-    let saved;
-    try {
-        saved = await api.get(`/apps/${encodeURIComponent(name)}/config`);
-    } catch (error) {
-        fail(error);
-        return;
-    }
-    if (param("app") !== name) return;
-
-    const write = can(v.me, "apps", "modify");
-    const dialog = sheet(
-        SHEET_ID,
-        app.name,
-        `
-        ${app.description ? `<p class="muted">${esc(app.description)}</p>` : ""}
-        ${write ? "" : `<p class="notice">Changing an app's settings needs the Modify permission on Apps.</p>`}
-        <div class="field">
-            <label for="app-config">Settings</label>
-            <textarea class="input json" id="app-config" spellcheck="false" ${write ? "" : "readonly"} aria-describedby="app-config-state app-config-error"></textarea>
-            <span class="json-state" id="app-config-state"></span>
-            <p class="err" id="app-config-error" role="alert"></p>
-        </div>`,
-        `${write ? `<button class="btn quiet footer-start" type="button" id="app-format">Format</button>` : ""}<button class="btn quiet" type="button" data-close>${write ? "Cancel" : "Close"}</button>${write ? `<button class="btn primary" type="submit" id="app-save">Save settings</button>` : ""}`
-    );
-    const text = dialog.querySelector("#app-config");
-    const state = dialog.querySelector("#app-config-state");
-    text.value = typeof saved === "string" ? saved : "";
-
-    const check = () => {
-        const result = checkJson(text.value);
-        state.textContent = result.message;
-        state.className = "json-state " + (result.ok ? "ok" : "err");
-        return result;
-    };
-    text.addEventListener("input", () => {
-        check();
-        setError(dialog, "app-config-error", null);
-    });
-    check();
-
-    dialog.querySelector("#app-format")?.addEventListener("click", () => {
-        try {
-            text.value = JSON.stringify(JSON.parse(text.value), null, 2);
-            check();
-        } catch {
-            state.textContent = "Only plain JSON can be formatted; comments and trailing commas would be lost.";
-            state.className = "json-state err";
-        }
-    });
-
-    dialog.querySelector("form").addEventListener("submit", async event => {
-        event.preventDefault();
-        if (!write) return;
-        setError(dialog, "app-config-error", null);
-        const save = dialog.querySelector("#app-save");
-        save.disabled = true;
-        try {
-            await api.putText(`/apps/${encodeURIComponent(name)}/config`, text.value);
-            const before = typeof saved === "string" ? saved : "";
-            dialog.close();
-            toast(`Saved ${app.name} settings.`, {
-                action: {
-                    label: "Undo",
-                    run: async () => {
-                        try {
-                            await api.putText(`/apps/${encodeURIComponent(name)}/config`, before);
-                            toast("Undone.");
-                        } catch (error) {
-                            fail(error);
-                        }
-                    },
-                },
-            });
-        } catch (error) {
-            save.disabled = false;
-            const field = error instanceof ApiError ? error.fieldError("config") : null;
-            setError(dialog, "app-config-error", field ? `${error.title} ${field}` : errorText(error));
-            text.focus();
-        }
-    });
-
-    showSheet(dialog, key, "app");
-    text.focus();
-}
-
-/**
- * Checks config text the way the server parses it: JSON with comments and trailing commas allowed. Empty text is
- * fine too; it removes the app's config.
- */
-function checkJson(text) {
-    if (text.trim() === "") return { ok: true, message: "Empty: saving removes the app's settings file." };
-    try {
-        JSON.parse(stripJsonExtras(text));
-        return { ok: true, message: "Valid JSON" };
-    } catch (error) {
-        return { ok: false, message: error instanceof SyntaxError ? error.message : "Not valid JSON" };
-    }
-}
-
-/** Removes comments and trailing commas outside strings, which the server's JSON reader accepts. */
-function stripJsonExtras(text) {
-    let out = "";
-    let i = 0;
-    while (i < text.length) {
-        const c = text[i];
-        if (c === '"') {
-            let j = i + 1;
-            while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
-            out += text.slice(i, j + 1);
-            i = j + 1;
-        } else if (c === "/" && text[i + 1] === "/") {
-            while (i < text.length && text[i] !== "\n") i++;
-        } else if (c === "/" && text[i + 1] === "*") {
-            const end = text.indexOf("*/", i + 2);
-            i = end < 0 ? text.length : end + 2;
-        } else if (c === ",") {
-            const rest = text.slice(i + 1).replace(/^(\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/, "");
-            if (rest[0] !== "}" && rest[0] !== "]") out += c;
-            i++;
-        } else {
-            out += c;
-            i++;
-        }
-    }
-    return out;
-}
-
-function zipField(id) {
-    return `
-        <div class="field">
-            <label for="${id}">App zip</label>
-            <input class="input" id="${id}" type="file" accept=".zip,application/zip" aria-describedby="${id}-hint ${id}-error">
-            <span class="hint" id="${id}-hint">At most 64 MiB. Every file in it must stay inside the app's folder.</span>
-            <p class="err" id="${id}-error"></p>
-        </div>`;
-}
-
-function showUploadErrors(dialog, error, fields, fallbackId) {
-    let shown = false;
-    if (error instanceof ApiError && error.errors) {
-        for (const [field, id] of Object.entries(fields)) {
-            const text = error.fieldError(field);
-            if (text) {
-                setError(dialog, id, text);
-                shown = true;
-            }
-        }
-    }
-    if (!shown) {
-        const text = error instanceof ApiError && error.code === "too-large" ? "The zip is larger than 64 MiB." : errorText(error);
-        setError(dialog, fallbackId, text);
-    }
-}
-
-function openInstallSheet() {
-    closeSheet(SHEET_ID);
-    const dialog = sheet(
-        SHEET_ID,
-        "Install an app",
-        `
-        <p class="muted">The zip holds the app's assemblies and, usually, its default settings. Porter runs its code inside the DNS server, so install only apps you trust.</p>
-        ${zipField("install-file")}
-        <div class="field">
-            <label for="install-name">Name</label>
-            <input class="input" id="install-name" maxlength="100" autocomplete="off" aria-describedby="install-name-error">
-            <p class="err" id="install-name-error"></p>
-        </div>
-        <p class="err" id="install-error" role="alert"></p>`,
-        `<button class="btn quiet" type="button" data-close>Cancel</button><button class="btn primary" type="submit">Install</button>`
-    );
-
-    const file = dialog.querySelector("#install-file");
-    const name = dialog.querySelector("#install-name");
-    file.addEventListener("change", () => {
-        const chosen = file.files?.[0];
-        if (chosen && name.value.trim() === "") name.value = chosen.name.replace(/\.zip$/i, "");
-    });
-
-    dialog.querySelector("form").addEventListener("submit", async event => {
-        event.preventDefault();
-        for (const id of ["install-file-error", "install-name-error", "install-error"]) setError(dialog, id, null);
-        const chosen = file.files?.[0];
-        if (!chosen) {
-            setError(dialog, "install-file-error", "Choose the app's zip file.");
-            file.focus();
-            return;
-        }
-        if (name.value.trim() === "") {
-            setError(dialog, "install-name-error", "Enter a name.");
-            name.focus();
-            return;
-        }
-
-        const form = new FormData();
-        form.append("name", name.value.trim());
-        form.append("file", chosen, chosen.name);
-        const submit = dialog.querySelector("button[type=submit]");
-        submit.disabled = true;
-        try {
-            const app = await api.upload("POST", "/apps", form);
-            dialog.close();
-            toast(`Installed ${app.name} ${app.version}.`);
-            refresh();
-        } catch (error) {
-            submit.disabled = false;
-            showUploadErrors(dialog, error, { name: "install-name-error", file: "install-file-error" }, "install-error");
-        }
-    });
-
-    showModal(dialog);
-    file.focus();
-}
-
-function openUpdateSheet(name) {
-    closeSheet(SHEET_ID);
-    const dialog = sheet(
-        SHEET_ID,
-        `Update ${name}`,
-        `
-        <p class="muted">Replaces the app's files with the zip's. Its settings stay as they are.</p>
-        ${zipField("update-file")}
-        <p class="err" id="update-error" role="alert"></p>`,
-        `<button class="btn quiet" type="button" data-close>Cancel</button><button class="btn primary" type="submit">Update</button>`
-    );
-
-    const file = dialog.querySelector("#update-file");
-    dialog.querySelector("form").addEventListener("submit", async event => {
-        event.preventDefault();
-        setError(dialog, "update-file-error", null);
-        setError(dialog, "update-error", null);
-        const chosen = file.files?.[0];
-        if (!chosen) {
-            setError(dialog, "update-file-error", "Choose the app's zip file.");
-            file.focus();
-            return;
-        }
-
-        const form = new FormData();
-        form.append("file", chosen, chosen.name);
-        const submit = dialog.querySelector("button[type=submit]");
-        submit.disabled = true;
-        try {
-            const app = await api.upload("PUT", `/apps/${encodeURIComponent(name)}/package`, form);
-            dialog.close();
-            toast(`Updated ${app.name} to ${app.version}.`);
-            refresh();
-        } catch (error) {
-            submit.disabled = false;
-            showUploadErrors(dialog, error, { file: "update-file-error" }, "update-error");
-        }
-    });
-
-    showModal(dialog);
-    file.focus();
-}
-
-async function uninstall(name) {
-    const confirmed = await confirmDialog({
-        title: `Uninstall ${name}?`,
-        text: "Its files and settings are deleted, and APP records that use it stop answering. Installing it again starts from the settings in its zip.",
-        confirmLabel: "Uninstall",
-    });
-    if (!confirmed) return;
-    try {
-        await api.delete(`/apps/${encodeURIComponent(name)}`);
-        toast(`Uninstalled ${name}.`);
-    } catch (error) {
-        fail(error);
-    }
-    refresh();
 }
 
 // Access: API tokens and signed-in sessions
@@ -881,25 +541,18 @@ const aboutView = {
     },
 };
 
-const VIEWS = { apps: appsView, access: accessView, log: logView, about: aboutView };
+const VIEWS = { access: accessView, log: logView, about: aboutView };
 
 /** The page's command palette items. */
 export function systemCommands(me) {
     const hint = "System";
     const items = [];
     const allowed = id => TABS.some(t => t.id === id && t.can(me));
-    if (allowed("apps")) items.push({ group: "Go to", label: "Apps", hint, kind: "Page", run: () => navigate(tabUrl("apps")) });
     if (allowed("log")) items.push({ group: "Go to", label: "Server log", hint, kind: "Page", run: () => navigate(tabUrl("log")) });
     items.push({ group: "Go to", label: "About Porter", hint, kind: "Page", run: () => navigate(tabUrl("about")) });
     items.push({ group: "Actions", label: "Create an API token", hint, kind: "Access", run: () => {
         navigate(tabUrl("access"));
         if (view !== null) openTokenSheet(view);
     } });
-    if (can(me, "apps", "delete")) {
-        items.push({ group: "Actions", label: "Install an app from a zip", hint, kind: "Apps", run: () => {
-            navigate(tabUrl("apps"));
-            openInstallSheet();
-        } });
-    }
     return items;
 }

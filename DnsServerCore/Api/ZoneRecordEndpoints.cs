@@ -515,7 +515,7 @@ internal sealed class ZoneRecordEndpoints
         ParsedRecordData? parsed = RecordDataCodec.Read(
             type,
             body.Data,
-            new RecordDataContext(zone.Name, fullName ?? zone.Name, _host.Apps, existing),
+            new RecordDataContext(zone.Name, fullName ?? zone.Name, existing),
             errors
         );
 

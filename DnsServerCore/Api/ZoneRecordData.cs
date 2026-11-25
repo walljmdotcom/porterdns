@@ -12,9 +12,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
-using DnsServerCore.ApplicationCommon;
 using DnsServerCore.Dns;
-using DnsServerCore.Dns.Applications;
 using DnsServerCore.Dns.ResourceRecords;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
@@ -115,7 +113,8 @@ internal sealed record FwdRecordResponse(
     FwdProxyResponse Proxy
 );
 
-/// <param name="Class">The app's record class, as GET /apps lists it.</param>
+/// <param name="App">The app the record names. The server answers by <paramref name="Class"/> alone.</param>
+/// <param name="Class">The record class. The server answers only Auto PTR's.</param>
 /// <param name="Data">The text the class reads, often JSON.</param>
 internal sealed record AppRecordData(string? App, string? Class, string? Data);
 
@@ -161,15 +160,9 @@ internal sealed record ParsedRecordData(
 );
 
 /// <summary>
-/// What a record's data is read against: the zone, the record's own name, the installed apps, and for a change,
-/// the record it replaces.
+/// What a record's data is read against: the zone, the record's own name, and for a change, the record it replaces.
 /// </summary>
-internal sealed record RecordDataContext(
-    string ZoneName,
-    string RecordName,
-    DnsApplicationManager Apps,
-    DnsResourceRecord? Existing
-);
+internal sealed record RecordDataContext(string ZoneName, string RecordName, DnsResourceRecord? Existing);
 
 /// <summary>
 /// Record data as /api/v1 writes and reads it: an object per type, named for the type's fields, and
@@ -960,50 +953,28 @@ internal sealed class RecordDataReader
         string appName = data.App?.Trim() ?? "";
         string classPath = data.Class?.Trim() ?? "";
 
-        // The server makes Auto PTR's answers itself, so its records need no app, and name one only out of habit.
-        if (classPath == AutoPtrAnswers.ClassPath)
-        {
-            string autoPtrData = data.Data ?? "";
-            if (AutoPtrAnswers.DataProblem(autoPtrData) is string problem)
-            {
-                Add("data", problem);
-                return null;
-            }
-
-            string named = appName.Length == 0 ? AutoPtrAnswers.AppName : appName;
-            return Plain(new DnsApplicationRecordData(named, classPath, autoPtrData));
-        }
-
-        DnsApplication? application = null;
-        if (appName.Length == 0)
-            Add("app", FieldErrors.Required);
-        else if (!_context.Apps.Applications.TryGetValue(appName, out application))
-            Add("app", "No app named '" + FieldErrors.Shorten(appName) + "' is installed.");
-
+        // The server answers Auto PTR's records itself and no others, so a record names an app only out of habit.
         if (classPath.Length == 0)
         {
             Add("class", FieldErrors.Required);
-        }
-        else if ((application is not null)
-            && (!application.DnsApplications.TryGetValue(classPath, out IDnsApplication? handler)
-                || (handler is not IDnsAppRecordRequestHandler)))
-        {
-            Add("class", "'" + FieldErrors.Shorten(classPath) + "' isn't a record class of this app.");
-        }
-
-        string text = data.Data ?? "";
-        if (_errors.Any)
-            return null;
-
-        try
-        {
-            return Plain(new DnsApplicationRecordData(appName, classPath, text));
-        }
-        catch (JsonException)
-        {
-            Add("data", "Starts like JSON but isn't valid JSON.");
             return null;
         }
+
+        if (classPath != AutoPtrAnswers.ClassPath)
+        {
+            Add("class", "Porter answers APP records of class '" + AutoPtrAnswers.ClassPath + "' only.");
+            return null;
+        }
+
+        string autoPtrData = data.Data ?? "";
+        if (AutoPtrAnswers.DataProblem(autoPtrData) is string problem)
+        {
+            Add("data", problem);
+            return null;
+        }
+
+        string named = appName.Length == 0 ? AutoPtrAnswers.AppName : appName;
+        return Plain(new DnsApplicationRecordData(named, classPath, autoPtrData));
     }
 
     private ParsedRecordData? ReadHex(DnsResourceRecordType type, RdataHexRecordData data)

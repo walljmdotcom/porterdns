@@ -1,4 +1,4 @@
-﻿/*
+/*
 Technitium DNS Server
 Copyright (C) 2025  Shreyas Zare (shreyas@technitium.com)
 
@@ -19,14 +19,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 namespace DnsServerCore.ApplicationCommon
 {
-    /// <summary>
-    /// Allows an application to specify a preference value to allow the DNS server to sort all installed apps in user preferred order to be used. If an application does not implement this interface then the default preference of 100 is assumed by the DNS server.
-    /// </summary>
-    public interface IDnsApplicationPreference
+    public enum DnsServerResponseType : byte
     {
-        /// <summary>
-        /// Returns the preference value configured for the application.
-        /// </summary>
-        byte Preference { get; }
+        Authoritative = 1,
+        Recursive = 2,
+        Cached = 3,
+        Blocked = 4,
+        UpstreamBlocked = 5,
+        UpstreamBlockedCached = 6,
+        Dropped = 7
     }
 }

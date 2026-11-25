@@ -815,13 +815,13 @@ function syncRecordSheet(v) {
     });
 }
 
-let appsCache = null;
-
-/** Installed apps and their record classes, for the APP record's suggestions. Empty without apps: view. */
-async function loadApps() {
-    appsCache ??= api.get("/apps").then(r => r.items, () => []);
-    return appsCache;
-}
+/** The one APP record class the server answers: made-up PTR answers for a reverse zone, as upstream's Auto PTR app gave. */
+const AUTO_PTR = {
+    app: "Auto PTR",
+    class: "AutoPtr.App",
+    description: "Made-up PTR answers for a reverse zone",
+    template: '{ "prefix": "", "suffix": ".example.com", "ipSeparator": "-" }',
+};
 
 function openRecordSheet(v, record) {
     const z = v.zone;
@@ -997,21 +997,11 @@ function wireDataFields(dialog) {
     show();
 }
 
-async function fillApps(dialog) {
-    const apps = await loadApps();
-    const appInput = dialog.querySelector('[data-field="data.app"]');
-    if (appInput === null) return;
-    dialog.querySelector("#zr-apps").innerHTML = apps.filter(a => a.recordClasses.length).map(a => `<option value="${esc(a.name)}">`).join("");
-    const classes = () => {
-        const app = apps.find(a => a.name === appInput.value.trim());
-        dialog.querySelector("#zr-classes").innerHTML = (app?.recordClasses ?? []).map(c => `<option value="${esc(c.class)}">${esc(c.description ?? "")}</option>`).join("");
-        const dataInput = dialog.querySelector('[data-field="data.data"]');
-        const chosen = app?.recordClasses.find(c => c.class === dialog.querySelector('[data-field="data.class"]').value.trim());
-        if (dataInput !== null && chosen?.dataTemplate) dataInput.placeholder = chosen.dataTemplate;
-    };
-    appInput.addEventListener("input", classes);
-    dialog.querySelector('[data-field="data.class"]').addEventListener("input", classes);
-    classes();
+function fillApps(dialog) {
+    dialog.querySelector("#zr-apps").innerHTML = `<option value="${esc(AUTO_PTR.app)}">`;
+    dialog.querySelector("#zr-classes").innerHTML = `<option value="${esc(AUTO_PTR.class)}">${esc(AUTO_PTR.description)}</option>`;
+    const dataInput = dialog.querySelector('[data-field="data.data"]');
+    if (dataInput !== null) dataInput.placeholder = AUTO_PTR.template;
 }
 
 /** Reads the type's data fields into the `data` object the API takes. */

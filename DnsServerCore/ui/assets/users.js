@@ -23,7 +23,6 @@ const TABS = [
 /** Each permission section's label and what it covers. */
 export const SECTIONS = {
     administration: ["Administration", "Users, groups, access, sign-in settings, and other people's tokens and sessions."],
-    apps: ["Apps", "Installing, updating, and configuring DNS apps."],
     blocking: ["Blocking", "Block lists, groups, rules, pauses, and each device's group."],
     cache: ["Cache", "Browsing and clearing the DNS cache."],
     dashboard: ["Dashboard", "Statistics and the metrics endpoint."],

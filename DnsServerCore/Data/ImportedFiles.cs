@@ -14,9 +14,8 @@ namespace DnsServerCore.Data;
 /// for upstream.
 /// </summary>
 /// <remarks>
-/// The apps folder stays, since the server still runs the apps in it, and the downloaded block lists under
-/// blocklists stay, since nothing was imported from them. So do certificate files, which are read again when they
-/// change.
+/// The apps folder stays where it is, though Porter runs no apps. The downloaded block lists under blocklists stay,
+/// since nothing was imported from them. So do certificate files, which are read again when they change.
 /// </remarks>
 internal static class ImportedFiles
 {

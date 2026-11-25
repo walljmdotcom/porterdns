@@ -1,8 +1,10 @@
+using System;
 using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
 using DnsServerCore.Dns;
 using DnsServerCore.Dns.ResourceRecords;
+using DnsServerCore.Tests.Blocking;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
 using Xunit;
@@ -10,7 +12,7 @@ using Xunit;
 namespace DnsServerCore.Tests.EndToEnd;
 
 /// <summary>
-/// Made-up PTR answers, as upstream's Auto PTR app gave them, from a server with no app installed: an APP record
+/// Made-up PTR answers, as upstream's Auto PTR app gave them, from the server itself: an APP record
 /// at a reverse zone's top naming the app's class answers every address under it.
 /// </summary>
 public sealed class AutoPtrEndToEndTests
@@ -71,6 +73,35 @@ public sealed class AutoPtrEndToEndTests
         Assert.Equal("nas.home.test", Assert.IsType<DnsPTRRecordData>(Assert.Single(real.Answer).RDATA).Domain);
     }
 
+    /// <summary>
+    /// Nothing answers an APP record of another class, so a name under it is a server failure, as upstream answered
+    /// for an app that wasn't installed. The record stays in the zone.
+    /// </summary>
+    [Theory]
+    [InlineData("Split Horizon", "SplitHorizon.SimpleAddress")]
+    [InlineData("Auto PTR", "AutoPtr.Other")]
+    public async Task AnotherClass_IsAServerFailure_AndTheRecordStays(string app, string classPath)
+    {
+        await using LoopbackServer server = await LoopbackServer.StartAsync();
+        const string zone = "other-app.test";
+        server.Server.AuthZoneManager.CreatePrimaryZone(zone);
+        DnsApplicationRecordData data = new(app, classPath, "{}");
+        server.Server.AuthZoneManager.SetRecord(
+            zone,
+            new DnsResourceRecord("www." + zone, DnsResourceRecordType.APP, DnsClass.IN, 60, data)
+        );
+
+        DnsDatagram? response = await server.SendUdpAsync(DnsRequest.For("www." + zone), TimeSpan.FromSeconds(10));
+
+        Assert.NotNull(response);
+        Assert.Equal(DnsResponseCode.ServerFailure, response.RCODE);
+        Assert.Empty(response.Answer);
+        DnsResourceRecord kept = Assert.Single(
+            server.Server.AuthZoneManager.GetRecords(zone, "www." + zone, DnsResourceRecordType.APP)
+        );
+        Assert.Equal(classPath, Assert.IsType<DnsApplicationRecordData>(kept.RDATA).ClassPath);
+    }
+
     [Theory]
     [InlineData("192.0.2.7", """{ "prefix": "h", "suffix": ".x", "ipSeparator": "_" }""", "h192_0_2_7.x")]
     [InlineData("192.0.2.7", "{}", "192027")]
@@ -90,7 +121,7 @@ public sealed class AutoPtrEndToEndTests
         Assert.NotNull(AutoPtrAnswers.DataProblem(""));
     }
 
-    /// <summary>Makes a reverse zone with the APP record upstream's app asked for. No app is installed.</summary>
+    /// <summary>Makes a reverse zone with the APP record upstream's app asked for.</summary>
     private static void AddAutoPtr(LoopbackServer server, string zone, string data)
     {
         server.Server.AuthZoneManager.CreatePrimaryZone(zone);

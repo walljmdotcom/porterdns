@@ -19,7 +19,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 using DnsServerCore.ApplicationCommon;
 using DnsServerCore.Blocking;
-using DnsServerCore.Dns.Applications;
 using DnsServerCore.Dns.ResourceRecords;
 using DnsServerCore.Dns.Trees;
 using DnsServerCore.Dns.ZoneManagers;
@@ -150,10 +149,8 @@ namespace DnsServerCore.Dns
         readonly BlockedZoneManager _blockedZoneManager;
         readonly BlockListZoneManager _blockListZoneManager;
         readonly CacheZoneManager _cacheZoneManager;
-        readonly DnsApplicationManager _dnsApplicationManager;
 
         readonly ResolverDnsCache _dnsCache;
-        readonly ResolverDnsCache _dnsCacheSkipDnsApps; //to prevent request reaching apps again
         readonly StatsManager _statsManager;
 
         IReadOnlyCollection<NetworkAddress> _zoneTransferAllowedNetworks;
@@ -318,10 +315,8 @@ namespace DnsServerCore.Dns
             _blockedZoneManager = new BlockedZoneManager(this);
             _blockListZoneManager = new BlockListZoneManager(this);
             _cacheZoneManager = new CacheZoneManager(this);
-            _dnsApplicationManager = new DnsApplicationManager(this);
 
-            _dnsCache = new ResolverDnsCache(this, false);
-            _dnsCacheSkipDnsApps = new ResolverDnsCache(this, true); //to prevent request reaching apps again
+            _dnsCache = new ResolverDnsCache(this);
 
             //init stats
             _statsManager = new StatsManager(this);
@@ -368,8 +363,6 @@ namespace DnsServerCore.Dns
             _allowedZoneManager?.Dispose();
             _blockedZoneManager?.Dispose();
             _blockListZoneManager?.Dispose();
-
-            _dnsApplicationManager?.Dispose();
 
             if (_statsManager is not null)
             {
@@ -2518,26 +2511,6 @@ namespace DnsServerCore.Dns
             ClientQueried?.Invoke(remoteEP.Address);
             TraceRequest(request);
 
-            foreach (IDnsRequestController requestController in _dnsApplicationManager.DnsRequestControllers)
-            {
-                try
-                {
-                    DnsRequestControllerAction action = await requestController.GetRequestActionAsync(request, remoteEP, protocol);
-                    switch (action)
-                    {
-                        case DnsRequestControllerAction.DropSilently:
-                            return null; //drop request
-
-                        case DnsRequestControllerAction.DropWithRefused:
-                            return new DnsDatagram(request.Identifier, true, DnsOpcode.StandardQuery, false, false, request.RecursionDesired, isRecursionAllowed, false, request.CheckingDisabled, DnsResponseCode.Refused, request.Question, null, null, null, request.EDNS is null ? ushort.MinValue : _udpPayloadSize, _dnssecValidation && request.DnssecOk ? EDnsHeaderFlags.DNSSEC_OK : EDnsHeaderFlags.None) { Tag = DnsServerResponseType.Authoritative }; //drop request with refused
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _log.Write(remoteEP, protocol, ex);
-                }
-            }
-
             if (request.ParsingException is not null)
             {
                 //format error
@@ -2565,15 +2538,11 @@ namespace DnsServerCore.Dns
                     return errorResponse;
                 }
 
-                DnsDatagram unsignedResponse = await ProcessQueryAsync(unsignedRequest, remoteEP, protocol, isRecursionAllowed, false, _clientTimeout, request.TsigKeyName);
+                DnsDatagram unsignedResponse = await ProcessQueryAsync(unsignedRequest, remoteEP, protocol, isRecursionAllowed, _clientTimeout, request.TsigKeyName);
                 if (unsignedResponse is null)
                     return null;
 
-                unsignedResponse = await PostProcessQueryAsync(request, remoteEP, protocol, unsignedResponse);
-                if (unsignedResponse is null)
-                    return null;
-
-                return unsignedResponse.SignResponse(request, _tsigKeys);
+                return PostProcessQuery(request, remoteEP, unsignedResponse).SignResponse(request, _tsigKeys);
             }
 
             if (request.EDNS is not null)
@@ -2582,32 +2551,17 @@ namespace DnsServerCore.Dns
                     return new DnsDatagram(request.Identifier, true, request.OPCODE, false, false, request.RecursionDesired, isRecursionAllowed, false, request.CheckingDisabled, DnsResponseCode.BADVERS, request.Question, null, null, null, _udpPayloadSize, _dnssecValidation && request.DnssecOk ? EDnsHeaderFlags.DNSSEC_OK : EDnsHeaderFlags.None) { Tag = DnsServerResponseType.Authoritative };
             }
 
-            DnsDatagram response = await ProcessQueryAsync(request, remoteEP, protocol, isRecursionAllowed, false, _clientTimeout, null);
+            DnsDatagram response = await ProcessQueryAsync(request, remoteEP, protocol, isRecursionAllowed, _clientTimeout, null);
             if (response is null)
                 return null;
 
-            return await PostProcessQueryAsync(request, remoteEP, protocol, response);
+            return PostProcessQuery(request, remoteEP, response);
         }
 
-        private async Task<DnsDatagram> PostProcessQueryAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, DnsDatagram response)
+        private DnsDatagram PostProcessQuery(DnsDatagram request, IPEndPoint remoteEP, DnsDatagram response)
         {
-            //the core's rebinding protection goes first; an app's post processors still run after it until they are removed
             if (Rebinding is not null)
                 response = Rebinding.Filter(remoteEP, response);
-
-            foreach (IDnsPostProcessor postProcessor in _dnsApplicationManager.DnsPostProcessors)
-            {
-                try
-                {
-                    response = await postProcessor.PostProcessAsync(request, remoteEP, protocol, response);
-                    if (response is null)
-                        return null; //drop request
-                }
-                catch (Exception ex)
-                {
-                    _log.Write(remoteEP, protocol, ex);
-                }
-            }
 
             if (request.EDNS is null)
             {
@@ -2642,7 +2596,7 @@ namespace DnsServerCore.Dns
             return response.Clone(null, null, newAdditional);
         }
 
-        private async Task<DnsDatagram> ProcessQueryAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, bool isRecursionAllowed, bool skipDnsAppAuthoritativeRequestHandlers, int clientTimeout, string tsigAuthenticatedKeyName)
+        private async Task<DnsDatagram> ProcessQueryAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, bool isRecursionAllowed, int clientTimeout, string tsigAuthenticatedKeyName)
         {
             if (request.IsResponse)
                 return null; //drop response datagram to avoid loops in rare scenarios
@@ -2685,7 +2639,7 @@ namespace DnsServerCore.Dns
                         }
 
                         //query authoritative zone
-                        DnsDatagram response = await ProcessAuthoritativeQueryAsync(request, remoteEP, protocol, isRecursionAllowed, skipDnsAppAuthoritativeRequestHandlers);
+                        DnsDatagram response = await ProcessAuthoritativeQueryAsync(request, remoteEP, protocol, isRecursionAllowed);
                         if (response is not null)
                         {
                             if ((question.Type == DnsResourceRecordType.ANY) && (protocol == DnsTransportProtocol.Udp)) //force TCP for ANY request
@@ -2701,7 +2655,7 @@ namespace DnsServerCore.Dns
                         if ((question.Type == DnsResourceRecordType.ANY) && (protocol == DnsTransportProtocol.Udp)) //force TCP for ANY request
                             return new DnsDatagram(request.Identifier, true, DnsOpcode.StandardQuery, false, true, request.RecursionDesired, isRecursionAllowed, false, request.CheckingDisabled, DnsResponseCode.NoError, request.Question, null, null, null, request.EDNS is null ? ushort.MinValue : _udpPayloadSize, _dnssecValidation && request.DnssecOk ? EDnsHeaderFlags.DNSSEC_OK : EDnsHeaderFlags.None) { Tag = DnsServerResponseType.Authoritative };
 
-                        return await ProcessRecursiveQueryAsync(request, remoteEP, protocol, null, _dnssecValidation, skipDnsAppAuthoritativeRequestHandlers, clientTimeout);
+                        return await ProcessRecursiveQueryAsync(request, remoteEP, protocol, null, _dnssecValidation, clientTimeout);
                     }
                     catch (InvalidDomainNameException)
                     {
@@ -3558,9 +3512,9 @@ namespace DnsServerCore.Dns
             return xfrResponse;
         }
 
-        private async Task<DnsDatagram> ProcessAuthoritativeQueryAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, bool isRecursionAllowed, bool skipDnsAppAuthoritativeRequestHandlers)
+        private async Task<DnsDatagram> ProcessAuthoritativeQueryAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, bool isRecursionAllowed)
         {
-            DnsDatagram response = await AuthoritativeQueryAsync(request, protocol, isRecursionAllowed, skipDnsAppAuthoritativeRequestHandlers, remoteEP);
+            DnsDatagram response = await AuthoritativeQueryAsync(request, isRecursionAllowed, remoteEP);
             if (response is null)
                 return null;
 
@@ -3583,11 +3537,11 @@ namespace DnsServerCore.Dns
                             switch (lastRR.Type)
                             {
                                 case DnsResourceRecordType.CNAME:
-                                    return await ProcessCNAMEAsync(request, response, remoteEP, protocol, isRecursionAllowed, skipDnsAppAuthoritativeRequestHandlers, _clientTimeout, context ?? new DnsClient.ResolverContext());
+                                    return await ProcessCNAMEAsync(request, response, remoteEP, protocol, isRecursionAllowed, _clientTimeout, context ?? new DnsClient.ResolverContext());
 
                                 case DnsResourceRecordType.ANAME:
                                 case DnsResourceRecordType.ALIAS:
-                                    return await ProcessANAMEAsync(request, response, remoteEP, protocol, isRecursionAllowed, skipDnsAppAuthoritativeRequestHandlers, _clientTimeout, context ?? new DnsClient.ResolverContext());
+                                    return await ProcessANAMEAsync(request, response, remoteEP, protocol, isRecursionAllowed, _clientTimeout, context ?? new DnsClient.ResolverContext());
                             }
                         }
                     }
@@ -3600,14 +3554,14 @@ namespace DnsServerCore.Dns
                                 if (request.RecursionDesired && isRecursionAllowed)
                                 {
                                     //do forced recursive resolution (with blocking support) using empty conditional forwarders; name servers will be provided via ResolverDnsCache
-                                    return await ProcessRecursiveQueryAsync(request, remoteEP, protocol, [], _dnssecValidation, skipDnsAppAuthoritativeRequestHandlers, _clientTimeout);
+                                    return await ProcessRecursiveQueryAsync(request, remoteEP, protocol, [], _dnssecValidation, _clientTimeout);
                                 }
 
                                 break;
 
                             case DnsResourceRecordType.FWD:
                                 //do conditional forwarding (with blocking support)
-                                response = await ProcessRecursiveQueryAsync(request, remoteEP, protocol, response.Authority, _dnssecValidation, skipDnsAppAuthoritativeRequestHandlers, _clientTimeout);
+                                response = await ProcessRecursiveQueryAsync(request, remoteEP, protocol, response.Authority, _dnssecValidation, _clientTimeout);
 
                                 if (_dnssecValidation && (response.EDNS is not null) && firstAuthority.RDATA is DnsForwarderRecordData fwd && !fwd.DnssecValidation)
                                 {
@@ -3626,7 +3580,7 @@ namespace DnsServerCore.Dns
                                 if (context is null)
                                     context = new DnsClient.ResolverContext();
 
-                                response = await ProcessAPPAsync(request, response, remoteEP, protocol, isRecursionAllowed, skipDnsAppAuthoritativeRequestHandlers, _clientTimeout, context);
+                                response = await ProcessAPPAsync(request, response, remoteEP, protocol, isRecursionAllowed, _clientTimeout, context);
                                 if (response is null)
                                     return null; //drop request
 
@@ -3641,7 +3595,7 @@ namespace DnsServerCore.Dns
             return response;
         }
 
-        internal async Task<DnsDatagram> AuthoritativeQueryAsync(DnsDatagram request, DnsTransportProtocol protocol, bool isRecursionAllowed, bool skipDnsAppAuthoritativeRequestHandlers, IPEndPoint remoteEP = null)
+        internal async Task<DnsDatagram> AuthoritativeQueryAsync(DnsDatagram request, bool isRecursionAllowed, IPEndPoint remoteEP = null)
         {
             DnsDatagram authResponse;
 
@@ -3655,13 +3609,10 @@ namespace DnsServerCore.Dns
                 DnsDatagram splResponse = _specialZoneManager.Query(request);
                 if (splResponse is not null)
                 {
-                    if (!skipDnsAppAuthoritativeRequestHandlers)
-                    {
-                        //give a chance to DNS Apps to respond for special zones
-                        DnsDatagram appSplResponse = await AppAuthoritativeQueryAsync(request, protocol, isRecursionAllowed, remoteEP);
-                        if (appSplResponse is not null)
-                            return appSplResponse;
-                    }
+                    //forwarding rules may answer for special zones
+                    DnsDatagram ruleSplResponse = ForwardingRulesQuery(request, remoteEP);
+                    if (ruleSplResponse is not null)
+                        return ruleSplResponse;
 
                     splResponse.Tag = DnsServerResponseType.Authoritative;
 
@@ -3685,89 +3636,42 @@ namespace DnsServerCore.Dns
                     return authResponse;
             }
 
-            if (skipDnsAppAuthoritativeRequestHandlers)
-                return authResponse;
-
-            DnsDatagram appResponse = await AppAuthoritativeQueryAsync(request, protocol, isRecursionAllowed, remoteEP);
-            if (appResponse is not null)
+            DnsDatagram ruleResponse = ForwardingRulesQuery(request, remoteEP);
+            if (ruleResponse is not null)
             {
-                if ((appResponse.RCODE != DnsResponseCode.NoError) || (appResponse.Answer.Count > 0) || (appResponse.Authority.Count == 0) || appResponse.IsFirstAuthoritySOAOrFWD())
-                    return appResponse;
+                if ((ruleResponse.RCODE != DnsResponseCode.NoError) || (ruleResponse.Answer.Count > 0) || (ruleResponse.Authority.Count == 0) || ruleResponse.IsFirstAuthoritySOAOrFWD())
+                    return ruleResponse;
             }
 
             if ((authResponse is not null) && (authResponse.Authority.Count > 0))
             {
-                if ((appResponse is not null) && (appResponse.Authority.Count > 0))
+                if ((ruleResponse is not null) && (ruleResponse.Authority.Count > 0))
                 {
                     DnsResourceRecord authResponseFirstAuthority = authResponse.FindFirstAuthorityRecord();
-                    DnsResourceRecord appResponseFirstAuthority = appResponse.FindFirstAuthorityRecord();
+                    DnsResourceRecord ruleResponseFirstAuthority = ruleResponse.FindFirstAuthorityRecord();
 
-                    if (appResponseFirstAuthority.Name.Length > authResponseFirstAuthority.Name.Length)
-                        return appResponse;
+                    if (ruleResponseFirstAuthority.Name.Length > authResponseFirstAuthority.Name.Length)
+                        return ruleResponse;
                 }
 
                 return authResponse;
             }
             else
             {
-                return appResponse;
+                return ruleResponse;
             }
         }
 
-        private async Task<DnsDatagram> AppAuthoritativeQueryAsync(DnsDatagram request, DnsTransportProtocol protocol, bool isRecursionAllowed, IPEndPoint remoteEP = null)
+        private DnsDatagram ForwardingRulesQuery(DnsDatagram request, IPEndPoint remoteEP)
         {
-            DnsDatagram lastAppResponse = null;
+            DnsDatagram response = ForwardingRules?.Answer(request, remoteEP ?? IPENDPOINT_ANY_0);
+            if (response is not null)
+                response.Tag = DnsServerResponseType.Authoritative;
 
-            if (remoteEP is null)
-                remoteEP = IPENDPOINT_ANY_0;
-
-            //the core's forwarding rules answer first, as the app they came from did; an app's more specific answer still wins below
-            if (ForwardingRules is not null)
-            {
-                lastAppResponse = ForwardingRules.Answer(request, remoteEP);
-                if (lastAppResponse is not null)
-                    lastAppResponse.Tag = DnsServerResponseType.Authoritative;
-            }
-
-            foreach (IDnsAuthoritativeRequestHandler requestHandler in _dnsApplicationManager.DnsAuthoritativeRequestHandlers)
-            {
-                try
-                {
-                    DnsDatagram appResponse = await requestHandler.ProcessRequestAsync(request, remoteEP, protocol, isRecursionAllowed);
-                    if (appResponse is not null)
-                    {
-                        if (appResponse.Tag is null)
-                            appResponse.Tag = DnsServerResponseType.Authoritative;
-
-                        if ((appResponse.RCODE != DnsResponseCode.NoError) || (appResponse.Answer.Count > 0) || (appResponse.Authority.Count == 0) || appResponse.IsFirstAuthoritySOA())
-                            return appResponse;
-
-                        if (lastAppResponse is null)
-                        {
-                            //keep last non-null app response to return later
-                            lastAppResponse = appResponse;
-                        }
-                        else
-                        {
-                            //compare last app response and current app response and select more specific response
-                            DnsResourceRecord appResponseFirstAuthority = appResponse.FindFirstAuthorityRecord();
-                            DnsResourceRecord lastAppResponseFirstAuthority = lastAppResponse.FindFirstAuthorityRecord();
-
-                            if (appResponseFirstAuthority.Name.Length > lastAppResponseFirstAuthority.Name.Length)
-                                lastAppResponse = appResponse;
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _log.Write(remoteEP, protocol, ex);
-                }
-            }
-
-            return lastAppResponse;
+            return response;
         }
 
-        private async Task<DnsDatagram> ProcessAPPAsync(DnsDatagram request, DnsDatagram response, IPEndPoint remoteEP, DnsTransportProtocol protocol, bool isRecursionAllowed, bool skipDnsAppAuthoritativeRequestHandlers, int clientTimeout, DnsClient.ResolverContext context)
+        private async Task<DnsDatagram> ProcessAPPAsync(DnsDatagram request, DnsDatagram response, IPEndPoint remoteEP, DnsTransportProtocol protocol, bool isRecursionAllowed, int clientTimeout, DnsClient.ResolverContext context)
         {
             DnsResourceRecord appResourceRecord = response.Authority[0];
             DnsApplicationRecordData appRecord = appResourceRecord.RDATA as DnsApplicationRecordData;
@@ -3776,17 +3680,12 @@ namespace DnsServerCore.Dns
 
             if (appRecord.ClassPath == AutoPtrAnswers.ClassPath)
             {
-                //the core makes these answers itself, whatever app the record names and whether or not it is installed
+                //the core makes these answers itself, whatever app the record names
                 appRecordRequestHandler = _autoPtr ??= new AutoPtrAnswers(_authZoneManager);
-            }
-            else if (_dnsApplicationManager.Applications.TryGetValue(appRecord.AppName, out DnsApplication application))
-            {
-                if (!application.DnsAppRecordRequestHandlers.TryGetValue(appRecord.ClassPath, out appRecordRequestHandler))
-                    _log.Write(remoteEP, protocol, "DNS request handler '" + appRecord.ClassPath + "' was not found in the application '" + appRecord.AppName + "': " + appResourceRecord.Name);
             }
             else
             {
-                _log.Write(remoteEP, protocol, "DNS application '" + appRecord.AppName + "' was not found: " + appResourceRecord.Name);
+                _log.Write(remoteEP, protocol, "Nothing answers the APP record class '" + appRecord.ClassPath + "' of the app '" + appRecord.AppName + "': " + appResourceRecord.Name);
             }
 
             {
@@ -3814,7 +3713,7 @@ namespace DnsServerCore.Dns
                                 authority = zoneInfo.ApexZone.QueryRecords(DnsResourceRecordType.FWD, false);
 
                             if (authority.Count > 0)
-                                return await RecursiveResolveAsync(request, remoteEP, authority, _dnssecValidation, false, skipDnsAppAuthoritativeRequestHandlers, clientTimeout, context);
+                                return await RecursiveResolveAsync(request, remoteEP, authority, _dnssecValidation, false, clientTimeout, context);
 
                             rcode = DnsResponseCode.NoError;
                         }
@@ -3836,7 +3735,7 @@ namespace DnsServerCore.Dns
                         if (appResponse.AuthoritativeAnswer)
                             appResponse.Tag = DnsServerResponseType.Authoritative;
 
-                        return appResponse; //return app response
+                        return appResponse;
                     }
                 }
             }
@@ -3850,7 +3749,7 @@ namespace DnsServerCore.Dns
             }
         }
 
-        private async Task<DnsDatagram> ProcessCNAMEAsync(DnsDatagram request, DnsDatagram response, IPEndPoint remoteEP, DnsTransportProtocol protocol, bool isRecursionAllowed, bool skipDnsAppAuthoritativeRequestHandlers, int clientTimeout, DnsClient.ResolverContext context)
+        private async Task<DnsDatagram> ProcessCNAMEAsync(DnsDatagram request, DnsDatagram response, IPEndPoint remoteEP, DnsTransportProtocol protocol, bool isRecursionAllowed, int clientTimeout, DnsClient.ResolverContext context)
         {
             bool authenticData = response.AuthenticData;
 
@@ -3919,14 +3818,14 @@ namespace DnsServerCore.Dns
                 DnsDatagram newRequest = new DnsDatagram(0, false, DnsOpcode.StandardQuery, false, false, request.RecursionDesired, false, false, request.CheckingDisabled, DnsResponseCode.NoError, new DnsQuestionRecord[] { new DnsQuestionRecord(cnameDomain, request.Question[0].Type, request.Question[0].Class) }, null, null, null, _udpPayloadSize, _dnssecValidation && request.DnssecOk ? EDnsHeaderFlags.DNSSEC_OK : EDnsHeaderFlags.None, eDnsClientSubnetOption);
 
                 //query authoritative zone first
-                newResponse = await AuthoritativeQueryAsync(newRequest, protocol, isRecursionAllowed, skipDnsAppAuthoritativeRequestHandlers, remoteEP);
+                newResponse = await AuthoritativeQueryAsync(newRequest, isRecursionAllowed, remoteEP);
                 if (newResponse is null)
                 {
                     //not found in auth zone
                     if (newRequest.RecursionDesired && isRecursionAllowed)
                     {
                         //do recursion
-                        newResponse = await RecursiveResolveAsync(newRequest, remoteEP, null, _dnssecValidation, false, skipDnsAppAuthoritativeRequestHandlers, clientTimeout, context); //CNAME expansion does not need to use cache refresh operation and should use data from cache instead
+                        newResponse = await RecursiveResolveAsync(newRequest, remoteEP, null, _dnssecValidation, false, clientTimeout, context); //CNAME expansion does not need to use cache refresh operation and should use data from cache instead
                         if (newResponse is null)
                             return null; //drop request
 
@@ -3940,7 +3839,7 @@ namespace DnsServerCore.Dns
                 }
                 else if ((newResponse.Answer.Count > 0) && (newResponse.GetLastAnswerRecord() is DnsResourceRecord lastAnswer) && ((lastAnswer.Type == DnsResourceRecordType.ANAME) || (lastAnswer.Type == DnsResourceRecordType.ALIAS)))
                 {
-                    newResponse = await ProcessANAMEAsync(request, newResponse, remoteEP, protocol, isRecursionAllowed, skipDnsAppAuthoritativeRequestHandlers, clientTimeout, context);
+                    newResponse = await ProcessANAMEAsync(request, newResponse, remoteEP, protocol, isRecursionAllowed, clientTimeout, context);
                     if (newResponse is null)
                         return null; //drop request
                 }
@@ -3954,7 +3853,7 @@ namespace DnsServerCore.Dns
                             if (newRequest.RecursionDesired && isRecursionAllowed)
                             {
                                 //do forced recursive resolution using empty conditional forwarders; name servers will be provided via ResolveDnsCache
-                                newResponse = await RecursiveResolveAsync(newRequest, remoteEP, [], _dnssecValidation, false, skipDnsAppAuthoritativeRequestHandlers, clientTimeout, context);
+                                newResponse = await RecursiveResolveAsync(newRequest, remoteEP, [], _dnssecValidation, false, clientTimeout, context);
                                 if (newResponse is null)
                                     return null; //drop request
 
@@ -3965,7 +3864,7 @@ namespace DnsServerCore.Dns
 
                         case DnsResourceRecordType.FWD:
                             //do conditional forwarding
-                            newResponse = await RecursiveResolveAsync(newRequest, remoteEP, newResponse.Authority, _dnssecValidation, false, skipDnsAppAuthoritativeRequestHandlers, clientTimeout, context);
+                            newResponse = await RecursiveResolveAsync(newRequest, remoteEP, newResponse.Authority, _dnssecValidation, false, clientTimeout, context);
                             if (newResponse is null)
                                 return null; //drop request
 
@@ -3973,7 +3872,7 @@ namespace DnsServerCore.Dns
                             break;
 
                         case DnsResourceRecordType.APP:
-                            newResponse = await ProcessAPPAsync(newRequest, newResponse, remoteEP, protocol, isRecursionAllowed, skipDnsAppAuthoritativeRequestHandlers, clientTimeout, context);
+                            newResponse = await ProcessAPPAsync(newRequest, newResponse, remoteEP, protocol, isRecursionAllowed, clientTimeout, context);
                             if (newResponse is null)
                                 return null; //drop request
 
@@ -4125,7 +4024,7 @@ namespace DnsServerCore.Dns
             return finalResponse;
         }
 
-        private async Task<DnsDatagram> ProcessANAMEAsync(DnsDatagram request, DnsDatagram response, IPEndPoint remoteEP, DnsTransportProtocol protocol, bool isRecursionAllowed, bool skipDnsAppAuthoritativeRequestHandlers, int clientTimeout, DnsClient.ResolverContext context)
+        private async Task<DnsDatagram> ProcessANAMEAsync(DnsDatagram request, DnsDatagram response, IPEndPoint remoteEP, DnsTransportProtocol protocol, bool isRecursionAllowed, int clientTimeout, DnsClient.ResolverContext context)
         {
             EDnsOption[] eDnsClientSubnetOption = null;
 
@@ -4149,11 +4048,11 @@ namespace DnsServerCore.Dns
                     DnsDatagram newRequest = new DnsDatagram(0, false, DnsOpcode.StandardQuery, false, false, request.RecursionDesired, false, false, request.CheckingDisabled, DnsResponseCode.NoError, new DnsQuestionRecord[] { new DnsQuestionRecord(lastDomain, request.Question[0].Type, request.Question[0].Class) }, null, null, null, _udpPayloadSize, _dnssecValidation && request.DnssecOk ? EDnsHeaderFlags.DNSSEC_OK : EDnsHeaderFlags.None, eDnsClientSubnetOption);
 
                     //query authoritative zone first
-                    DnsDatagram newResponse = await AuthoritativeQueryAsync(newRequest, protocol, isRecursionAllowed, skipDnsAppAuthoritativeRequestHandlers, remoteEP);
+                    DnsDatagram newResponse = await AuthoritativeQueryAsync(newRequest, isRecursionAllowed, remoteEP);
                     if (newResponse is null)
                     {
                         //not found in auth zone; do recursion
-                        newResponse = await RecursiveResolveAsync(newRequest, remoteEP, null, _dnssecValidation, false, skipDnsAppAuthoritativeRequestHandlers, clientTimeout, context);
+                        newResponse = await RecursiveResolveAsync(newRequest, remoteEP, null, _dnssecValidation, false, clientTimeout, context);
                         if (newResponse is null)
                             return null; //drop request
                     }
@@ -4165,7 +4064,7 @@ namespace DnsServerCore.Dns
                         {
                             case DnsResourceRecordType.NS:
                                 //do forced recursive resolution using empty conditional forwarders; name servers will be provided via ResolverDnsCache
-                                newResponse = await RecursiveResolveAsync(newRequest, remoteEP, [], _dnssecValidation, false, skipDnsAppAuthoritativeRequestHandlers, clientTimeout, context);
+                                newResponse = await RecursiveResolveAsync(newRequest, remoteEP, [], _dnssecValidation, false, clientTimeout, context);
                                 if (newResponse is null)
                                     return null; //drop request
 
@@ -4173,14 +4072,14 @@ namespace DnsServerCore.Dns
 
                             case DnsResourceRecordType.FWD:
                                 //do conditional forwarding
-                                newResponse = await RecursiveResolveAsync(newRequest, remoteEP, newResponse.Authority, _dnssecValidation, false, skipDnsAppAuthoritativeRequestHandlers, clientTimeout, context);
+                                newResponse = await RecursiveResolveAsync(newRequest, remoteEP, newResponse.Authority, _dnssecValidation, false, clientTimeout, context);
                                 if (newResponse is null)
                                     return null; //drop request
 
                                 break;
 
                             case DnsResourceRecordType.APP:
-                                newResponse = await ProcessAPPAsync(newRequest, newResponse, remoteEP, protocol, isRecursionAllowed, skipDnsAppAuthoritativeRequestHandlers, clientTimeout, context);
+                                newResponse = await ProcessAPPAsync(newRequest, newResponse, remoteEP, protocol, isRecursionAllowed, clientTimeout, context);
                                 if (newResponse is null)
                                     return null; //drop request
 
@@ -4305,12 +4204,12 @@ namespace DnsServerCore.Dns
             return new DnsDatagram(request.Identifier, true, DnsOpcode.StandardQuery, true, false, request.RecursionDesired, isRecursionAllowed, false, request.CheckingDisabled, rcode, request.Question, responseAnswer, authority) { Tag = response.Tag };
         }
 
-        private async Task<bool> IsAllowedAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol)
+        private bool IsAllowed(DnsDatagram request, IPEndPoint remoteEP)
         {
             if (LookupBypassesBlocking)
                 return true;
 
-            //the core blocking decides first; a name it has nothing on goes to the built-in lists and the apps
+            //the core blocking decides first; a name it has nothing on goes to the built-in lists
             BlockingVerdict coreVerdict = DecideCoreBlocking(request, remoteEP, countHit: true);
             if (coreVerdict.Source is not null)
                 return !coreVerdict.Blocked;
@@ -4343,23 +4242,10 @@ namespace DnsServerCore.Dns
                     return true;
             }
 
-            foreach (IDnsRequestBlockingHandler blockingHandler in _dnsApplicationManager.DnsRequestBlockingHandlers)
-            {
-                try
-                {
-                    if (await blockingHandler.IsAllowedAsync(request, remoteEP))
-                        return true;
-                }
-                catch (Exception ex)
-                {
-                    _log.Write(remoteEP, protocol, ex);
-                }
-            }
-
             return false;
         }
 
-        private async Task<DnsDatagram> ProcessBlockedQueryAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol)
+        private DnsDatagram ProcessBlockedQuery(DnsDatagram request, IPEndPoint remoteEP)
         {
             BlockingVerdict coreVerdict = DecideCoreBlocking(request, remoteEP, countHit: false);
             if (coreVerdict.Blocked)
@@ -4379,7 +4265,7 @@ namespace DnsServerCore.Dns
                         return response;
                     }
 
-                    //domain not blocked in block list zone; continue to check app blocking handlers
+                    //domain not blocked in block list zone
                 }
                 else
                 {
@@ -4500,41 +4386,22 @@ namespace DnsServerCore.Dns
                 }
             }
 
-            foreach (IDnsRequestBlockingHandler blockingHandler in _dnsApplicationManager.DnsRequestBlockingHandlers)
-            {
-                try
-                {
-                    DnsDatagram appBlockedResponse = await blockingHandler.ProcessRequestAsync(request, remoteEP);
-                    if (appBlockedResponse is not null)
-                    {
-                        if (appBlockedResponse.Tag is null)
-                            appBlockedResponse.Tag = DnsServerResponseType.Blocked;
-
-                        return appBlockedResponse;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _log.Write(remoteEP, protocol, ex);
-                }
-            }
-
             return null;
         }
 
-        private async Task<DnsDatagram> ProcessRecursiveQueryAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, IReadOnlyList<DnsResourceRecord> conditionalForwarders, bool dnssecValidation, bool skipDnsAppAuthoritativeRequestHandlers, int clientTimeout)
+        private async Task<DnsDatagram> ProcessRecursiveQueryAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, IReadOnlyList<DnsResourceRecord> conditionalForwarders, bool dnssecValidation, int clientTimeout)
         {
-            bool isAllowed = await IsAllowedAsync(request, remoteEP, protocol);
+            bool isAllowed = IsAllowed(request, remoteEP);
             if (!isAllowed)
             {
-                DnsDatagram blockedResponse = await ProcessBlockedQueryAsync(request, remoteEP, protocol);
+                DnsDatagram blockedResponse = ProcessBlockedQuery(request, remoteEP);
                 if (blockedResponse is not null)
                     return blockedResponse;
             }
 
             DnsClient.ResolverContext context = new DnsClient.ResolverContext();
 
-            DnsDatagram response = await RecursiveResolveAsync(request, remoteEP, conditionalForwarders, dnssecValidation, false, skipDnsAppAuthoritativeRequestHandlers, clientTimeout, context);
+            DnsDatagram response = await RecursiveResolveAsync(request, remoteEP, conditionalForwarders, dnssecValidation, false, clientTimeout, context);
             if (response is null)
                 return null; //drop request
 
@@ -4545,7 +4412,7 @@ namespace DnsServerCore.Dns
 
                 if ((lastRR.Type != questionType) && (lastRR.Type == DnsResourceRecordType.CNAME) && (questionType != DnsResourceRecordType.ANY))
                 {
-                    response = await ProcessCNAMEAsync(request, response, remoteEP, protocol, true, skipDnsAppAuthoritativeRequestHandlers, clientTimeout, context);
+                    response = await ProcessCNAMEAsync(request, response, remoteEP, protocol, true, clientTimeout, context);
                     if (response is null)
                         return null; //drop request
                 }
@@ -4571,12 +4438,12 @@ namespace DnsServerCore.Dns
                             newRequest.SetMetadata(request.Metadata.NameServer);
 
                         //check allowed zone
-                        isAllowed = await IsAllowedAsync(newRequest, remoteEP, protocol);
+                        isAllowed = IsAllowed(newRequest, remoteEP);
                         if (isAllowed)
                             break; //CNAME is in allowed zone
 
                         //check blocked zone and block list zone
-                        DnsDatagram blockedResponse = await ProcessBlockedQueryAsync(newRequest, remoteEP, protocol);
+                        DnsDatagram blockedResponse = ProcessBlockedQuery(newRequest, remoteEP);
                         if (blockedResponse is not null)
                         {
                             //found cname cloaking
@@ -4610,7 +4477,7 @@ namespace DnsServerCore.Dns
             return response;
         }
 
-        private async Task<DnsDatagram> RecursiveResolveAsync(DnsDatagram request, IPEndPoint remoteEP, IReadOnlyList<DnsResourceRecord> conditionalForwarders, bool dnssecValidation, bool cachePrefetchOperation, bool skipDnsAppAuthoritativeRequestHandlers, int clientTimeout, DnsClient.ResolverContext context)
+        private async Task<DnsDatagram> RecursiveResolveAsync(DnsDatagram request, IPEndPoint remoteEP, IReadOnlyList<DnsResourceRecord> conditionalForwarders, bool dnssecValidation, bool cachePrefetchOperation, int clientTimeout, DnsClient.ResolverContext context)
         {
             DnsQuestionRecord question = request.Question[0];
             NetworkAddress eDnsClientSubnet = null;
@@ -4757,7 +4624,7 @@ namespace DnsServerCore.Dns
                 //got new resolver task added so question is not being resolved; do recursive resolution in another task on resolver thread pool
                 if (!_resolverWorkerPool.TryQueue(delegate (object state)
                 {
-                    return RecursiveResolverBackgroundTaskAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, conditionalForwarders, dnssecValidation, cachePrefetchOperation, skipDnsAppAuthoritativeRequestHandlers, resolverTaskCompletionSource, context);
+                    return RecursiveResolverBackgroundTaskAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, conditionalForwarders, dnssecValidation, cachePrefetchOperation, resolverTaskCompletionSource, context);
                 }, null)
                 )
                 {
@@ -4843,7 +4710,7 @@ namespace DnsServerCore.Dns
             return new DnsDatagram(request.Identifier, true, DnsOpcode.StandardQuery, false, false, request.RecursionDesired, true, false, request.CheckingDisabled, DnsResponseCode.ServerFailure, request.Question, null, null, null, request.EDNS is null ? ushort.MinValue : _udpPayloadSize, dnssecValidation ? EDnsHeaderFlags.DNSSEC_OK : EDnsHeaderFlags.None, options);
         }
 
-        private async Task RecursiveResolverBackgroundTaskAsync(DnsQuestionRecord question, NetworkAddress eDnsClientSubnet, bool advancedForwardingClientSubnet, IReadOnlyList<DnsResourceRecord> conditionalForwarders, bool dnssecValidation, bool cachePrefetchOperation, bool skipDnsAppAuthoritativeRequestHandlers, TaskCompletionSource<RecursiveResolveResponse> taskCompletionSource, DnsClient.ResolverContext context)
+        private async Task RecursiveResolverBackgroundTaskAsync(DnsQuestionRecord question, NetworkAddress eDnsClientSubnet, bool advancedForwardingClientSubnet, IReadOnlyList<DnsResourceRecord> conditionalForwarders, bool dnssecValidation, bool cachePrefetchOperation, TaskCompletionSource<RecursiveResolveResponse> taskCompletionSource, DnsClient.ResolverContext context)
         {
             try
             {
@@ -4851,9 +4718,7 @@ namespace DnsServerCore.Dns
                 IDnsCache dnsCache;
 
                 if (cachePrefetchOperation)
-                    dnsCache = new ResolverPrefetchDnsCache(this, skipDnsAppAuthoritativeRequestHandlers, question);
-                else if (skipDnsAppAuthoritativeRequestHandlers || advancedForwardingClientSubnet)
-                    dnsCache = _dnsCacheSkipDnsApps; //to prevent request reaching apps again
+                    dnsCache = new ResolverPrefetchDnsCache(this, question);
                 else
                     dnsCache = _dnsCache;
 
@@ -4864,7 +4729,7 @@ namespace DnsServerCore.Dns
                     if (conditionalForwarders.Count > 0)
                     {
                         //do priority based conditional forwarding
-                        response = await PriorityConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, skipDnsAppAuthoritativeRequestHandlers, conditionalForwarders, context);
+                        response = await PriorityConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, conditionalForwarders, context);
                     }
                     else
                     {
@@ -4885,7 +4750,7 @@ namespace DnsServerCore.Dns
                 else
                 {
                     //do default recursive resolution
-                    response = await DefaultRecursiveResolveAsync(question, eDnsClientSubnet, dnsCache, dnssecValidation, skipDnsAppAuthoritativeRequestHandlers, context);
+                    response = await DefaultRecursiveResolveAsync(question, eDnsClientSubnet, dnsCache, dnssecValidation, context);
                 }
 
                 switch (response.RCODE)
@@ -5034,7 +4899,7 @@ namespace DnsServerCore.Dns
             }
         }
 
-        private async Task<DnsDatagram> DefaultRecursiveResolveAsync(DnsQuestionRecord question, NetworkAddress eDnsClientSubnet, IDnsCache dnsCache, bool dnssecValidation, bool skipDnsAppAuthoritativeRequestHandlers, DnsClient.ResolverContext context, CancellationToken cancellationToken = default)
+        private async Task<DnsDatagram> DefaultRecursiveResolveAsync(DnsQuestionRecord question, NetworkAddress eDnsClientSubnet, IDnsCache dnsCache, bool dnssecValidation, DnsClient.ResolverContext context, CancellationToken cancellationToken = default)
         {
             IReadOnlyList<NameServerAddress> forwarders = _forwarders;
 
@@ -5195,7 +5060,7 @@ namespace DnsServerCore.Dns
                         }
 
                         if (dnsCache is not ResolverPrefetchDnsCache)
-                            dnsCache = new ResolverPrefetchDnsCache(this, skipDnsAppAuthoritativeRequestHandlers, question); //to prevent low priority tasks to read failure response from cache
+                            dnsCache = new ResolverPrefetchDnsCache(this, question); //to prevent low priority tasks to read failure response from cache
                     }
 
                     if (lastResponse is not null)
@@ -5224,12 +5089,12 @@ namespace DnsServerCore.Dns
             }
         }
 
-        internal async Task<DnsDatagram> PriorityConditionalForwarderResolveAsync(DnsQuestionRecord question, NetworkAddress eDnsClientSubnet, bool advancedForwardingClientSubnet, IDnsCache dnsCache, bool skipDnsAppAuthoritativeRequestHandlers, IReadOnlyList<DnsResourceRecord> conditionalForwarders, DnsClient.ResolverContext context)
+        internal async Task<DnsDatagram> PriorityConditionalForwarderResolveAsync(DnsQuestionRecord question, NetworkAddress eDnsClientSubnet, bool advancedForwardingClientSubnet, IDnsCache dnsCache, IReadOnlyList<DnsResourceRecord> conditionalForwarders, DnsClient.ResolverContext context)
         {
             if (conditionalForwarders.Count == 1)
             {
                 DnsResourceRecord conditionalForwarder = conditionalForwarders[0];
-                return await ConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, conditionalForwarder.RDATA as DnsForwarderRecordData, conditionalForwarder.Name, skipDnsAppAuthoritativeRequestHandlers, context);
+                return await ConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, conditionalForwarder.RDATA as DnsForwarderRecordData, conditionalForwarder.Name, context);
             }
 
             //check for forwarder name server resolution
@@ -5322,7 +5187,7 @@ namespace DnsServerCore.Dns
             if (conditionalForwarderGroups.Count == 1)
             {
                 foreach (KeyValuePair<byte, List<DnsResourceRecord>> conditionalForwardersEntry in conditionalForwarderGroups)
-                    return await ConcurrentConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, conditionalForwardersEntry.Value, skipDnsAppAuthoritativeRequestHandlers, context);
+                    return await ConcurrentConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, conditionalForwardersEntry.Value, context);
             }
 
             List<byte> priorities = new List<byte>(conditionalForwarderGroups.Keys);
@@ -5340,7 +5205,7 @@ namespace DnsServerCore.Dns
                     if (!conditionalForwarderGroups.TryGetValue(priority, out List<DnsResourceRecord> conditionalForwardersEntry))
                         continue;
 
-                    Task<DnsDatagram> priorityTask = ConcurrentConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, conditionalForwardersEntry, skipDnsAppAuthoritativeRequestHandlers, context, currentCancellationToken);
+                    Task<DnsDatagram> priorityTask = ConcurrentConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, conditionalForwardersEntry, context, currentCancellationToken);
 
                     try
                     {
@@ -5373,7 +5238,7 @@ namespace DnsServerCore.Dns
                     }
 
                     if (dnsCache is not ResolverPrefetchDnsCache)
-                        dnsCache = new ResolverPrefetchDnsCache(this, skipDnsAppAuthoritativeRequestHandlers, question); //to prevent low priority tasks to read failure response from cache
+                        dnsCache = new ResolverPrefetchDnsCache(this, question); //to prevent low priority tasks to read failure response from cache
                 }
 
                 if (lastResponse is not null)
@@ -5386,12 +5251,12 @@ namespace DnsServerCore.Dns
             }
         }
 
-        private async Task<DnsDatagram> ConcurrentConditionalForwarderResolveAsync(DnsQuestionRecord question, NetworkAddress eDnsClientSubnet, bool advancedForwardingClientSubnet, IDnsCache dnsCache, List<DnsResourceRecord> conditionalForwarders, bool skipDnsAppAuthoritativeRequestHandlers, DnsClient.ResolverContext context, CancellationToken cancellationToken = default)
+        private async Task<DnsDatagram> ConcurrentConditionalForwarderResolveAsync(DnsQuestionRecord question, NetworkAddress eDnsClientSubnet, bool advancedForwardingClientSubnet, IDnsCache dnsCache, List<DnsResourceRecord> conditionalForwarders, DnsClient.ResolverContext context, CancellationToken cancellationToken = default)
         {
             if (conditionalForwarders.Count == 1)
             {
                 DnsResourceRecord conditionalForwarder = conditionalForwarders[0];
-                return await ConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, conditionalForwarder.RDATA as DnsForwarderRecordData, conditionalForwarder.Name, skipDnsAppAuthoritativeRequestHandlers, context, cancellationToken);
+                return await ConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, conditionalForwarder.RDATA as DnsForwarderRecordData, conditionalForwarder.Name, context, cancellationToken);
             }
 
             using (CancellationTokenSource cancellationTokenSource = new CancellationTokenSource())
@@ -5411,7 +5276,7 @@ namespace DnsServerCore.Dns
 
                     tasks.Add(Task.Factory.StartNew(delegate ()
                     {
-                        return ConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, forwarder, conditionalForwarder.Name, skipDnsAppAuthoritativeRequestHandlers, context, currentCancellationToken);
+                        return ConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, forwarder, conditionalForwarder.Name, context, currentCancellationToken);
                     }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Current).Unwrap());
                 }
 
@@ -5470,12 +5335,12 @@ namespace DnsServerCore.Dns
             }
         }
 
-        private Task<DnsDatagram> ConditionalForwarderResolveAsync(DnsQuestionRecord question, NetworkAddress eDnsClientSubnet, bool advancedForwardingClientSubnet, IDnsCache dnsCache, DnsForwarderRecordData forwarder, string conditionalForwardingZoneCut, bool skipDnsAppAuthoritativeRequestHandlers, DnsClient.ResolverContext context, CancellationToken cancellationToken = default)
+        private Task<DnsDatagram> ConditionalForwarderResolveAsync(DnsQuestionRecord question, NetworkAddress eDnsClientSubnet, bool advancedForwardingClientSubnet, IDnsCache dnsCache, DnsForwarderRecordData forwarder, string conditionalForwardingZoneCut, DnsClient.ResolverContext context, CancellationToken cancellationToken = default)
         {
             if (forwarder.Forwarder.Equals("this-server", StringComparison.OrdinalIgnoreCase))
             {
                 //resolve via default recursive resolver with DNSSEC validation preference
-                return DefaultRecursiveResolveAsync(question, eDnsClientSubnet, dnsCache, forwarder.DnssecValidation, skipDnsAppAuthoritativeRequestHandlers, context, cancellationToken);
+                return DefaultRecursiveResolveAsync(question, eDnsClientSubnet, dnsCache, forwarder.DnssecValidation, context, cancellationToken);
             }
             else
             {
@@ -5615,7 +5480,7 @@ namespace DnsServerCore.Dns
                     if (response.EDNS is not null)
                     {
                         //remove OPT from additional
-                        //this is optimization step to avoid request object cloning at PostProcessQueryAsync()
+                        //this is optimization step to avoid request object cloning at PostProcessQuery()
                         additional = RemoveOPTFromAdditional();
                     }
                 }
@@ -5627,7 +5492,7 @@ namespace DnsServerCore.Dns
                         //add OPT to additional
                         additional = RemoveOPTFromAdditional(); //remove any invalid OPT
 
-                        //this is optimization step to avoid request object cloning at PostProcessQueryAsync()
+                        //this is optimization step to avoid request object cloning at PostProcessQuery()
                         DnsResourceRecord optRecord = DnsDatagramEdns.GetOPTFor(_udpPayloadSize, rCode, 0, dnssecOk ? EDnsHeaderFlags.DNSSEC_OK : EDnsHeaderFlags.None, null);
 
                         if (additional.Count == 0)
@@ -5718,7 +5583,7 @@ namespace DnsServerCore.Dns
                 if (eDnsClientSubnet is not null)
                     request.SetShadowEDnsClientSubnetOption(eDnsClientSubnet, advancedForwardingClientSubnet);
 
-                _ = await RecursiveResolveAsync(request, remoteEP, conditionalForwarders, dnssecValidation, true, false, _clientTimeout, new DnsClient.ResolverContext());
+                _ = await RecursiveResolveAsync(request, remoteEP, conditionalForwarders, dnssecValidation, true, _clientTimeout, new DnsClient.ResolverContext());
             }
             catch (Exception ex)
             {
@@ -6667,21 +6532,21 @@ namespace DnsServerCore.Dns
             _state = ServiceState.Stopped;
         }
 
-        public Task<DnsDatagram> DirectQueryAsync(DnsQuestionRecord question, int timeout = 4000, bool skipDnsAppAuthoritativeRequestHandlers = false, CancellationToken cancellationToken = default)
+        public Task<DnsDatagram> DirectQueryAsync(DnsQuestionRecord question, int timeout = 4000, CancellationToken cancellationToken = default)
         {
-            return DirectQueryAsync(new DnsDatagram(0, false, DnsOpcode.StandardQuery, false, false, true, false, false, false, DnsResponseCode.NoError, [question]), IPENDPOINT_ANY_0, timeout, skipDnsAppAuthoritativeRequestHandlers, cancellationToken);
+            return DirectQueryAsync(new DnsDatagram(0, false, DnsOpcode.StandardQuery, false, false, true, false, false, false, DnsResponseCode.NoError, [question]), IPENDPOINT_ANY_0, timeout, cancellationToken);
         }
 
-        public Task<DnsDatagram> DirectQueryAsync(DnsDatagram request, int timeout = 4000, bool skipDnsAppAuthoritativeRequestHandlers = false, CancellationToken cancellationToken = default)
+        public Task<DnsDatagram> DirectQueryAsync(DnsDatagram request, int timeout = 4000, CancellationToken cancellationToken = default)
         {
-            return DirectQueryAsync(request, IPENDPOINT_ANY_0, timeout, skipDnsAppAuthoritativeRequestHandlers, cancellationToken);
+            return DirectQueryAsync(request, IPENDPOINT_ANY_0, timeout, cancellationToken);
         }
 
-        public Task<DnsDatagram> DirectQueryAsync(DnsDatagram request, IPEndPoint remoteEP, int timeout = 4000, bool skipDnsAppAuthoritativeRequestHandlers = false, CancellationToken cancellationToken = default)
+        public Task<DnsDatagram> DirectQueryAsync(DnsDatagram request, IPEndPoint remoteEP, int timeout = 4000, CancellationToken cancellationToken = default)
         {
             return TechnitiumLibrary.TaskExtensions.TimeoutAsync(delegate (CancellationToken cancellationToken1)
             {
-                return ProcessQueryAsync(request, remoteEP, DnsTransportProtocol.Tcp, true, skipDnsAppAuthoritativeRequestHandlers, timeout, null);
+                return ProcessQueryAsync(request, remoteEP, DnsTransportProtocol.Tcp, true, timeout, null);
             }, timeout, cancellationToken);
         }
 
@@ -6793,9 +6658,6 @@ namespace DnsServerCore.Dns
 
         public CacheZoneManager CacheZoneManager
         { get { return _cacheZoneManager; } }
-
-        public DnsApplicationManager DnsApplicationManager
-        { get { return _dnsApplicationManager; } }
 
         public IDnsCache DnsCache
         { get { return _dnsCache; } }

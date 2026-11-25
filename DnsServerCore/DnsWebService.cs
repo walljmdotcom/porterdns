@@ -22,7 +22,6 @@ using DnsServerCore.Auth;
 using DnsServerCore.Data;
 using DnsServerCore.Dhcp;
 using DnsServerCore.Dns;
-using DnsServerCore.Dns.Applications;
 using DnsServerCore.Dns.Zones;
 using DnsServerCore.Settings;
 using Microsoft.AspNetCore.Authentication;
@@ -1244,9 +1243,6 @@ namespace DnsServerCore
 
                 // Imports upstream's auth.config the first time, and fails the start on damaged auth data.
                 await _authManager.OpenAsync(data.Porter, CancellationToken.None);
-
-                //load all dns applications
-                await _dnsServer.DnsApplicationManager.LoadAllApplicationsAsync();
 
                 // Loads the zones, importing upstream's zone files the first time, and fails the start on a zone file
                 // it can't import or damaged zone data.

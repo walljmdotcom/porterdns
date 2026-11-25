@@ -21,8 +21,7 @@ namespace DnsServerCore.Dns;
 /// Made-up PTR answers for a reverse zone, which upstream had as the Auto PTR app. An APP record in the zone whose
 /// class is <see cref="ClassPath"/> turns it on for the names under the record, and its data says how a name is
 /// made from the address: <c>prefix</c>, the address's parts joined by <c>ipSeparator</c>, then <c>suffix</c>. The
-/// server answers these itself whatever app the record names and whether or not that app is installed, so a zone
-/// that upstream wrote keeps answering.
+/// server answers these itself whatever app the record names, so a zone that upstream wrote keeps answering.
 /// </summary>
 internal sealed class AutoPtrAnswers : IDnsAppRecordRequestHandler
 {

@@ -14,10 +14,7 @@ using Microsoft.Net.Http.Headers;
 namespace DnsServerCore.Api;
 
 /// <summary>How large an uploaded zip may be, packed and unpacked, and how many entries it may hold.</summary>
-internal sealed record ZipUploadLimits(long MaxBytes, long MaxUnpackedBytes, int MaxEntries)
-{
-    public static ZipUploadLimits Default { get; } = new(64L * 1024 * 1024, 512L * 1024 * 1024, 10_000);
-}
+internal sealed record ZipUploadLimits(long MaxBytes, long MaxUnpackedBytes, int MaxEntries);
 
 /// <summary>
 /// What an upload must hold besides passing the size and path checks: why the zip can't be used, or null when it can.
@@ -25,8 +22,7 @@ internal sealed record ZipUploadLimits(long MaxBytes, long MaxUnpackedBytes, int
 internal delegate string? ZipContentsCheck(ZipArchive archive);
 
 /// <summary>
-/// Reads a zip from a multipart upload and checks it before anything unpacks it. App packages and backups both come
-/// in this way.
+/// Reads a zip from a multipart upload and checks it before anything unpacks it, as a backup restore comes in.
 /// </summary>
 internal static class ZipUpload
 {

@@ -153,21 +153,6 @@ namespace DnsServerCore.Dns
                         }
 
                         Interlocked.Increment(ref _countedUpdates);
-
-                        if ((item._request is null) || (item._response is null))
-                            continue; //skip dropped requests for apps to prevent DoS
-
-                        foreach (IDnsQueryLogger logger in _dnsServer.DnsApplicationManager.DnsQueryLoggers)
-                        {
-                            try
-                            {
-                                _ = logger.InsertLogAsync(item._timestamp, item._request, item._remoteEP, item._protocol, item._response);
-                            }
-                            catch (Exception ex)
-                            {
-                                dnsServer.LogManager.Write(ex);
-                            }
-                        }
                     }
                 }
                 catch (Exception ex)
