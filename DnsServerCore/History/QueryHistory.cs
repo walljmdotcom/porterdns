@@ -5,6 +5,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -299,63 +300,87 @@ internal sealed class QueryHistory : IAsyncDisposable
             }
 
             await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
-            await using SqliteTransaction transaction = connection.BeginTransaction();
-            SqliteConnection c = connection;
-            CancellationToken ct = cancellationToken;
-
-            foreach (PendingQuery pending in rows)
-            {
-                QueryRow row = pending.Row;
-                await HistoryCommands.InsertQueryAsync(
-                    c,
-                    row.Id,
-                    row.At,
-                    row.DeviceId,
-                    row.Client,
-                    pending.ClientHash,
-                    row.Name,
-                    ReverseName(row.Name),
-                    row.Type,
-                    row.Result,
-                    row.Rcode,
-                    row.Protocol,
-                    row.DurationUs,
-                    row.Answer,
-                    row.BlockedSource,
-                    row.BlockedListId,
-                    row.BlockedRuleId,
-                    row.BlockedRule,
-                    row.Via,
-                    ct
-                ).ExecuteAsync(ct);
-            }
-
-            foreach (((long start, string deviceId), Counter counter) in counters)
-            {
-                StatCounts n = counter.Counts;
-                await HistoryCommands.UpsertStatBucketAsync(
-                    c,
-                    DateTimeOffset.FromUnixTimeMilliseconds(start),
-                    deviceId,
-                    n.Local,
-                    n.Cached,
-                    n.Resolved,
-                    n.Blocked,
-                    n.Dropped,
-                    n.NoError,
-                    n.NxDomain,
-                    n.ServerFailure,
-                    n.Refused,
-                    ct
-                ).ExecuteAsync(ct);
-            }
-
-            await transaction.CommitAsync(ct);
+            await WriteAsync(connection, rows, counters, cancellationToken);
         }
         finally
         {
             _writing.Release();
         }
+    }
+
+    /// <summary>Writes the rows, their daily sums, and the bucket counts in one transaction.</summary>
+    private static async Task WriteAsync(
+        SqliteConnection connection,
+        List<PendingQuery> rows,
+        Dictionary<(long Start, string DeviceId), Counter> counters,
+        CancellationToken cancellationToken
+    )
+    {
+        await using SqliteTransaction transaction = connection.BeginTransaction();
+        SqliteConnection c = connection;
+        CancellationToken ct = cancellationToken;
+
+        foreach (PendingQuery pending in rows)
+        {
+            QueryRow row = pending.Row;
+            await HistoryCommands.InsertQueryAsync(
+                c,
+                row.Id,
+                row.At,
+                row.DeviceId,
+                row.Client,
+                pending.ClientHash,
+                row.Name,
+                ReverseName(row.Name),
+                row.Type,
+                row.Result,
+                row.Rcode,
+                row.Protocol,
+                row.DurationUs,
+                row.Answer,
+                row.BlockedSource,
+                row.BlockedListId,
+                row.BlockedRuleId,
+                row.BlockedRule,
+                row.Via,
+                ct
+            ).ExecuteAsync(ct);
+        }
+
+        foreach (((long day, string name), DomainDay sums) in SumByDayAndName(rows))
+        {
+            await HistoryCommands.UpsertDomainDayAsync(
+                c,
+                DateTimeOffset.FromUnixTimeMilliseconds(day),
+                name,
+                sums.Queries,
+                sums.Blocked,
+                sums.LastBlockedId,
+                ct
+            ).ExecuteAsync(ct);
+        }
+
+        foreach (((long start, string deviceId), Counter counter) in counters)
+        {
+            StatCounts n = counter.Counts;
+            await HistoryCommands.UpsertStatBucketAsync(
+                c,
+                DateTimeOffset.FromUnixTimeMilliseconds(start),
+                deviceId,
+                n.Local,
+                n.Cached,
+                n.Resolved,
+                n.Blocked,
+                n.Dropped,
+                n.NoError,
+                n.NxDomain,
+                n.ServerFailure,
+                n.Refused,
+                ct
+            ).ExecuteAsync(ct);
+        }
+
+        await transaction.CommitAsync(ct);
     }
 
     /// <summary>A page of queries, newest first.</summary>
@@ -459,6 +484,15 @@ internal sealed class QueryHistory : IAsyncDisposable
     {
         await FlushAsync(cancellationToken);
         await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+        return await CountsAsync(connection, filter, cancellationToken);
+    }
+
+    private static async Task<Dictionary<QueryResult, long>> CountsAsync(
+        SqliteConnection connection,
+        QueryFilter filter,
+        CancellationToken cancellationToken
+    )
+    {
         SqliteConnection c = connection;
         CancellationToken ct = cancellationToken;
 
@@ -594,6 +628,18 @@ internal sealed class QueryHistory : IAsyncDisposable
     {
         await FlushAsync(cancellationToken);
         await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+        return await StatsAsync(connection, from, to, span, deviceId, cancellationToken);
+    }
+
+    private static async Task<StatSeries> StatsAsync(
+        SqliteConnection connection,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        TimeSpan span,
+        string? deviceId,
+        CancellationToken cancellationToken
+    )
+    {
         SqliteConnection c = connection;
         CancellationToken ct = cancellationToken;
 
@@ -668,14 +714,146 @@ internal sealed class QueryHistory : IAsyncDisposable
     {
         await FlushAsync(cancellationToken);
         await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
-        if (await IdRangeAsync(connection, from, to, cancellationToken) is not (long firstId, long lastId))
-            return [];
+        return await TopDomainsAsync(connection, from, to, deviceId, limit, cancellationToken);
+    }
 
-        List<TopDomainRow> rows = await HistoryCommands
-            .SelectTopDomainsAsync(connection, firstId, lastId, deviceId, limit, cancellationToken)
-            .ToListAsync(cancellationToken);
+    private static async Task<List<DomainTotals>> TopDomainsAsync(
+        SqliteConnection connection,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        string? deviceId,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        SqliteConnection c = connection;
+        CancellationToken ct = cancellationToken;
+
+        List<TopDomainRow> rows;
+        if (deviceId is not null)
+        {
+            if (await IdRangeAsync(c, from, to, ct) is not (long firstId, long lastId))
+                return [];
+
+            rows = await HistoryCommands.SelectTopDomainsByDeviceAsync(c, deviceId, firstId, lastId, limit, ct)
+                .ToListAsync(ct);
+        }
+        else
+        {
+            if (await DayRangesAsync(c, from, to, ct) is not DayRanges r)
+                return [];
+
+            rows = await HistoryCommands.SelectTopDomainsAsync(c, r.DaysFrom, r.DaysBefore, r.Head.First,
+                r.Head.Last, r.Tail.First, r.Tail.Last, limit, ct).ToListAsync(ct);
+        }
 
         return [.. rows.Select(static row => new DomainTotals(row.Name, row.Queries ?? 0, row.Blocked ?? 0))];
+    }
+
+    /// <summary>An inclusive range of query ids; one whose first is past its last holds none.</summary>
+    private readonly record struct IdSpan(long First, long Last)
+    {
+        public static IdSpan None => new(1, 0);
+    }
+
+    /// <summary>
+    /// A time range split for the daily sums: the whole UTC days they answer for, and the rows before and after.
+    /// </summary>
+    private readonly record struct DayRanges(DateTimeOffset DaysFrom, DateTimeOffset DaysBefore, IdSpan Head, IdSpan Tail);
+
+    private const long DayMilliseconds = 24 * 60 * 60 * 1000;
+
+    /// <summary>
+    /// Splits the range, kept within the stored rows, into the whole days the daily sums cover and the rows at either
+    /// end, or null when it holds no rows. The newest day counts as whole when the range reaches the newest row,
+    /// since its sums are written with its rows. The oldest doesn't, since retention may have deleted some of its
+    /// rows.
+    /// </summary>
+    private static async Task<DayRanges?> DayRangesAsync(
+        SqliteConnection connection,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        CancellationToken cancellationToken
+    )
+    {
+        QueryTimesRow times = await HistoryCommands.SelectQueryTimesAsync(connection, cancellationToken)
+            .FirstAsync(cancellationToken);
+        if (times is not { FirstAt: long firstAt, LastAt: long lastAt })
+            return null;
+
+        long fromMs = Math.Max(from.ToUnixTimeMilliseconds(), firstAt);
+        long toMs = Math.Min(to.ToUnixTimeMilliseconds(), lastAt + 1);
+        if (fromMs >= toMs)
+            return null;
+
+        long wholeFrom = (fromMs + DayMilliseconds - 1) / DayMilliseconds * DayMilliseconds;
+        long wholeTo = toMs > lastAt
+            ? (toMs + DayMilliseconds - 1) / DayMilliseconds * DayMilliseconds
+            : toMs / DayMilliseconds * DayMilliseconds;
+
+        if (wholeFrom >= wholeTo)
+        {
+            IdSpan all = await IdSpanAsync(connection, fromMs, toMs, cancellationToken);
+            DateTimeOffset none = DateTimeOffset.FromUnixTimeMilliseconds(wholeFrom);
+            return new DayRanges(none, none, all, IdSpan.None);
+        }
+
+        IdSpan head = await IdSpanAsync(connection, fromMs, wholeFrom, cancellationToken);
+        IdSpan tail = wholeTo < toMs ? await IdSpanAsync(connection, wholeTo, toMs, cancellationToken) : IdSpan.None;
+        return new DayRanges(
+            DateTimeOffset.FromUnixTimeMilliseconds(wholeFrom),
+            DateTimeOffset.FromUnixTimeMilliseconds(wholeTo),
+            head,
+            tail
+        );
+    }
+
+    private static async Task<IdSpan> IdSpanAsync(
+        SqliteConnection connection,
+        long fromMs,
+        long toMs,
+        CancellationToken cancellationToken
+    ) =>
+        await IdRangeAsync(
+            connection,
+            DateTimeOffset.FromUnixTimeMilliseconds(fromMs),
+            DateTimeOffset.FromUnixTimeMilliseconds(toMs),
+            cancellationToken
+        ) is (long first, long last)
+            ? new IdSpan(first, last)
+            : IdSpan.None;
+
+    /// <summary>One day's queries for one name, and the newest of them blocked.</summary>
+    private sealed class DomainDay
+    {
+        public long Queries;
+        public long Blocked;
+        public long? LastBlockedId;
+    }
+
+    private static Dictionary<(long Day, string Name), DomainDay> SumByDayAndName(List<PendingQuery> rows)
+    {
+        Dictionary<(long Day, string Name), DomainDay> sums = [];
+        foreach (PendingQuery pending in rows)
+        {
+            QueryRow row = pending.Row;
+            long at = row.At.ToUnixTimeMilliseconds();
+            ref DomainDay? slot = ref CollectionsMarshal.GetValueRefOrAddDefault(
+                sums,
+                (at - (at % DayMilliseconds), row.Name),
+                out _
+            );
+
+            DomainDay sum = slot ??= new DomainDay();
+            sum.Queries++;
+            if (row.Result == (long)QueryResult.Blocked)
+            {
+                sum.Blocked++;
+                sum.LastBlockedId = Math.Max(sum.LastBlockedId ?? 0, row.Id);
+            }
+        }
+
+        return sums;
     }
 
     /// <summary>The names blocked most in the range, each with what blocked it most recently.</summary>
@@ -692,13 +870,24 @@ internal sealed class QueryHistory : IAsyncDisposable
         SqliteConnection c = connection;
         CancellationToken ct = cancellationToken;
 
-        if (await IdRangeAsync(c, from, to, ct) is not (long firstId, long lastId))
-            return [];
-
         // Read to a list first: a second command can't run on the connection while the first is still open.
-        List<TopBlockedDomainRow> rows = await HistoryCommands
-            .SelectTopBlockedDomainsAsync(c, firstId, lastId, deviceId, limit, ct)
-            .ToListAsync(ct);
+        List<TopBlockedDomainRow> rows;
+        if (deviceId is not null)
+        {
+            if (await IdRangeAsync(c, from, to, ct) is not (long firstId, long lastId))
+                return [];
+
+            rows = await HistoryCommands.SelectTopBlockedDomainsByDeviceAsync(c, deviceId, firstId, lastId, limit, ct)
+                .ToListAsync(ct);
+        }
+        else
+        {
+            if (await DayRangesAsync(c, from, to, ct) is not DayRanges r)
+                return [];
+
+            rows = await HistoryCommands.SelectTopBlockedDomainsAsync(c, r.DaysFrom, r.DaysBefore, r.Head.First,
+                r.Head.Last, r.Tail.First, r.Tail.Last, limit, ct).ToListAsync(ct);
+        }
 
         List<BlockedDomainTotals> totals = new(rows.Count);
         foreach (TopBlockedDomainRow row in rows)
@@ -763,7 +952,10 @@ internal sealed class QueryHistory : IAsyncDisposable
                 _pending = [];
 
             await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+            await using SqliteTransaction transaction = connection.BeginTransaction();
             await HistoryCommands.DeleteQueriesAsync(connection, cancellationToken).ExecuteAsync(cancellationToken);
+            await HistoryCommands.DeleteDomainDaysAsync(connection, cancellationToken).ExecuteAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
         finally
         {
@@ -797,9 +989,15 @@ internal sealed class QueryHistory : IAsyncDisposable
 
         if (options.QueryDays > 0)
         {
-            await HistoryCommands
-                .DeleteQueriesBeforeAsync(connection, now.AddDays(-options.QueryDays), cancellationToken)
+            // A day the cutoff falls inside loses its sums with its oldest rows. Top lists read that day from its
+            // remaining rows, since a range is kept within the stored rows.
+            DateTimeOffset cutoff = now.AddDays(-options.QueryDays);
+            await using SqliteTransaction transaction = connection.BeginTransaction();
+            await HistoryCommands.DeleteQueriesBeforeAsync(connection, cutoff, cancellationToken)
                 .ExecuteAsync(cancellationToken);
+            await HistoryCommands.DeleteDomainDaysBeforeAsync(connection, cutoff, cancellationToken)
+                .ExecuteAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
 
         if (options.StatDays > 0)

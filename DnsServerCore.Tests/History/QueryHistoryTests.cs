@@ -249,6 +249,105 @@ public sealed class QueryHistoryTests
         Assert.Equal(listed.OrderBy(static p => p.Key), counts.OrderBy(static p => p.Key));
     }
 
+    /// <summary>
+    /// The top lists without a device read whole UTC days from the daily sums and rows at either end, and with one
+    /// read its rows. Either way, each window's list must be what grouping its listed rows gives, whether it is
+    /// day-aligned, inside a day, open at either end, or past the newest row, at a limit that cuts the list and one
+    /// that doesn't. After retention deletes rows from inside a day, the lists must still match the rows left.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TopLists_MatchTheListedRows(bool afterRetention)
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        DateTime now = rig.Time.UtcNow;
+        DateTime day0 = now.Date.AddDays(-3);
+        string[] clients = [ClientA, ClientB, Stranger];
+        int i = 0;
+        for (DateTime at = day0.AddHours(5); at < now.AddMinutes(-10); at = at.AddMinutes(37), i++)
+        {
+            string name = i % 11 == 0 ? "rare.test" : "n" + (i * i % 7) + ".test";
+            DnsServerResponseType type = i % 4 == 0 ? DnsServerResponseType.Blocked : DnsServerResponseType.Cached;
+            rig.Record(Query(at, clients[i % clients.Length], name, type));
+        }
+
+        await rig.History.FlushAsync(ct);
+        if (afterRetention)
+        {
+            await rig.History.SetOptionsAsync(rig.History.Options with { QueryDays = 2 }, ct);
+            await rig.History.DeleteOldAsync(ct);
+
+            // No daily sum outlives the rows it was made from.
+            DataStore data = await DataStore.OpenAsync(rig.Folder.Path, ct);
+            await using Microsoft.Data.Sqlite.SqliteConnection connection = await data.History.OpenConnectionAsync(ct);
+            await using Microsoft.Data.Sqlite.SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "SELECT count(*) FROM domain_days WHERE day < $cutoff";
+            command.Parameters.AddWithValue("$cutoff", new DateTimeOffset(now.AddDays(-2)).ToUnixTimeMilliseconds());
+            Assert.Equal(0L, (long)(await command.ExecuteScalarAsync(ct) ?? -1L));
+        }
+
+        DateTime far = day0.AddDays(-1000);
+        (DateTime From, DateTime To, string? DeviceId)[] windows =
+        [
+            (far, now.AddDays(1000), null),
+            (day0, day0.AddDays(4), null),
+            (day0.AddHours(5), day0.AddHours(77), null),
+            (day0.AddHours(30), day0.AddHours(40), null),
+            (day0.AddDays(1), day0.AddDays(2), null),
+            (day0.AddHours(50), now.AddDays(1), null),
+            (far, day0.AddHours(30), null),
+            (far, day0.AddHours(-50), null),
+            (far, now.AddDays(1000), DeviceA),
+            (day0.AddHours(10), day0.AddHours(60), DeviceB),
+        ];
+
+        foreach ((DateTime from, DateTime to, string? deviceId) in windows)
+        {
+            QueryFilter filter = Everything with
+            {
+                From = new DateTimeOffset(from),
+                To = new DateTimeOffset(to),
+                DeviceId = deviceId,
+            };
+            List<QueryRow> listed = [.. (await rig.History.PageAsync(filter, null, 10_000, ct)).Items];
+
+            foreach (int limit in (int[])[3, 1000])
+            {
+                List<DomainTotals> expected =
+                [
+                    .. listed.GroupBy(static row => row.Name)
+                        .Select(static g => new DomainTotals(
+                            g.Key,
+                            g.Count(),
+                            g.Count(static row => row.Result == (long)QueryResult.Blocked)
+                        ))
+                        .OrderByDescending(static t => t.Queries)
+                        .ThenBy(static t => t.Name, StringComparer.Ordinal)
+                        .Take(limit),
+                ];
+                List<DomainTotals> top = await rig.History.TopDomainsAsync(filter.From.Value, filter.To.Value,
+                    deviceId, limit, ct);
+                Assert.Equal(expected, top);
+
+                List<(string, long)> expectedBlocked =
+                [
+                    .. listed.Where(static row => row.Result == (long)QueryResult.Blocked)
+                        .GroupBy(static row => row.Name)
+                        .Select(static g => (g.Key, (long)g.Count()))
+                        .OrderByDescending(static t => t.Item2)
+                        .ThenBy(static t => t.Key, StringComparer.Ordinal)
+                        .Take(limit),
+                ];
+                List<BlockedDomainTotals> topBlocked = await rig.History.TopBlockedDomainsAsync(filter.From.Value,
+                    filter.To.Value, deviceId, limit, ct);
+                Assert.Equal(expectedBlocked, topBlocked.Select(static t => (t.Name, t.Queries)));
+            }
+        }
+    }
+
     [Fact]
     public async Task Counts_AreKeptPer15MinutesAndDevice_AndReadInWiderBuckets()
     {

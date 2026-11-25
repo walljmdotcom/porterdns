@@ -338,25 +338,81 @@ internal static partial class HistoryCommands
         CancellationToken cancellationToken
     );
 
-    /// <summary>The names asked for most in a range of ids. Reads every row in the range.</summary>
+    /// <summary>
+    /// The names asked for most: the whole days from <paramref name="daysFrom"/> to before
+    /// <paramref name="daysBefore"/> from the daily sums, and the rows in the two id ranges at either end.
+    /// </summary>
     [DatabaseCommand("Sql/SelectTopDomains.sql")]
     public static partial IAsyncEnumerable<TopDomainRow> SelectTopDomainsAsync(
         SqliteConnection connection,
-        long firstId,
-        long lastId,
-        string? deviceId,
+        DateTimeOffset daysFrom,
+        DateTimeOffset daysBefore,
+        long headFirstId,
+        long headLastId,
+        long tailFirstId,
+        long tailLastId,
         long limit,
         CancellationToken cancellationToken
     );
 
-    /// <summary>The names blocked most in a range of ids. Reads every row in the range.</summary>
+    /// <summary>The names blocked most, read as <see cref="SelectTopDomainsAsync"/> reads them.</summary>
     [DatabaseCommand("Sql/SelectTopBlockedDomains.sql")]
     public static partial IAsyncEnumerable<TopBlockedDomainRow> SelectTopBlockedDomainsAsync(
         SqliteConnection connection,
+        DateTimeOffset daysFrom,
+        DateTimeOffset daysBefore,
+        long headFirstId,
+        long headLastId,
+        long tailFirstId,
+        long tailLastId,
+        long limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>The names one device asked for most in a range of ids, read through its index.</summary>
+    [DatabaseCommand("Sql/SelectTopDomainsByDevice.sql")]
+    public static partial IAsyncEnumerable<TopDomainRow> SelectTopDomainsByDeviceAsync(
+        SqliteConnection connection,
+        string deviceId,
         long firstId,
         long lastId,
-        string? deviceId,
         long limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>The names blocked most for one device in a range of ids, read through its index.</summary>
+    [DatabaseCommand("Sql/SelectTopBlockedDomainsByDevice.sql")]
+    public static partial IAsyncEnumerable<TopBlockedDomainRow> SelectTopBlockedDomainsByDeviceAsync(
+        SqliteConnection connection,
+        string deviceId,
+        long firstId,
+        long lastId,
+        long limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Adds one day's queries for a name to its daily sums.</summary>
+    [DatabaseCommand("Sql/UpsertDomainDay.sql")]
+    public static partial IAsyncEnumerable<NoRows> UpsertDomainDayAsync(
+        SqliteConnection connection,
+        DateTimeOffset day,
+        string name,
+        long queries,
+        long blocked,
+        long? lastBlockedId,
+        CancellationToken cancellationToken
+    );
+
+    [DatabaseCommand("Sql/DeleteDomainDays.sql")]
+    public static partial IAsyncEnumerable<NoRows> DeleteDomainDaysAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken
+    );
+
+    [DatabaseCommand("Sql/DeleteDomainDaysBefore.sql")]
+    public static partial IAsyncEnumerable<NoRows> DeleteDomainDaysBeforeAsync(
+        SqliteConnection connection,
+        DateTimeOffset before,
         CancellationToken cancellationToken
     );
 
