@@ -5,7 +5,20 @@
 		<IsVendoredLibrary>$([System.String]::Copy('$(MSBuildProjectDirectory)').StartsWith('$(MSBuildThisFileDirectory)TechnitiumLibrary'))</IsVendoredLibrary>
 	</PropertyGroup>
 
-	<!-- The .NET analyzers, for every project but the vendored library, which stays as upstream wrote it. -->
+	<!--
+	  The .NET analyzers, for every project but the vendored library, which stays as upstream wrote it.
+	  They run only in the analysis build, -p:Analyze=true, which also makes every warning an error. A normal
+	  build skips them, which takes it from about 47 s to about 11 s.
+	-->
+	<PropertyGroup Condition="'$(IsVendoredLibrary)' != 'true' and '$(Analyze)' != 'true'">
+		<RunAnalyzers>false</RunAnalyzers>
+	</PropertyGroup>
+
+	<PropertyGroup Condition="'$(IsVendoredLibrary)' != 'true' and '$(Analyze)' == 'true'">
+		<RunAnalyzers>true</RunAnalyzers>
+		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+	</PropertyGroup>
+
 	<PropertyGroup Condition="'$(IsVendoredLibrary)' != 'true'">
 		<EnableNETAnalyzers>true</EnableNETAnalyzers>
 		<AnalysisLevel>latest-all</AnalysisLevel>
