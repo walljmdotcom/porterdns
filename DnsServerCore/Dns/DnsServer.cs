@@ -147,6 +147,7 @@ namespace DnsServerCore.Dns
 
         readonly ResolverDnsCache _dnsCache;
         readonly StatsManager _statsManager;
+        readonly AnsweredQueryQueue _answeredQueries;
 
         IReadOnlyCollection<NetworkAddress> _zoneTransferAllowedNetworks;
         IReadOnlyCollection<NetworkAddress> _notifyAllowedNetworks;
@@ -313,6 +314,7 @@ namespace DnsServerCore.Dns
 
             //init stats
             _statsManager = new StatsManager(this);
+            _answeredQueries = new AnsweredQueryQueue(this, _log);
 
             //load dns cache async
             if (_saveCacheToDisk)
@@ -352,6 +354,8 @@ namespace DnsServerCore.Dns
                 _authZoneManager.Dispose();
             }
             _cacheZoneManager?.Dispose();
+
+            _answeredQueries?.Complete();
 
             if (_statsManager is not null)
             {
@@ -1605,7 +1609,7 @@ namespace DnsServerCore.Dns
                                 }
                                 else
                                 {
-                                    _statsManager.QueueUpdate(null, remoteEP, protocol, null, true);
+                                    _answeredQueries.Enqueue(null, remoteEP, protocol, null, true);
                                     continue;
                                 }
                             }
@@ -1740,7 +1744,7 @@ namespace DnsServerCore.Dns
                     response = await ProcessRequestAsync(request, remoteEP, protocol, recursionAllowed);
                     if (response is null)
                     {
-                        _statsManager.QueueUpdate(request, remoteEP, protocol, null, false);
+                        _answeredQueries.Enqueue(request, remoteEP, protocol, null, false);
                         return; //drop request
                     }
                 }
@@ -1813,7 +1817,7 @@ namespace DnsServerCore.Dns
                 }
 
                 _queryLog?.Write(remoteEP, protocol, request, response);
-                _statsManager.QueueUpdate(request, remoteEP, protocol, response, false);
+                _answeredQueries.Enqueue(request, remoteEP, protocol, response, false);
             }
             catch (ObjectDisposedException)
             {
@@ -2010,7 +2014,7 @@ namespace DnsServerCore.Dns
 
                     if (HasQpmLimitExceeded(remoteEP.Address, DnsTransportProtocol.Tcp))
                     {
-                        _statsManager.QueueUpdate(null, remoteEP, protocol, null, true);
+                        _answeredQueries.Enqueue(null, remoteEP, protocol, null, true);
                         break;
                     }
 
@@ -2041,7 +2045,7 @@ namespace DnsServerCore.Dns
                 {
                     await stream.DisposeAsync();
 
-                    _statsManager.QueueUpdate(request, remoteEP, protocol, null, false);
+                    _answeredQueries.Enqueue(request, remoteEP, protocol, null, false);
                     return; //drop request
                 }
 
@@ -2062,7 +2066,7 @@ namespace DnsServerCore.Dns
                 }, _tcpSendTimeout);
 
                 _queryLog?.Write(remoteEP, protocol, request, response);
-                _statsManager.QueueUpdate(request, remoteEP, protocol, response, false);
+                _answeredQueries.Enqueue(request, remoteEP, protocol, response, false);
             }
             catch (ObjectDisposedException)
             {
@@ -2142,7 +2146,7 @@ namespace DnsServerCore.Dns
                 {
                     if (HasQpmLimitExceeded(quicConnection.RemoteEndPoint.Address, DnsTransportProtocol.Tcp))
                     {
-                        _statsManager.QueueUpdate(null, quicConnection.RemoteEndPoint, DnsTransportProtocol.Quic, null, true);
+                        _answeredQueries.Enqueue(null, quicConnection.RemoteEndPoint, DnsTransportProtocol.Quic, null, true);
                         break;
                     }
 
@@ -2208,7 +2212,7 @@ namespace DnsServerCore.Dns
                 DnsDatagram response = await ProcessRequestAsync(request, remoteEP, DnsTransportProtocol.Quic, IsRecursionAllowed(remoteEP.Address));
                 if (response is null)
                 {
-                    _statsManager.QueueUpdate(request, remoteEP, DnsTransportProtocol.Quic, null, false);
+                    _answeredQueries.Enqueue(request, remoteEP, DnsTransportProtocol.Quic, null, false);
                     return; //drop request
                 }
 
@@ -2216,7 +2220,7 @@ namespace DnsServerCore.Dns
                 await response.WriteToTcpAsync(quicStream, sharedBuffer);
 
                 _queryLog?.Write(remoteEP, DnsTransportProtocol.Quic, request, response);
-                _statsManager.QueueUpdate(request, remoteEP, DnsTransportProtocol.Quic, response, false);
+                _answeredQueries.Enqueue(request, remoteEP, DnsTransportProtocol.Quic, response, false);
             }
             catch (IOException)
             {
@@ -2291,7 +2295,7 @@ namespace DnsServerCore.Dns
 
                 if (HasQpmLimitExceeded(remoteEP.Address, DnsTransportProtocol.Tcp))
                 {
-                    _statsManager.QueueUpdate(null, remoteEP, DnsTransportProtocol.Https, null, true);
+                    _answeredQueries.Enqueue(null, remoteEP, DnsTransportProtocol.Https, null, true);
 
                     response.StatusCode = 429;
                     await response.WriteAsync("Too Many Requests", cancellationToken);
@@ -2407,7 +2411,7 @@ namespace DnsServerCore.Dns
                     //drop request
                     context.Connection.RequestClose();
 
-                    _statsManager.QueueUpdate(dnsRequest, remoteEP, DnsTransportProtocol.Https, null, false);
+                    _answeredQueries.Enqueue(dnsRequest, remoteEP, DnsTransportProtocol.Https, null, false);
                     return;
                 }
 
@@ -2435,7 +2439,7 @@ namespace DnsServerCore.Dns
                 }
 
                 _queryLog?.Write(remoteEP, DnsTransportProtocol.Https, dnsRequest, dnsResponse);
-                _statsManager.QueueUpdate(dnsRequest, remoteEP, DnsTransportProtocol.Https, dnsResponse, false);
+                _answeredQueries.Enqueue(dnsRequest, remoteEP, DnsTransportProtocol.Https, dnsResponse, false);
             }
             catch (IOException)
             {
@@ -5416,7 +5420,7 @@ namespace DnsServerCore.Dns
             try
             {
                 Dictionary<ClientSubnet, (long, long)> qpmLimitClientSubnetStats =
-                    _statsManager.GetLatestClientSubnetStats(
+                    _answeredQueries.Rates.Latest(
                         _qpmLimitSampleMinutes,
                         _qpmPrefixLimitsIPv4.Keys,
                         _qpmPrefixLimitsIPv6.Keys
@@ -6371,6 +6375,9 @@ namespace DnsServerCore.Dns
 
         public StatsManager StatsManager
         { get { return _statsManager; } }
+
+        internal AnsweredQueryQueue AnsweredQueries
+        { get { return _answeredQueries; } }
 
         public IReadOnlyCollection<NetworkAddress> ZoneTransferAllowedNetworks
         {

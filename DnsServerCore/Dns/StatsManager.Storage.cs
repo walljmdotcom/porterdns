@@ -40,11 +40,6 @@ namespace DnsServerCore.Dns
 
         private Database? _database;
 
-        /// <summary>
-        /// How many queued updates the counters have taken in full, so a test can wait for the ones it queued.
-        /// </summary>
-        internal long CountedUpdates => Interlocked.Read(ref _countedUpdates);
-
         /// <summary>history.db, unless statistics are kept in memory only.</summary>
         private Database? Store => _enableInMemoryStats ? null : _database;
 
@@ -114,7 +109,6 @@ namespace DnsServerCore.Dns
         {
             _maintenanceTimer.Dispose();
             _statsCleanupTimer.Dispose();
-            _channelWriter.TryComplete();
 
             try
             {

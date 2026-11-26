@@ -31,6 +31,8 @@ internal sealed class StatsRig : IAsyncDisposable
 
     public StatsManager Stats => _server.StatsManager;
 
+    public AnsweredQueryQueue Queries => _server.AnsweredQueries;
+
     /// <summary>A rig on a new config folder, which is deleted with the rig.</summary>
     public static Task<StatsRig> StartAsync(Action<ConfigFolder> writeFiles)
     {

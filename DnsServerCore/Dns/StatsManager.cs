@@ -71,11 +71,6 @@ namespace DnsServerCore.Dns
         const int MAINTENANCE_TIMER_INITIAL_INTERVAL = 10000;
         const int MAINTENANCE_TIMER_PERIODIC_INTERVAL = 10000;
 
-        readonly Channel<StatsQueueItem> _channel;
-        readonly ChannelWriter<StatsQueueItem> _channelWriter;
-        readonly Thread _consumerThread;
-        long _countedUpdates;
-
         readonly Timer _statsCleanupTimer;
         const int STATS_CLEANUP_TIMER_INITIAL_INTERVAL = 60 * 1000;
         const int STATS_CLEANUP_TIMER_PERIODIC_INTERVAL = 60 * 60 * 1000;
@@ -92,12 +87,6 @@ namespace DnsServerCore.Dns
             _dnsServer = dnsServer;
             _statsFolder = Path.Combine(dnsServer.ConfigFolder, "stats");
 
-            UnboundedChannelOptions options = new UnboundedChannelOptions();
-            options.SingleReader = true;
-
-            _channel = Channel.CreateUnbounded<StatsQueueItem>(options);
-            _channelWriter = _channel.Writer;
-
             //counters for the minutes ahead; OpenAsync loads the stored stats
             PrepareCounters(DateTime.UtcNow);
 
@@ -106,64 +95,6 @@ namespace DnsServerCore.Dns
             {
                 RunOnTimer(() => MaintainAsync(DateTime.UtcNow));
             }, null, MAINTENANCE_TIMER_INITIAL_INTERVAL, MAINTENANCE_TIMER_PERIODIC_INTERVAL);
-
-            //stats consumer thread
-            _consumerThread = new Thread(async delegate ()
-            {
-                try
-                {
-                    await foreach (StatsQueueItem item in _channel.Reader.ReadAllAsync())
-                    {
-                        if (_disposed)
-                            break;
-
-                        DnsResponseCode responseCode = item._response is null ? DnsResponseCode.NoError : item._response.RCODE;
-
-                        DnsServerResponseType responseType;
-
-                        if (item._response is null)
-                            responseType = DnsServerResponseType.Dropped;
-                        else if (item._response.Tag is null)
-                            responseType = DnsServerResponseType.Recursive;
-                        else
-                            responseType = (DnsServerResponseType)item._response.Tag;
-
-                        UpdateLifetimeCounters(responseCode, responseType, item._remoteEP.Address);
-
-                        StatCounter statCounter = _lastHourStatCounters[item._timestamp.Minute];
-                        if (statCounter is not null)
-                        {
-                            DnsQuestionRecord query;
-
-                            if ((item._request is not null) && (item._request.Question.Count > 0))
-                                query = item._request.Question[0];
-                            else
-                                query = null;
-
-                            statCounter.Update(query, responseCode, responseType, item._remoteEP.Address, item._protocol, item._rateLimited);
-                        }
-
-                        try
-                        {
-                            _dnsServer.QueryAnswered?.Invoke(new AnsweredQuery(item._timestamp, item._request, item._remoteEP, item._protocol, item._response, responseType, item._elapsed));
-                        }
-                        catch (Exception ex)
-                        {
-                            dnsServer.LogManager.Write(ex);
-                        }
-
-                        Interlocked.Increment(ref _countedUpdates);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _dnsServer.LogManager.Write(ex);
-                }
-            });
-
-            _consumerThread.Name = "Stats";
-            _consumerThread.IsBackground = true;
-            _consumerThread.Start();
 
             _statsCleanupTimer = new Timer(delegate (object state)
             {
@@ -187,8 +118,6 @@ namespace DnsServerCore.Dns
 
             _maintenanceTimer?.Dispose();
             _statsCleanupTimer?.Dispose();
-
-            _channelWriter?.TryComplete();
 
             _disposed = true;
             GC.SuppressFinalize(this);
@@ -277,9 +206,25 @@ namespace DnsServerCore.Dns
 
         #region public
 
-        public void QueueUpdate(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, DnsDatagram response, bool rateLimited)
+        /// <summary>Counts a query the server has finished with. Called on the answered-query thread.</summary>
+        internal void Count(AnsweredQuery query, bool rateLimited)
         {
-            _channelWriter.TryWrite(new StatsQueueItem(request, remoteEP, protocol, response, rateLimited));
+            DnsResponseCode responseCode = query.Response is null ? DnsResponseCode.NoError : query.Response.RCODE;
+
+            UpdateLifetimeCounters(responseCode, query.ResponseType, query.RemoteEP.Address);
+
+            StatCounter statCounter = _lastHourStatCounters[query.At.Minute];
+            if (statCounter is not null)
+            {
+                DnsQuestionRecord question;
+
+                if ((query.Request is not null) && (query.Request.Question.Count > 0))
+                    question = query.Request.Question[0];
+                else
+                    question = null;
+
+                statCounter.Update(question, responseCode, query.ResponseType, query.RemoteEP.Address, query.Protocol, rateLimited);
+            }
         }
 
         public DashboardStats GetLastHourMinuteWiseStats(bool utcFormat)
@@ -1134,30 +1079,6 @@ namespace DnsServerCore.Dns
                 },
                 _ => throw new NotSupportedException(),
             };
-        }
-
-        internal Dictionary<ClientSubnet, ValueTuple<long, long>> GetLatestClientSubnetStats(
-            int minutes,
-            IEnumerable<int> ipv4Prefixes,
-            IEnumerable<int> ipv6Prefixes
-        )
-        {
-            StatCounter totalStatCounter = new StatCounter();
-            totalStatCounter.Lock();
-
-            DateTime lastHourDateTime = DateTime.UtcNow.AddMinutes(1 - minutes);
-            lastHourDateTime = new DateTime(lastHourDateTime.Year, lastHourDateTime.Month, lastHourDateTime.Day, lastHourDateTime.Hour, lastHourDateTime.Minute, 0, DateTimeKind.Utc);
-
-            for (int minute = 0; minute < minutes; minute++)
-            {
-                DateTime lastDateTime = lastHourDateTime.AddMinutes(minute);
-
-                StatCounter statCounter = _lastHourStatCounters[lastDateTime.Minute];
-                if (statCounter is not null)
-                    totalStatCounter.Merge(statCounter, false, true);
-            }
-
-            return totalStatCounter.GetClientSubnetStats(ipv4Prefixes, ipv6Prefixes);
         }
 
         #endregion
@@ -2146,56 +2067,6 @@ namespace DnsServerCore.Dns
                 };
             }
 
-            internal Dictionary<ClientSubnet, (long, long)> GetClientSubnetStats(
-                IEnumerable<int> ipv4Prefixes,
-                IEnumerable<int> ipv6Prefixes
-            )
-            {
-                Dictionary<ClientSubnet, (long, long)> clientSubnetStats =
-                    new Dictionary<ClientSubnet, (long, long)>(_clientIpAddressesUdpTcp.Count);
-
-                void UpdateClientSubnetStats(ClientSubnet clientSubnet, (Counter, Counter) value)
-                {
-                    if (clientSubnetStats.TryGetValue(clientSubnet, out ValueTuple<long, long> existingValue))
-                    {
-                        existingValue.Item1 += value.Item1.Count;
-                        existingValue.Item2 += value.Item2.Count;
-                        clientSubnetStats[clientSubnet] = existingValue;
-                    }
-                    else
-                    {
-                        clientSubnetStats.Add(clientSubnet, (value.Item1.Count, value.Item2.Count));
-                    }
-                }
-
-                foreach (KeyValuePair<IPAddress, (Counter, Counter)> item in _clientIpAddressesUdpTcp)
-                {
-                    switch (item.Key.AddressFamily)
-                    {
-                        case AddressFamily.InterNetwork:
-                            IPAddress clientIPv4 = item.Key;
-
-                            foreach (int ipv4Prefix in ipv4Prefixes)
-                                UpdateClientSubnetStats(ClientSubnet.Create(clientIPv4, (byte)ipv4Prefix), item.Value);
-
-                            break;
-
-                        case AddressFamily.InterNetworkV6:
-                            IPAddress clientIPv6 = item.Key;
-
-                            foreach (int ipv6Prefix in ipv6Prefixes)
-                                UpdateClientSubnetStats(ClientSubnet.Create(clientIPv6, (byte)ipv6Prefix), item.Value);
-
-                            break;
-
-                        default:
-                            throw new NotSupportedException("AddressFamily not supported.");
-                    }
-                }
-
-                return clientSubnetStats;
-            }
-
             #endregion
 
             #region properties
@@ -2287,40 +2158,6 @@ namespace DnsServerCore.Dns
 
                 #endregion
             }
-        }
-
-        readonly struct StatsQueueItem
-        {
-            #region variables
-
-            public readonly DateTime _timestamp;
-
-            public readonly DnsDatagram _request;
-            public readonly IPEndPoint _remoteEP;
-            public readonly DnsTransportProtocol _protocol;
-            public readonly DnsDatagram _response;
-            public readonly bool _rateLimited;
-
-            // How long the answer took, read here because the item waits in the queue after it.
-            public readonly TimeSpan _elapsed;
-
-            #endregion
-
-            #region constructor
-
-            public StatsQueueItem(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, DnsDatagram response, bool rateLimited)
-            {
-                _timestamp = DateTime.UtcNow;
-                _elapsed = request?.Tag is QueryTrace trace ? trace.Elapsed : TimeSpan.Zero;
-
-                _request = request;
-                _remoteEP = remoteEP;
-                _protocol = protocol;
-                _response = response;
-                _rateLimited = rateLimited;
-            }
-
-            #endregion
         }
     }
 }

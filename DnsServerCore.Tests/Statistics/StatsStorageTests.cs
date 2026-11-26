@@ -197,14 +197,15 @@ public sealed class StatsStorageTests
         await using (StatsRig first = await StatsRig.StartAsync(folder))
         {
             StatsManager stats = first.Stats;
+            AnsweredQueryQueue queries = first.Queries;
             const DnsResponseCode NoError = DnsResponseCode.NoError;
             const DnsResponseCode NxDomain = DnsResponseCode.NxDomain;
 
-            Queue(stats, "Example.test", DnsResourceRecordType.A, NoError, Recursive, "192.0.2.10");
-            Queue(stats, "example.test", DnsResourceRecordType.A, NoError, Cached, "192.0.2.10", Tcp);
-            Queue(stats, "ads.test", DnsResourceRecordType.A, NoError, Blocked, "192.0.2.11");
-            Queue(stats, "missing.test", DnsResourceRecordType.AAAA, NxDomain, Authoritative, "192.0.2.11");
-            await CountedAsync(stats, 4);
+            Queue(queries, "Example.test", DnsResourceRecordType.A, NoError, Recursive, "192.0.2.10");
+            Queue(queries, "example.test", DnsResourceRecordType.A, NoError, Cached, "192.0.2.10", Tcp);
+            Queue(queries, "ads.test", DnsResourceRecordType.A, NoError, Blocked, "192.0.2.11");
+            Queue(queries, "missing.test", DnsResourceRecordType.AAAA, NxDomain, Authoritative, "192.0.2.11");
+            await CountedAsync(queries, 4);
 
             Assert.Equal(0, await first.NumberAsync("SELECT count(*) FROM " + Minutes));
 
@@ -245,8 +246,8 @@ public sealed class StatsStorageTests
         await using StatsRig rig = await StatsRig.StartAsync(static _ => { });
         rig.Stats.EnableInMemoryStats = true;
 
-        Queue(rig.Stats, "example.test", DnsResourceRecordType.A, DnsResponseCode.NoError, Recursive, "192.0.2.10");
-        await CountedAsync(rig.Stats, 1);
+        Queue(rig.Queries, "example.test", DnsResourceRecordType.A, DnsResponseCode.NoError, Recursive, "192.0.2.10");
+        await CountedAsync(rig.Queries, 1);
         await rig.Stats.MaintainAsync(DateTime.UtcNow.AddMinutes(2));
 
         Assert.Equal(0, await rig.NumberAsync("SELECT count(*) FROM stat_periods"));
@@ -385,7 +386,7 @@ public sealed class StatsStorageTests
 
     /// <summary>Queues one answered query, as the DNS server does after it answers.</summary>
     private static void Queue(
-        StatsManager stats,
+        AnsweredQueryQueue stats,
         string name,
         DnsResourceRecordType type,
         DnsResponseCode responseCode,
@@ -425,14 +426,14 @@ public sealed class StatsStorageTests
             Tag = how,
         };
 
-        stats.QueueUpdate(request, new IPEndPoint(IPAddress.Parse(client), 5353), protocol, response, false);
+        stats.Enqueue(request, new IPEndPoint(IPAddress.Parse(client), 5353), protocol, response, false);
     }
 
     /// <summary>Waits until the counters have taken that many queued queries.</summary>
-    private static async Task CountedAsync(StatsManager stats, long queries)
+    private static async Task CountedAsync(AnsweredQueryQueue stats, long queries)
     {
         DateTime giveUp = DateTime.UtcNow.AddSeconds(10);
-        while (stats.CountedUpdates < queries)
+        while (stats.Handled < queries)
         {
             Assert.True(DateTime.UtcNow < giveUp, "The statistics didn't count the queued queries.");
             await Task.Delay(10, TestContext.Current.CancellationToken);
