@@ -152,12 +152,12 @@ internal sealed class ForwardingRules
     private static readonly NetworkAddress EveryIPv4 = NetworkAddress.Parse("0.0.0.0/0");
     private static readonly NetworkAddress EveryIPv6 = NetworkAddress.Parse("::/0");
 
-    private readonly SqliteDataSource _database;
+    private readonly Database _database;
     private readonly Func<string, bool> _servedHere;
     private volatile Compiled[] _compiled = [];
     private volatile IReadOnlyList<ForwardingRule> _rules = [];
 
-    private ForwardingRules(SqliteDataSource database, Func<string, bool> servedHere)
+    private ForwardingRules(Database database, Func<string, bool> servedHere)
     {
         _database = database;
         _servedHere = servedHere;
@@ -170,7 +170,7 @@ internal sealed class ForwardingRules
     /// <exception cref="InvalidDataException">The app's config is there and can't be read. Nothing was imported.
     /// </exception>
     public static async Task<ForwardingRules> OpenAsync(
-        SqliteDataSource database,
+        Database database,
         string? configFolder,
         LogManager log,
         Func<string, bool> servedHere,
@@ -180,12 +180,11 @@ internal sealed class ForwardingRules
     {
         ForwardingRules rules = new(database, servedHere);
 
-        bool imported;
-        await using (SqliteConnection connection = await database.OpenConnectionAsync(cancellationToken))
-        {
-            imported = (await ForwardingRuleCommands.SelectForwardingRulesImportAsync(connection, cancellationToken)
-                .ToListAsync(cancellationToken)).Count > 0;
-        }
+        bool imported = await database.RunAsync(
+            static async (c, ct) =>
+                (await ForwardingRuleCommands.SelectForwardingRulesImportAsync(c, ct).ToListAsync(ct)).Count > 0,
+            cancellationToken
+        );
 
         if (!imported)
         {
@@ -291,9 +290,11 @@ internal sealed class ForwardingRules
         );
     }
 
-    private async Task LoadAsync(CancellationToken cancellationToken)
+    private Task LoadAsync(CancellationToken cancellationToken) =>
+        _database.RunAsync(LoadAsync, cancellationToken);
+
+    private async Task LoadAsync(SqliteConnection connection, CancellationToken cancellationToken)
     {
-        await using SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken);
         SqliteConnection c = connection;
         CancellationToken ct = cancellationToken;
 
@@ -358,7 +359,17 @@ internal sealed class ForwardingRules
             ),
         ];
 
-        await using SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken);
+        await _database.RunAsync((c, ct) => WriteAsync(c, numbered, importedAt, ct), cancellationToken);
+        Use(numbered);
+    }
+
+    private static async Task WriteAsync(
+        SqliteConnection connection,
+        List<ForwardingRule> numbered,
+        DateTimeOffset? importedAt,
+        CancellationToken cancellationToken
+    )
+    {
         await DataStore.UseFullSyncAsync(connection, cancellationToken);
         await using SqliteTransaction transaction = connection.BeginTransaction();
         SqliteConnection c = connection;
@@ -401,7 +412,6 @@ internal sealed class ForwardingRules
             await ForwardingRuleCommands.InsertForwardingRulesImportAsync(c, at, ct).ExecuteAsync(ct);
 
         await transaction.CommitAsync(ct);
-        Use(numbered);
     }
 
     private void Use(List<ForwardingRule> rules)

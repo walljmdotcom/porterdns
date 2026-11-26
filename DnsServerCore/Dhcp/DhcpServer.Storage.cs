@@ -7,7 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
-using JMW.Database.Sqlite.Abstractions;
+using DnsServerCore.Data;
 using Microsoft.Data.Sqlite;
 
 namespace DnsServerCore.Dhcp;
@@ -25,7 +25,7 @@ public sealed partial class DhcpServer
     // Scopes whose write failed, by name, for upkeep to write again.
     private readonly HashSet<string> _unsavedScopes = [];
 
-    private SqliteDataSource? _database;
+    private Database? _database;
 
     // True from the load at start until the stop drops the scopes. A save outside that time finds no scope in memory,
     // and would delete each scope it names from porter.db.
@@ -41,16 +41,15 @@ public sealed partial class DhcpServer
     /// A scope file can't be read, or porter.db holds scopes with no record of their import. Nothing is written, and
     /// the caller fails the start.
     /// </exception>
-    internal async Task OpenAsync(SqliteDataSource database, CancellationToken cancellationToken)
+    internal async Task OpenAsync(Database database, CancellationToken cancellationToken)
     {
         await _storeGate.WaitAsync(cancellationToken);
         try
         {
-            await using SqliteConnection connection = await database.OpenConnectionAsync(cancellationToken);
-            if (await StoredScope.ReadAllAsync(connection, cancellationToken) is null)
+            if (await database.RunAsync(StoredScope.ReadAllAsync, cancellationToken) is null)
             {
                 (List<StoredScope> scopes, List<string> files) = ReadScopeFiles();
-                await StoredScope.WriteAllAsync(connection, scopes, cancellationToken);
+                await database.RunAsync((c, ct) => StoredScope.WriteAllAsync(c, scopes, ct), cancellationToken);
                 LogImport(scopes, files);
             }
 
@@ -78,7 +77,7 @@ public sealed partial class DhcpServer
         await _storeGate.WaitAsync();
         try
         {
-            if ((_database is not SqliteDataSource database) || !_scopesLoaded)
+            if ((_database is not Database database) || !_scopesLoaded)
                 return;
 
             // Captured with the gate held, so a later capture of the same scope is never written over by an earlier
@@ -90,8 +89,7 @@ public sealed partial class DhcpServer
                     scopes.Add(scope.Capture());
             }
 
-            await using SqliteConnection connection = await database.OpenConnectionAsync(CancellationToken.None);
-            await StoredScope.WriteAsync(connection, names, scopes, CancellationToken.None);
+            await database.RunAsync((c, ct) => StoredScope.WriteAsync(c, names, scopes, ct), CancellationToken.None);
 
             lock (_unsavedScopes)
             {
@@ -148,11 +146,8 @@ public sealed partial class DhcpServer
         try
         {
             List<StoredScope> stored = [];
-            if (_database is SqliteDataSource database)
-            {
-                await using SqliteConnection connection = await database.OpenConnectionAsync(CancellationToken.None);
-                stored = await StoredScope.ReadAllAsync(connection, CancellationToken.None) ?? [];
-            }
+            if (_database is Database database)
+                stored = await database.RunAsync(StoredScope.ReadAllAsync, CancellationToken.None) ?? [];
 
             List<Scope> scopes = [];
             try

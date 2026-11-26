@@ -411,6 +411,7 @@ public sealed class DeviceRegistryTests
     {
         private readonly LeaseReader? _leaseReader;
         private readonly List<DeviceRegistry> _registries = [];
+        private DataStore? _data;
 
         private Rig(ConfigFolder folder, LogManager log, LeaseReader? leaseReader)
         {
@@ -461,9 +462,10 @@ public sealed class DeviceRegistryTests
             if (_registries.Count > 0)
                 await Registry.DisposeAsync();
 
-            DataStore data = await DataStore.OpenAsync(Folder.Path, TestContext.Current.CancellationToken);
+            _data?.Dispose();
+            _data = await DataStore.OpenAsync(Folder.Path, TestContext.Current.CancellationToken);
             DeviceRegistry registry = await DeviceRegistry.OpenAsync(
-                data.Porter,
+                _data.Porter,
                 Log,
                 Arp,
                 _leaseReader ?? (() => [.. Leases]),
@@ -507,6 +509,7 @@ public sealed class DeviceRegistryTests
             if (_registries.Count > 0)
                 await Registry.DisposeAsync();
 
+            _data?.Dispose();
             await Log.DisposeAsync();
             Folder.Dispose();
         }

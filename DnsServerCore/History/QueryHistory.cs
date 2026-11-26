@@ -16,7 +16,6 @@ using DnsServerCore.ApplicationCommon;
 using DnsServerCore.Blocking;
 using DnsServerCore.Data;
 using DnsServerCore.Dns;
-using JMW.Database.Sqlite.Abstractions;
 using Microsoft.Data.Sqlite;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
@@ -141,8 +140,8 @@ internal sealed class QueryHistory : IAsyncDisposable
     private static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CleanupInterval = TimeSpan.FromHours(1);
 
-    private readonly SqliteDataSource _history;
-    private readonly SqliteDataSource _porter;
+    private readonly Database _history;
+    private readonly Database _porter;
     private readonly LogManager _log;
     private readonly DeviceOfAddress _deviceOf;
     private readonly TimeProvider _time;
@@ -160,8 +159,8 @@ internal sealed class QueryHistory : IAsyncDisposable
     private bool _disposed;
 
     private QueryHistory(
-        SqliteDataSource history,
-        SqliteDataSource porter,
+        Database history,
+        Database porter,
         LogManager log,
         DeviceOfAddress deviceOf,
         TimeProvider time
@@ -184,8 +183,8 @@ internal sealed class QueryHistory : IAsyncDisposable
     /// start with what the server had already counted.
     /// </summary>
     public static async Task<QueryHistory> OpenAsync(
-        SqliteDataSource history,
-        SqliteDataSource porter,
+        Database history,
+        Database porter,
         LogManager log,
         DeviceOfAddress deviceOf,
         TimeProvider time,
@@ -194,39 +193,43 @@ internal sealed class QueryHistory : IAsyncDisposable
     {
         QueryHistory manager = new(history, porter, log, deviceOf, time);
 
-        await using (SqliteConnection connection = await porter.OpenConnectionAsync(cancellationToken))
-        {
-            HistoryOptionsRow row = await HistoryOptionsCommands
-                .SelectHistoryOptionsAsync(connection, cancellationToken)
-                .SingleAsync(cancellationToken);
-            manager._addressKey = row.AddressKey;
-            manager._options = new HistoryOptions(
-                row.LogQueries,
-                (int)row.QueryDays,
-                (int)row.StatDays,
-                row.HideAddresses,
-                row.LokiUrl
-            );
-        }
+        HistoryOptionsRow row = await porter.RunAsync(
+            static async (c, ct) => await HistoryOptionsCommands.SelectHistoryOptionsAsync(c, ct).SingleAsync(ct),
+            cancellationToken
+        );
+        manager._addressKey = row.AddressKey;
+        manager._options = new HistoryOptions(
+            row.LogQueries,
+            (int)row.QueryDays,
+            (int)row.StatDays,
+            row.HideAddresses,
+            row.LokiUrl
+        );
 
-        await using (SqliteConnection connection = await history.OpenConnectionAsync(cancellationToken))
-        {
-            SqliteConnection c = connection;
-            CancellationToken ct = cancellationToken;
-
-            if ((await HistoryCommands.SelectHistoryImportAsync(c, ct).ToListAsync(ct)).Count == 0)
-            {
-                await using SqliteTransaction transaction = connection.BeginTransaction();
-                await HistoryCommands.ImportStatMinutesAsync(c, ct).ExecuteAsync(ct);
-                await HistoryCommands.ImportStatDaysAsync(c, ct).ExecuteAsync(ct);
-                await HistoryCommands.InsertHistoryImportAsync(c, time.GetUtcNow(), ct).ExecuteAsync(ct);
-                await transaction.CommitAsync(ct);
-            }
-
-            manager._nextId = (await HistoryCommands.SelectMaxQueryIdAsync(c, ct).SingleAsync(ct) ?? 0) + 1;
-        }
-
+        manager._nextId = await history.RunAsync((c, ct) => ImportAndReadNextIdAsync(c, time, ct), cancellationToken);
         return manager;
+    }
+
+    /// <summary>The first time, copies the per-minute statistics into the buckets. Returns the next query id.</summary>
+    private static async Task<long> ImportAndReadNextIdAsync(
+        SqliteConnection connection,
+        TimeProvider time,
+        CancellationToken cancellationToken
+    )
+    {
+        SqliteConnection c = connection;
+        CancellationToken ct = cancellationToken;
+
+        if ((await HistoryCommands.SelectHistoryImportAsync(c, ct).ToListAsync(ct)).Count == 0)
+        {
+            await using SqliteTransaction transaction = connection.BeginTransaction();
+            await HistoryCommands.ImportStatMinutesAsync(c, ct).ExecuteAsync(ct);
+            await HistoryCommands.ImportStatDaysAsync(c, ct).ExecuteAsync(ct);
+            await HistoryCommands.InsertHistoryImportAsync(c, time.GetUtcNow(), ct).ExecuteAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+
+        return (await HistoryCommands.SelectMaxQueryIdAsync(c, ct).SingleAsync(ct) ?? 0) + 1;
     }
 
     /// <summary>Starts the timers that write what is waiting and delete what is too old to keep.</summary>
@@ -299,8 +302,7 @@ internal sealed class QueryHistory : IAsyncDisposable
                 _counters = [];
             }
 
-            await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
-            await WriteAsync(connection, rows, counters, cancellationToken);
+            await _history.RunAsync((c, ct) => WriteAsync(c, rows, counters, ct), cancellationToken);
         }
         finally
         {
@@ -396,7 +398,18 @@ internal sealed class QueryHistory : IAsyncDisposable
     )
     {
         await FlushAsync(cancellationToken);
-        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+        return await _history.RunAsync((c, ct) => PageAsync(c, filter, before, limit, after, ct), cancellationToken);
+    }
+
+    private static async Task<QueryPage> PageAsync(
+        SqliteConnection connection,
+        QueryFilter filter,
+        long? before,
+        int limit,
+        long? after,
+        CancellationToken cancellationToken
+    )
+    {
         SqliteConnection c = connection;
         CancellationToken ct = cancellationToken;
 
@@ -483,8 +496,7 @@ internal sealed class QueryHistory : IAsyncDisposable
     )
     {
         await FlushAsync(cancellationToken);
-        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
-        return await CountsAsync(connection, filter, cancellationToken);
+        return await _history.RunAsync((c, ct) => CountsAsync(c, filter, ct), cancellationToken);
     }
 
     private static async Task<Dictionary<QueryResult, long>> CountsAsync(
@@ -627,15 +639,14 @@ internal sealed class QueryHistory : IAsyncDisposable
     )
     {
         await FlushAsync(cancellationToken);
-        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
-        return await StatsAsync(connection, from, to, span, deviceId, cancellationToken);
+        return await _history.RunAsync((c, ct) => StatsAsync(c, from, to, starts, deviceId, ct), cancellationToken);
     }
 
     private static async Task<StatSeries> StatsAsync(
         SqliteConnection connection,
         DateTimeOffset from,
         DateTimeOffset to,
-        TimeSpan span,
+        DateTimeOffset[] starts,
         string? deviceId,
         CancellationToken cancellationToken
     )
@@ -695,10 +706,10 @@ internal sealed class QueryHistory : IAsyncDisposable
     )
     {
         await FlushAsync(cancellationToken);
-        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
-        List<StatDeviceRow> rows = await HistoryCommands
-            .SelectStatDevicesAsync(connection, from, to, limit, cancellationToken)
-            .ToListAsync(cancellationToken);
+        List<StatDeviceRow> rows = await _history.RunAsync(
+            async (c, ct) => await HistoryCommands.SelectStatDevicesAsync(c, from, to, limit, ct).ToListAsync(ct),
+            cancellationToken
+        );
 
         return [.. rows.Select(static row => new DeviceTotals(row.DeviceId, row.Queries ?? 0, row.Blocked ?? 0))];
     }
@@ -713,8 +724,10 @@ internal sealed class QueryHistory : IAsyncDisposable
     )
     {
         await FlushAsync(cancellationToken);
-        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
-        return await TopDomainsAsync(connection, from, to, deviceId, limit, cancellationToken);
+        return await _history.RunAsync(
+            (c, ct) => TopDomainsAsync(c, from, to, deviceId, limit, ct),
+            cancellationToken
+        );
     }
 
     private static async Task<List<DomainTotals>> TopDomainsAsync(
@@ -866,7 +879,21 @@ internal sealed class QueryHistory : IAsyncDisposable
     )
     {
         await FlushAsync(cancellationToken);
-        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+        return await _history.RunAsync(
+            (c, ct) => TopBlockedDomainsAsync(c, from, to, deviceId, limit, ct),
+            cancellationToken
+        );
+    }
+
+    private static async Task<List<BlockedDomainTotals>> TopBlockedDomainsAsync(
+        SqliteConnection connection,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        string? deviceId,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
         SqliteConnection c = connection;
         CancellationToken ct = cancellationToken;
 
@@ -920,7 +947,17 @@ internal sealed class QueryHistory : IAsyncDisposable
     )
     {
         await FlushAsync(cancellationToken);
-        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+        return await _history.RunAsync((c, ct) => DomainAsync(c, name, from, to, ct), cancellationToken);
+    }
+
+    private static async Task<(long Queries, long Clients, long Blocked)> DomainAsync(
+        SqliteConnection connection,
+        string name,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        CancellationToken cancellationToken
+    )
+    {
         if (await IdRangeAsync(connection, from, to, cancellationToken) is not (long firstId, long lastId))
             return (0, 0, 0);
 
@@ -951,11 +988,16 @@ internal sealed class QueryHistory : IAsyncDisposable
             lock (_gate)
                 _pending = [];
 
-            await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
-            await using SqliteTransaction transaction = connection.BeginTransaction();
-            await HistoryCommands.DeleteQueriesAsync(connection, cancellationToken).ExecuteAsync(cancellationToken);
-            await HistoryCommands.DeleteDomainDaysAsync(connection, cancellationToken).ExecuteAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await _history.RunAsync(
+                static async (c, ct) =>
+                {
+                    await using SqliteTransaction transaction = c.BeginTransaction();
+                    await HistoryCommands.DeleteQueriesAsync(c, ct).ExecuteAsync(ct);
+                    await HistoryCommands.DeleteDomainDaysAsync(c, ct).ExecuteAsync(ct);
+                    await transaction.CommitAsync(ct);
+                },
+                cancellationToken
+            );
         }
         finally
         {
@@ -971,8 +1013,10 @@ internal sealed class QueryHistory : IAsyncDisposable
             lock (_gate)
                 _counters = [];
 
-            await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
-            await HistoryCommands.DeleteStatBucketsAsync(connection, cancellationToken).ExecuteAsync(cancellationToken);
+            await _history.RunAsync(
+                static (c, ct) => HistoryCommands.DeleteStatBucketsAsync(c, ct).ExecuteAsync(ct),
+                cancellationToken
+            );
         }
         finally
         {
@@ -985,8 +1029,16 @@ internal sealed class QueryHistory : IAsyncDisposable
     {
         HistoryOptions options = _options;
         DateTimeOffset now = _time.GetUtcNow();
-        await using SqliteConnection connection = await _history.OpenConnectionAsync(cancellationToken);
+        await _history.RunAsync((c, ct) => DeleteOldAsync(c, options, now, ct), cancellationToken);
+    }
 
+    private static async Task DeleteOldAsync(
+        SqliteConnection connection,
+        HistoryOptions options,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
         if (options.QueryDays > 0)
         {
             // A day the cutoff falls inside loses its sums with its oldest rows. Top lists read that day from its
@@ -1018,17 +1070,22 @@ internal sealed class QueryHistory : IAsyncDisposable
         ArgumentOutOfRangeException.ThrowIfNegative(options.StatDays);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(options.StatDays, MaxDays);
 
-        await using SqliteConnection connection = await _porter.OpenConnectionAsync(cancellationToken);
-        await DataStore.UseFullSyncAsync(connection, cancellationToken);
-        await HistoryOptionsCommands.UpdateHistoryOptionsAsync(
-            connection,
-            options.LogQueries,
-            options.QueryDays,
-            options.StatDays,
-            options.HideAddresses,
-            options.LokiUrl,
+        await _porter.RunAsync(
+            async (c, ct) =>
+            {
+                await DataStore.UseFullSyncAsync(c, ct);
+                await HistoryOptionsCommands.UpdateHistoryOptionsAsync(
+                    c,
+                    options.LogQueries,
+                    options.QueryDays,
+                    options.StatDays,
+                    options.HideAddresses,
+                    options.LokiUrl,
+                    ct
+                ).ExecuteAsync(ct);
+            },
             cancellationToken
-        ).ExecuteAsync(cancellationToken);
+        );
 
         _options = options;
     }

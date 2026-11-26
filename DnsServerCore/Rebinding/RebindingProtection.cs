@@ -112,10 +112,10 @@ internal sealed record RebindingSettings(
 /// </summary>
 internal sealed class RebindingProtection
 {
-    private readonly SqliteDataSource _database;
+    private readonly Database _database;
     private volatile RebindingSettings _settings;
 
-    private RebindingProtection(SqliteDataSource database, RebindingSettings settings)
+    private RebindingProtection(Database database, RebindingSettings settings)
     {
         _database = database;
         _settings = settings;
@@ -127,22 +127,20 @@ internal sealed class RebindingProtection
     /// </exception>
     /// <param name="newServer">This start made a new server rather than importing an upstream config.</param>
     public static async Task<RebindingProtection> OpenAsync(
-        SqliteDataSource database,
+        Database database,
         string? configFolder,
         bool newServer,
         LogManager log,
         CancellationToken cancellationToken
     )
     {
-        RebindingOptionsRow options;
-        List<RebindingEntryRow> entries;
-        await using (SqliteConnection connection = await database.OpenConnectionAsync(cancellationToken))
-        {
-            options = await RebindingCommands.SelectRebindingOptionsAsync(connection, cancellationToken)
-                .SingleAsync(cancellationToken);
-            entries = await RebindingCommands.SelectRebindingEntriesAsync(connection, cancellationToken)
-                .ToListAsync(cancellationToken);
-        }
+        (RebindingOptionsRow options, List<RebindingEntryRow> entries) = await database.RunAsync(
+            static async (c, ct) => (
+                await RebindingCommands.SelectRebindingOptionsAsync(c, ct).SingleAsync(ct),
+                await RebindingCommands.SelectRebindingEntriesAsync(c, ct).ToListAsync(ct)
+            ),
+            cancellationToken
+        );
 
         RebindingProtection protection = new(database, FromRows(options.Enabled, entries));
         if (options.Imported)
@@ -177,7 +175,16 @@ internal sealed class RebindingProtection
             ],
         };
 
-        await using SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken);
+        await _database.RunAsync((c, ct) => WriteAsync(c, normalized, ct), cancellationToken);
+        _settings = normalized;
+    }
+
+    private static async Task WriteAsync(
+        SqliteConnection connection,
+        RebindingSettings normalized,
+        CancellationToken cancellationToken
+    )
+    {
         await DataStore.UseFullSyncAsync(connection, cancellationToken);
         await using SqliteTransaction transaction = connection.BeginTransaction();
         SqliteConnection c = connection;
@@ -195,7 +202,6 @@ internal sealed class RebindingProtection
             await InsertAsync(c, RebindingEntryKind.BypassNetwork, network.ToString(), ct);
 
         await transaction.CommitAsync(ct);
-        _settings = normalized;
     }
 
     /// <summary>

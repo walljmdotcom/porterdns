@@ -281,12 +281,19 @@ public sealed class QueryHistoryTests
             await rig.History.DeleteOldAsync(ct);
 
             // No daily sum outlives the rows it was made from.
-            DataStore data = await DataStore.OpenAsync(rig.Folder.Path, ct);
-            await using Microsoft.Data.Sqlite.SqliteConnection connection = await data.History.OpenConnectionAsync(ct);
-            await using Microsoft.Data.Sqlite.SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "SELECT count(*) FROM domain_days WHERE day < $cutoff";
-            command.Parameters.AddWithValue("$cutoff", new DateTimeOffset(now.AddDays(-2)).ToUnixTimeMilliseconds());
-            Assert.Equal(0L, (long)(await command.ExecuteScalarAsync(ct) ?? -1L));
+            using DataStore data = await DataStore.OpenAsync(rig.Folder.Path, ct);
+            long cutoff = new DateTimeOffset(now.AddDays(-2)).ToUnixTimeMilliseconds();
+            object? older = await data.History.RunAsync(
+                async (c, token) =>
+                {
+                    await using Microsoft.Data.Sqlite.SqliteCommand command = c.CreateCommand();
+                    command.CommandText = "SELECT count(*) FROM domain_days WHERE day < $cutoff";
+                    command.Parameters.AddWithValue("$cutoff", cutoff);
+                    return await command.ExecuteScalarAsync(token);
+                },
+                ct
+            );
+            Assert.Equal(0L, (long)(older ?? -1L));
         }
 
         DateTime far = day0.AddDays(-1000);
@@ -710,7 +717,7 @@ public sealed class QueryHistoryTests
     public async Task TheOlderStatistics_AreCopiedIntoTheBucketsOnce_AndIdsCarryOn()
     {
         using ConfigFolder folder = new();
-        await DataStore.OpenAsync(folder.Path, TestContext.Current.CancellationToken);
+        (await DataStore.OpenAsync(folder.Path, TestContext.Current.CancellationToken)).Dispose();
         DateTime yesterday = Noon.Date.AddDays(-1);
         await AuthStore.RowsAsync(
             folder.Path,
@@ -917,12 +924,21 @@ public sealed class QueryHistoryTests
     private sealed class Rig : IAsyncDisposable
     {
         private readonly ConfigFolder? _owned;
+        private readonly DataStore _data;
         private readonly LogManager _log;
 
-        private Rig(ConfigFolder folder, ConfigFolder? owned, LogManager log, QueryHistory history, ManualTime time)
+        private Rig(
+            ConfigFolder folder,
+            ConfigFolder? owned,
+            DataStore data,
+            LogManager log,
+            QueryHistory history,
+            ManualTime time
+        )
         {
             Folder = folder;
             _owned = owned;
+            _data = data;
             _log = log;
             History = history;
             Time = time;
@@ -956,7 +972,7 @@ public sealed class QueryHistoryTests
                 TestContext.Current.CancellationToken
             );
 
-            return new Rig(used, owned, log, history, time);
+            return new Rig(used, owned, data, log, history, time);
         }
 
         public void Record(AnsweredQuery query) => History.Record(query);
@@ -982,6 +998,7 @@ public sealed class QueryHistoryTests
         public async ValueTask DisposeAsync()
         {
             await History.DisposeAsync();
+            _data.Dispose();
             await _log.DisposeAsync();
             _owned?.Dispose();
         }

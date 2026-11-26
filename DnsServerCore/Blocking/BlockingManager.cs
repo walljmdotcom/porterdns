@@ -13,7 +13,6 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Data;
-using JMW.Database.Sqlite.Abstractions;
 using Microsoft.Data.Sqlite;
 
 namespace DnsServerCore.Blocking;
@@ -101,7 +100,7 @@ internal sealed class BlockingManager : IAsyncDisposable
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan ScheduleInterval = TimeSpan.FromMinutes(15);
 
-    private readonly SqliteDataSource _database;
+    private readonly Database _database;
     private readonly LogManager _log;
     private readonly BlockListHttpHandlerFactory _createHandler;
     private readonly DeviceOfAddress _deviceOf;
@@ -130,7 +129,7 @@ internal sealed class BlockingManager : IAsyncDisposable
     private Task? _loop;
 
     private BlockingManager(
-        SqliteDataSource database,
+        Database database,
         LogManager log,
         BlockListHttpHandlerFactory createHandler,
         DeviceOfAddress deviceOf,
@@ -160,7 +159,7 @@ internal sealed class BlockingManager : IAsyncDisposable
     /// </param>
     /// <exception cref="InvalidDataException">One of upstream's files can't be read. Nothing was imported.</exception>
     public static async Task<BlockingManager> OpenAsync(
-        SqliteDataSource database,
+        Database database,
         string? configFolder,
         IReadOnlyList<string> firstStartListUrls,
         LogManager log,
@@ -1141,9 +1140,7 @@ internal sealed class BlockingManager : IAsyncDisposable
         await _gate.WaitAsync();
         try
         {
-            T changed;
-            await using (SqliteConnection connection = await _database.OpenConnectionAsync(CancellationToken.None))
-                changed = await change(connection);
+            T changed = await _database.RunAsync((c, _) => change(c), CancellationToken.None);
 
             Publish();
             return result(changed);
@@ -1159,8 +1156,7 @@ internal sealed class BlockingManager : IAsyncDisposable
         await _gate.WaitAsync();
         try
         {
-            await using (SqliteConnection connection = await _database.OpenConnectionAsync(CancellationToken.None))
-                _pauses = await change(connection);
+            _pauses = await _database.RunAsync((c, _) => change(c), CancellationToken.None);
         }
         finally
         {
@@ -1202,13 +1198,20 @@ internal sealed class BlockingManager : IAsyncDisposable
     /// groups that used it, its groups, and their rules, with any first-start lists added to Everyone. The lists
     /// download once the loop starts.
     /// </summary>
+    private Task ImportAsync(
+        string? configFolder,
+        IReadOnlyList<string> firstStartListUrls,
+        CancellationToken cancellationToken
+    ) =>
+        _database.RunAsync((c, ct) => ImportAsync(c, configFolder, firstStartListUrls, ct), cancellationToken);
+
     private async Task ImportAsync(
+        SqliteConnection connection,
         string? configFolder,
         IReadOnlyList<string> firstStartListUrls,
         CancellationToken cancellationToken
     )
     {
-        await using SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken);
         SqliteConnection c = connection;
         CancellationToken ct = cancellationToken;
 
@@ -1310,9 +1313,11 @@ internal sealed class BlockingManager : IAsyncDisposable
         return cleaned.Length > MaxNameLength ? cleaned[..MaxNameLength] : cleaned;
     }
 
-    private async Task LoadAsync(CancellationToken cancellationToken)
+    private Task LoadAsync(CancellationToken cancellationToken) =>
+        _database.RunAsync(LoadAsync, cancellationToken);
+
+    private async Task LoadAsync(SqliteConnection connection, CancellationToken cancellationToken)
     {
-        await using SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken);
         SqliteConnection c = connection;
         CancellationToken ct = cancellationToken;
 

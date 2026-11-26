@@ -87,9 +87,18 @@ public sealed partial class DnsWebService
     /// </summary>
     private async Task<DataStore> OpenDataAsync()
     {
+        // A start after a stop opens the databases again, so the last start's threads stop first.
+        DisposeData();
+
         _restored = DatabaseBackup.ApplyStaged(_configFolder);
         _data = await DataStore.OpenAsync(_configFolder, CancellationToken.None);
         return _data;
+    }
+
+    private void DisposeData()
+    {
+        _data?.Dispose();
+        _data = null;
     }
 
     private void LogRestore()

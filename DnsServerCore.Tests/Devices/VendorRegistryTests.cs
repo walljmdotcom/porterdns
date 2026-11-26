@@ -496,6 +496,7 @@ public sealed class VendorRegistryTests
             if (_registries.Count > 0)
                 await Registry.DisposeAsync();
 
+            _data?.Dispose();
             _data = await DataStore.OpenAsync(Folder.Path, TestContext.Current.CancellationToken);
             VendorRegistry registry = await VendorRegistry.OpenAsync(
                 _data.Porter,
@@ -512,27 +513,32 @@ public sealed class VendorRegistryTests
         }
 
         /// <summary>The registries porter.db holds a stored download for, in order.</summary>
-        public async Task<List<string>> StoredRegistriesAsync()
-        {
-            await using SqliteConnection connection = await Data.Porter.OpenConnectionAsync(CancellationToken.None);
-            return await VendorRegistryCommands.SelectVendorRegistryFilesAsync(connection, CancellationToken.None)
-                .Select(static row => row.Registry)
-                .Order(StringComparer.Ordinal)
-                .ToListAsync(CancellationToken.None);
-        }
+        public Task<List<string>> StoredRegistriesAsync() =>
+            Data.Porter.RunAsync(
+                static async (c, ct) => await VendorRegistryCommands.SelectVendorRegistryFilesAsync(c, ct)
+                    .Select(static row => row.Registry)
+                    .Order(StringComparer.Ordinal)
+                    .ToListAsync(ct),
+                CancellationToken.None
+            );
 
-        public async Task ExecuteAsync(string sql)
-        {
-            await using SqliteConnection connection = await Data.Porter.OpenConnectionAsync(CancellationToken.None);
-            await using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = sql;
-            await command.ExecuteNonQueryAsync(CancellationToken.None);
-        }
+        public Task ExecuteAsync(string sql) =>
+            Data.Porter.RunAsync(
+                async (c, ct) =>
+                {
+                    await using SqliteCommand command = c.CreateCommand();
+                    command.CommandText = sql;
+                    await command.ExecuteNonQueryAsync(ct);
+                },
+                CancellationToken.None
+            );
 
         public async ValueTask DisposeAsync()
         {
             if (_registries.Count > 0)
                 await Registry.DisposeAsync();
+
+            _data?.Dispose();
 
             await Log.DisposeAsync();
             Folder.Dispose();

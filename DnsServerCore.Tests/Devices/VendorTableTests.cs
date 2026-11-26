@@ -149,7 +149,7 @@ public sealed class VendorTableTests
     {
         using ConfigFolder folder = new();
         await using LogManager log = new(false, folder.Path);
-        DataStore data = await DataStore.OpenAsync(folder.Path, TestContext.Current.CancellationToken);
+        using DataStore data = await DataStore.OpenAsync(folder.Path, TestContext.Current.CancellationToken);
         await using VendorRegistry registry = await VendorRegistry.OpenAsync(
             data.Porter,
             Path.Combine(AppContext.BaseDirectory, "vendors"),

@@ -406,6 +406,7 @@ public sealed class BlockingManagerTests
         public async ValueTask DisposeAsync()
         {
             await Manager.DisposeAsync();
+            _data?.Dispose();
             await _log.DisposeAsync();
             _folder.Dispose();
         }

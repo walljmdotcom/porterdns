@@ -11,7 +11,6 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Data;
-using JMW.Database.Sqlite.Abstractions;
 using Microsoft.Data.Sqlite;
 
 namespace DnsServerCore.Devices;
@@ -75,7 +74,7 @@ internal sealed class VendorRegistry : IAsyncDisposable
     private static readonly VendorRegistryState DefaultState =
         new(DefaultRefreshIntervalDays, null, null, null, 0, null);
 
-    private readonly SqliteDataSource _database;
+    private readonly Database _database;
     private readonly string _snapshotFolder;
     private readonly LogManager _log;
     private readonly VendorHttpHandlerFactory _createHandler;
@@ -93,7 +92,7 @@ internal sealed class VendorRegistry : IAsyncDisposable
     private ITimer? _timer;
 
     private VendorRegistry(
-        SqliteDataSource database,
+        Database database,
         string snapshotFolder,
         LogManager log,
         VendorHttpHandlerFactory createHandler,
@@ -117,7 +116,7 @@ internal sealed class VendorRegistry : IAsyncDisposable
     /// <summary>Reads the schedule saved in porter.db. The table itself is read on first use.</summary>
     /// <param name="snapshotFolder">The folder holding the snapshot that ships with the server.</param>
     public static async Task<VendorRegistry> OpenAsync(
-        SqliteDataSource database,
+        Database database,
         string snapshotFolder,
         LogManager log,
         VendorHttpHandlerFactory createHandler,
@@ -509,14 +508,16 @@ internal sealed class VendorRegistry : IAsyncDisposable
         Dictionary<string, byte[]> stored;
         try
         {
-            await using SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken);
-            stored = await VendorRegistryCommands.SelectVendorRegistryFilesAsync(connection, cancellationToken)
-                .ToDictionaryAsync(
-                    static row => row.Registry,
-                    static row => row.CsvGzip,
-                    StringComparer.Ordinal,
-                    cancellationToken
-                );
+            stored = await _database.RunAsync(
+                static async (c, ct) => await VendorRegistryCommands.SelectVendorRegistryFilesAsync(c, ct)
+                    .ToDictionaryAsync(
+                        static row => row.Registry,
+                        static row => row.CsvGzip,
+                        StringComparer.Ordinal,
+                        ct
+                    ),
+                cancellationToken
+            );
         }
         catch (SqliteException ex)
         {
@@ -582,19 +583,23 @@ internal sealed class VendorRegistry : IAsyncDisposable
             rows.Add((VendorBlocks.RegistryName(file.Key), compressed.ToArray()));
         }
 
-        await using SqliteConnection connection = await _database.OpenConnectionAsync(_stopping.Token);
-        await using SqliteTransaction transaction = connection.BeginTransaction();
+        await _database.RunAsync(
+            async (connection, ct) =>
+            {
+                await using SqliteTransaction transaction = connection.BeginTransaction();
 
-        await VendorRegistryCommands.DeleteVendorRegistryFilesAsync(connection, _stopping.Token)
-            .ExecuteAsync(_stopping.Token);
+                await VendorRegistryCommands.DeleteVendorRegistryFilesAsync(connection, ct).ExecuteAsync(ct);
 
-        foreach ((string registry, byte[] gzipped) in rows)
-        {
-            await VendorRegistryCommands.InsertVendorRegistryFileAsync(connection, registry, gzipped, _stopping.Token)
-                .ExecuteAsync(_stopping.Token);
-        }
+                foreach ((string registry, byte[] gzipped) in rows)
+                {
+                    await VendorRegistryCommands.InsertVendorRegistryFileAsync(connection, registry, gzipped, ct)
+                        .ExecuteAsync(ct);
+                }
 
-        await transaction.CommitAsync(_stopping.Token);
+                await transaction.CommitAsync(ct);
+            },
+            _stopping.Token
+        );
     }
 
     private void RecordSuccess(bool stored)
@@ -638,17 +643,19 @@ internal sealed class VendorRegistry : IAsyncDisposable
             lock (_lock)
                 state = _state;
 
-            await using SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken);
-            await VendorRegistryCommands.UpsertVendorRegistryStateAsync(
-                connection,
-                state.RefreshIntervalDays,
-                StoredTime.From(state.RefreshedAt),
-                StoredTime.From(state.StoredAt),
-                state.LastError,
-                state.Failures,
-                StoredTime.From(state.LastFailureAt),
+            await _database.RunAsync(
+                (c, ct) => VendorRegistryCommands.UpsertVendorRegistryStateAsync(
+                    c,
+                    state.RefreshIntervalDays,
+                    StoredTime.From(state.RefreshedAt),
+                    StoredTime.From(state.StoredAt),
+                    state.LastError,
+                    state.Failures,
+                    StoredTime.From(state.LastFailureAt),
+                    ct
+                ).ExecuteAsync(ct),
                 cancellationToken
-            ).ExecuteAsync(cancellationToken);
+            );
         }
         finally
         {
@@ -657,7 +664,7 @@ internal sealed class VendorRegistry : IAsyncDisposable
     }
 
     private static async Task<VendorRegistryState> ReadStateAsync(
-        SqliteDataSource database,
+        Database database,
         LogManager log,
         CancellationToken cancellationToken
     )
@@ -665,9 +672,11 @@ internal sealed class VendorRegistry : IAsyncDisposable
         VendorRegistryStateRow? row;
         try
         {
-            await using SqliteConnection connection = await database.OpenConnectionAsync(cancellationToken);
-            row = await VendorRegistryCommands.SelectVendorRegistryStateAsync(connection, cancellationToken)
-                .FirstOrDefaultAsync(cancellationToken);
+            row = await database.RunAsync(
+                static async (c, ct) =>
+                    await VendorRegistryCommands.SelectVendorRegistryStateAsync(c, ct).FirstOrDefaultAsync(ct),
+                cancellationToken
+            );
         }
         catch (SqliteException ex)
         {

@@ -187,6 +187,9 @@ namespace DnsServerCore
             if (_authManager is not null)
                 await _authManager.DisposeAsync();
 
+            // Last of what uses the databases, since disposing the auth manager writes to porter.db.
+            DisposeData();
+
             if (_log is not null)
                 await _log.DisposeAsync();
 

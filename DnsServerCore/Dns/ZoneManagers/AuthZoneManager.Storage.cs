@@ -6,9 +6,9 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using DnsServerCore.Data;
 using DnsServerCore.Dns.Zones;
 using DnsServerCore.ZoneStorage;
-using JMW.Database.Sqlite.Abstractions;
 using Microsoft.Data.Sqlite;
 using TechnitiumLibrary.IO;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
@@ -35,7 +35,7 @@ public sealed partial class AuthZoneManager
     ];
 
     private readonly SemaphoreSlim _storeGate = new(1, 1);
-    private SqliteDataSource? _database;
+    private Database? _database;
 
     /// <summary>
     /// Loads every zone from porter.db, replacing any in memory. When porter.db doesn't hold the zones yet, imports
@@ -47,13 +47,12 @@ public sealed partial class AuthZoneManager
     /// A zone file can't be read, or porter.db holds a zone the server can't take. No zone is loaded, nothing is
     /// written, and the caller fails the start.
     /// </exception>
-    internal async Task OpenAsync(SqliteDataSource database, CancellationToken cancellationToken)
+    internal async Task OpenAsync(Database database, CancellationToken cancellationToken)
     {
         await _storeGate.WaitAsync(cancellationToken);
         try
         {
-            await using SqliteConnection connection = await database.OpenConnectionAsync(cancellationToken);
-            List<StoredZone>? stored = await StoredZone.ReadAllAsync(connection, cancellationToken);
+            List<StoredZone>? stored = await database.RunAsync(StoredZone.ReadAllAsync, cancellationToken);
 
             Flush();
 
@@ -65,7 +64,11 @@ public sealed partial class AuthZoneManager
                 if (stored is null)
                 {
                     IReadOnlyList<string> files = ImportZoneFiles();
-                    await StoredZone.WriteAllAsync(connection, CaptureAll(), imported: true, cancellationToken);
+                    List<StoredZone> zones = CaptureAll();
+                    await database.RunAsync(
+                        (c, ct) => StoredZone.WriteAllAsync(c, zones, imported: true, ct),
+                        cancellationToken
+                    );
                     LogImport(files);
                 }
                 else
@@ -184,7 +187,7 @@ public sealed partial class AuthZoneManager
         try
         {
             // An open that failed while this write waited leaves nothing to write to.
-            if (_database is not SqliteDataSource database)
+            if (_database is not Database database)
                 return;
 
             // Captured with the gate held, so a later capture of the same zone is never written over by an earlier one.
@@ -195,8 +198,7 @@ public sealed partial class AuthZoneManager
                     zones.Add(Capture(zone));
             }
 
-            await using SqliteConnection connection = await database.OpenConnectionAsync(CancellationToken.None);
-            await StoredZone.WriteAsync(connection, names, zones, CancellationToken.None);
+            await database.RunAsync((c, ct) => StoredZone.WriteAsync(c, names, zones, ct), CancellationToken.None);
         }
         catch
         {

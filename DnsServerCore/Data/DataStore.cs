@@ -93,17 +93,17 @@ internal static class StoredTime
 }
 
 /// <summary>porter.db and history.db in the config folder, opened and migrated.</summary>
-internal sealed class DataStore
+internal sealed class DataStore : IDisposable
 {
-    private DataStore(SqliteDataSource porter, SqliteDataSource history)
+    private DataStore(Database porter, Database history)
     {
         Porter = porter;
         History = history;
     }
 
-    public SqliteDataSource Porter { get; }
+    public Database Porter { get; }
 
-    public SqliteDataSource History { get; }
+    public Database History { get; }
 
     public static string FileName(DatabaseName database) =>
         database switch
@@ -122,9 +122,24 @@ internal sealed class DataStore
     /// </exception>
     public static async Task<DataStore> OpenAsync(string configFolder, CancellationToken cancellationToken)
     {
-        SqliteDataSource porter = await OpenAsync(configFolder, DatabaseName.Porter, cancellationToken);
-        SqliteDataSource history = await OpenAsync(configFolder, DatabaseName.History, cancellationToken);
-        return new DataStore(porter, history);
+        Database porter = await OpenAsync(configFolder, DatabaseName.Porter, cancellationToken);
+        try
+        {
+            Database history = await OpenAsync(configFolder, DatabaseName.History, cancellationToken);
+            return new DataStore(porter, history);
+        }
+        catch
+        {
+            porter.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Stops each database's threads once the work already queued on them has run.</summary>
+    public void Dispose()
+    {
+        Porter.Dispose();
+        History.Dispose();
     }
 
     /// <summary>
@@ -160,7 +175,7 @@ internal sealed class DataStore
             cancellationToken
         );
 
-    private static async Task<SqliteDataSource> OpenAsync(
+    private static async Task<Database> OpenAsync(
         string configFolder,
         DatabaseName database,
         CancellationToken cancellationToken
@@ -175,15 +190,16 @@ internal sealed class DataStore
             Pooling = false,
         };
 
-        SqliteDataSource dataSource = new(connectionString.ToString());
-
-        await using SqliteConnection connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        Database opened = new(new SqliteDataSource(connectionString.ToString()), FileName(database));
         try
         {
-            await MigrateAsync(connection, database, cancellationToken);
+            await opened.RunAsync((c, ct) => MigrateAsync(c, database, ct), cancellationToken);
+            return opened;
         }
         catch (DatabaseMigrationException ex)
         {
+            opened.Dispose();
+
             // The engine's message names the script and its inner exception says what failed; a log written without
             // stack traces shows only the outer message, so both go in it.
             throw new DatabaseMigrationException(
@@ -191,7 +207,10 @@ internal sealed class DataStore
                 ex
             );
         }
-
-        return dataSource;
+        catch
+        {
+            opened.Dispose();
+            throw;
+        }
     }
 }

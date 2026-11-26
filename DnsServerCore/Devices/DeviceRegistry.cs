@@ -12,7 +12,6 @@ using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Data;
-using JMW.Database.Sqlite.Abstractions;
 using Microsoft.Data.Sqlite;
 using TechnitiumLibrary.Net;
 
@@ -80,7 +79,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
     private const int MaxAddresses = 8;
     private const int MaxReverseLookupsPerPoll = 8;
 
-    private readonly SqliteDataSource _database;
+    private readonly Database _database;
     private readonly LogManager _log;
     private readonly IArpSource _arp;
     private readonly LeaseReader _leases;
@@ -104,7 +103,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
     private Task? _loop;
 
     private DeviceRegistry(
-        SqliteDataSource database,
+        Database database,
         LogManager log,
         IArpSource arp,
         LeaseReader leases,
@@ -122,7 +121,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
 
     /// <summary>Reads the devices saved in porter.db.</summary>
     public static async Task<DeviceRegistry> OpenAsync(
-        SqliteDataSource database,
+        Database database,
         LogManager log,
         IArpSource arp,
         LeaseReader leases,
@@ -556,17 +555,17 @@ internal sealed class DeviceRegistry : IAsyncDisposable
 
     private async Task LoadAsync(CancellationToken cancellationToken)
     {
-        List<DeviceRow> rows;
-        ILookup<string, IPAddress> addresses;
-
-        await using (SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken))
-        {
-            rows = await DeviceCommands.SelectDevicesAsync(connection, cancellationToken)
-                .ToListAsync(cancellationToken);
-            addresses = (await DeviceCommands.SelectDeviceAddressesAsync(connection, cancellationToken)
-                    .ToListAsync(cancellationToken))
-                .ToLookup(static row => row.DeviceId, static row => row.Address, StringComparer.Ordinal);
-        }
+        (List<DeviceRow> rows, ILookup<string, IPAddress> addresses) = await _database.RunAsync(
+            static async (c, ct) =>
+            {
+                List<DeviceRow> devices = await DeviceCommands.SelectDevicesAsync(c, ct).ToListAsync(ct);
+                ILookup<string, IPAddress> byDevice = (await DeviceCommands.SelectDeviceAddressesAsync(c, ct)
+                        .ToListAsync(ct))
+                    .ToLookup(static row => row.DeviceId, static row => row.Address, StringComparer.Ordinal);
+                return (devices, byDevice);
+            },
+            cancellationToken
+        );
 
         lock (_lock)
         {
@@ -640,13 +639,20 @@ internal sealed class DeviceRegistry : IAsyncDisposable
         }
     }
 
-    private async Task WriteAsync(
+    private Task WriteAsync(
+        List<(DeviceRow Row, List<IPAddress> Addresses)> writes,
+        List<string> removed,
+        CancellationToken cancellationToken
+    ) =>
+        _database.RunAsync((c, ct) => WriteAsync(c, writes, removed, ct), cancellationToken);
+
+    private static async Task WriteAsync(
+        SqliteConnection connection,
         List<(DeviceRow Row, List<IPAddress> Addresses)> writes,
         List<string> removed,
         CancellationToken cancellationToken
     )
     {
-        await using SqliteConnection connection = await _database.OpenConnectionAsync(cancellationToken);
         await using SqliteTransaction transaction = connection.BeginTransaction();
 
         // Deletes go first, so a MAC a forgotten device held is free for the device that holds it now.

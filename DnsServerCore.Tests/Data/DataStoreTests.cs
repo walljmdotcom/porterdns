@@ -26,15 +26,21 @@ public sealed class DataStoreTests
     public async Task EveryConnection_UsesWal_ForeignKeys_ABusyTimeout_AndNormalSync()
     {
         using ConfigFolder folder = new();
-        DataStore data = await DataStore.OpenAsync(folder.Path, CancellationToken);
+        using DataStore data = await DataStore.OpenAsync(folder.Path, CancellationToken);
 
-        foreach (SqliteDataSource database in (SqliteDataSource[])[data.Porter, data.Porter, data.History])
+        foreach (Database database in (Database[])[data.Porter, data.Porter, data.History])
         {
-            await using SqliteConnection connection = await database.OpenConnectionAsync(CancellationToken);
-            Assert.Equal("wal", await ScalarAsync(connection, "PRAGMA journal_mode"));
-            Assert.Equal(1L, await ScalarAsync(connection, "PRAGMA foreign_keys"));
-            Assert.Equal(5000L, await ScalarAsync(connection, "PRAGMA busy_timeout"));
-            Assert.Equal(1L, await ScalarAsync(connection, "PRAGMA synchronous"));
+            object?[] settings = await database.RunAsync(
+                static async (c, _) =>
+                    (object?[])[
+                        await ScalarAsync(c, "PRAGMA journal_mode"),
+                        await ScalarAsync(c, "PRAGMA foreign_keys"),
+                        await ScalarAsync(c, "PRAGMA busy_timeout"),
+                        await ScalarAsync(c, "PRAGMA synchronous"),
+                    ],
+                CancellationToken
+            );
+            Assert.Equal(["wal", 1L, 5000L, 1L], settings);
         }
 
         Assert.True(File.Exists(folder.PathOf("porter.db")));
@@ -46,42 +52,51 @@ public sealed class DataStoreTests
     public async Task HistoryDb_HoldsTheStatistics_AndPorterDbDoesNot()
     {
         using ConfigFolder folder = new();
-        DataStore data = await DataStore.OpenAsync(folder.Path, CancellationToken);
+        using DataStore data = await DataStore.OpenAsync(folder.Path, CancellationToken);
         const string Tables = "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name";
 
-        await using SqliteConnection history = await data.History.OpenConnectionAsync(CancellationToken);
-        string[] historyTables = await QueryNamesAsync(history, Tables);
+        string[] historyTables = await data.History.RunAsync((c, _) => QueryNamesAsync(c, Tables), CancellationToken);
         Assert.Contains("stat_periods", historyTables);
         Assert.DoesNotContain("devices", historyTables);
-        Assert.Equal(
-            ["0001_CreateStatistics.sql"],
-            (await QueryNamesAsync(history, "SELECT scriptname FROM schemaversions ORDER BY scriptname"))[..1]
+        string[] historyScripts = await data.History.RunAsync(
+            static (c, _) => QueryNamesAsync(c, "SELECT scriptname FROM schemaversions ORDER BY scriptname"),
+            CancellationToken
         );
+        Assert.Equal(["0001_CreateStatistics.sql"], historyScripts[..1]);
 
-        await using SqliteConnection porter = await data.Porter.OpenConnectionAsync(CancellationToken);
-        Assert.DoesNotContain("stat_periods", await QueryNamesAsync(porter, Tables));
+        string[] porterTables = await data.Porter.RunAsync((c, _) => QueryNamesAsync(c, Tables), CancellationToken);
+        Assert.DoesNotContain("stat_periods", porterTables);
     }
 
     [Fact]
     public async Task ADeviceDeleted_TakesItsAddressesWithIt()
     {
         using ConfigFolder folder = new();
-        DataStore data = await DataStore.OpenAsync(folder.Path, CancellationToken);
-        await using SqliteConnection connection = await data.Porter.OpenConnectionAsync(CancellationToken);
-        await ScalarAsync(
-            connection,
-            """
-            INSERT INTO devices (id, first_seen_at, last_seen_at) VALUES ('a', 0, 0);
-            INSERT INTO device_addresses (device_id, position, address) VALUES ('a', 0, X'C0A80114');
-            DELETE FROM devices WHERE id = 'a';
-            """
+        using DataStore data = await DataStore.OpenAsync(folder.Path, CancellationToken);
+        object? left = await data.Porter.RunAsync(
+            static async (c, _) =>
+            {
+                await ScalarAsync(
+                    c,
+                    """
+                    INSERT INTO devices (id, first_seen_at, last_seen_at) VALUES ('a', 0, 0);
+                    INSERT INTO device_addresses (device_id, position, address) VALUES ('a', 0, X'C0A80114');
+                    DELETE FROM devices WHERE id = 'a';
+                    """
+                );
+                return await ScalarAsync(c, "SELECT count(*) FROM device_addresses");
+            },
+            CancellationToken
         );
 
-        Assert.Equal(0L, await ScalarAsync(connection, "SELECT count(*) FROM device_addresses"));
+        Assert.Equal(0L, left);
         await Assert.ThrowsAsync<SqliteException>(
-            () => ScalarAsync(
-                connection,
-                "INSERT INTO device_addresses (device_id, position, address) VALUES ('none', 0, X'C0A80114')"
+            () => data.Porter.RunAsync(
+                static (c, _) => ScalarAsync(
+                    c,
+                    "INSERT INTO device_addresses (device_id, position, address) VALUES ('none', 0, X'C0A80114')"
+                ),
+                CancellationToken
             )
         );
     }
@@ -90,14 +105,19 @@ public sealed class DataStoreTests
     public async Task OpeningAgain_AppliesEachMigrationOnce()
     {
         using ConfigFolder folder = new();
-        await DataStore.OpenAsync(folder.Path, CancellationToken);
-        DataStore data = await DataStore.OpenAsync(folder.Path, CancellationToken);
+        (await DataStore.OpenAsync(folder.Path, CancellationToken)).Dispose();
+        using DataStore data = await DataStore.OpenAsync(folder.Path, CancellationToken);
 
-        await using SqliteConnection connection = await data.Porter.OpenConnectionAsync(CancellationToken);
-        string[] applied = await QueryNamesAsync(connection, "SELECT scriptname FROM schemaversions");
+        (string[] applied, object? version) = await data.Porter.RunAsync(
+            static async (c, _) => (
+                await QueryNamesAsync(c, "SELECT scriptname FROM schemaversions"),
+                await ScalarAsync(c, "PRAGMA user_version")
+            ),
+            CancellationToken
+        );
         Assert.Contains("0001_CreateDevices.sql", applied);
         Assert.Equal(applied.Distinct(StringComparer.Ordinal).Count(), applied.Length);
-        Assert.Equal((long)applied.Length, await ScalarAsync(connection, "PRAGMA user_version"));
+        Assert.Equal((long)applied.Length, version);
     }
 
     [Fact]

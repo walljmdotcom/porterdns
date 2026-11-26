@@ -13,7 +13,6 @@ using System.Threading.Tasks;
 using DnsServerCore.Data;
 using DnsServerCore.HttpApi.Models;
 using DnsServerCore.Statistics;
-using JMW.Database.Sqlite.Abstractions;
 using Microsoft.Data.Sqlite;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
@@ -39,7 +38,7 @@ namespace DnsServerCore.Dns
         // an hour read just before upkeep added a minute to it.
         private readonly SemaphoreSlim _storeGate = new(1, 1);
 
-        private SqliteDataSource? _database;
+        private Database? _database;
 
         /// <summary>
         /// How many queued updates the counters have taken in full, so a test can wait for the ones it queued.
@@ -47,7 +46,7 @@ namespace DnsServerCore.Dns
         internal long CountedUpdates => Interlocked.Read(ref _countedUpdates);
 
         /// <summary>history.db, unless statistics are kept in memory only.</summary>
-        private SqliteDataSource? Store => _enableInMemoryStats ? null : _database;
+        private Database? Store => _enableInMemoryStats ? null : _database;
 
         /// <summary>
         /// Opens the statistics on history.db and loads the last hour's minutes from it. When history.db doesn't hold
@@ -59,34 +58,21 @@ namespace DnsServerCore.Dns
         /// current hour's file every minute, so a power cut can leave one cut short, and that mustn't keep the DNS
         /// server from starting.
         /// </remarks>
-        internal async Task OpenAsync(SqliteDataSource database, CancellationToken cancellationToken)
+        internal async Task OpenAsync(Database database, CancellationToken cancellationToken)
         {
             await _storeGate.WaitAsync(cancellationToken);
             try
             {
-                await using (SqliteConnection connection = await database.OpenConnectionAsync(cancellationToken))
+                (int Hours, int Days)? imported = await database.RunAsync(ImportOnceAsync, cancellationToken);
+                if (imported is (int hours, int days))
                 {
-                    List<DateTimeOffset> imported =
-                        await StatsCommands.SelectStatsImportAsync(connection, cancellationToken)
-                            .ToListAsync(cancellationToken);
-
-                    if (imported.Count == 0)
-                    {
-                        await using SqliteTransaction transaction = connection.BeginTransaction();
-                        (int hours, int days) =
-                            await ImportStatFilesAsync(connection, StatFilesInFolder(), cancellationToken);
-                        await StatsCommands.InsertStatsImportAsync(connection, DateTimeOffset.UtcNow, cancellationToken)
-                            .ExecuteAsync(cancellationToken);
-                        await transaction.CommitAsync(cancellationToken);
-
-                        _dnsServer.LogManager.Write(
-                            (hours + days) == 0
-                                ? "StatsManager found no stat files to import. history.db holds the statistics from "
-                                    + "now on."
-                                : "StatsManager imported " + hours + " hourly and " + days + " daily stat files from '"
-                                    + _statsFolder + "' into history.db. They are no longer read."
-                        );
-                    }
+                    _dnsServer.LogManager.Write(
+                        (hours + days) == 0
+                            ? "StatsManager found no stat files to import. history.db holds the statistics from "
+                                + "now on."
+                            : "StatsManager imported " + hours + " hourly and " + days + " daily stat files from '"
+                                + _statsFolder + "' into history.db. They are no longer read."
+                    );
                 }
 
                 _database = database;
@@ -98,6 +84,29 @@ namespace DnsServerCore.Dns
             }
 
             PrepareCounters(DateTime.UtcNow);
+        }
+
+        /// <summary>Imports the stat files unless history.db already holds the statistics.</summary>
+        /// <returns>How many hourly and daily files were imported, or null when none were looked for.</returns>
+        private async Task<(int Hours, int Days)?> ImportOnceAsync(
+            SqliteConnection connection,
+            CancellationToken cancellationToken
+        )
+        {
+            List<DateTimeOffset> imported =
+                await StatsCommands.SelectStatsImportAsync(connection, cancellationToken)
+                    .ToListAsync(cancellationToken);
+
+            if (imported.Count > 0)
+                return null;
+
+            await using SqliteTransaction transaction = connection.BeginTransaction();
+            (int Hours, int Days) counts =
+                await ImportStatFilesAsync(connection, StatFilesInFolder(), cancellationToken);
+            await StatsCommands.InsertStatsImportAsync(connection, DateTimeOffset.UtcNow, cancellationToken)
+                .ExecuteAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return counts;
         }
 
         /// <summary>Stops upkeep and writes the minutes that have ended. The minute still going is not kept.</summary>
@@ -140,7 +149,7 @@ namespace DnsServerCore.Dns
 
                     counter.Lock();
 
-                    if ((Store is SqliteDataSource database) && !counter.HasNothing)
+                    if ((Store is Database database) && !counter.HasNothing)
                     {
                         try
                         {
@@ -176,12 +185,12 @@ namespace DnsServerCore.Dns
             await _storeGate.WaitAsync();
             try
             {
-                if (_database is SqliteDataSource database)
+                if (_database is Database database)
                 {
-                    await using SqliteConnection connection =
-                        await database.OpenConnectionAsync(CancellationToken.None);
-                    await StatsCommands.DeleteStatPeriodsAsync(connection, CancellationToken.None)
-                        .ExecuteAsync(CancellationToken.None);
+                    await database.RunAsync(
+                        static (c, ct) => StatsCommands.DeleteStatPeriodsAsync(c, ct).ExecuteAsync(ct),
+                        CancellationToken.None
+                    );
                 }
 
                 Flush();
@@ -200,23 +209,21 @@ namespace DnsServerCore.Dns
             [EnumeratorCancellation] CancellationToken cancellationToken
         )
         {
-            if (_database is not SqliteDataSource database)
+            if (_database is not Database database)
                 yield break;
 
-            await using SqliteConnection connection = await database.OpenConnectionAsync(cancellationToken);
-
-            List<DateTimeOffset> minutes =
-                await StatsCommands.SelectStatPeriodStartsAsync(connection, StatsCommands.MinuteSpan, cancellationToken)
-                    .ToListAsync(cancellationToken);
+            // Each file is read in work of its own, since the caller's own awaits run between them.
+            List<DateTimeOffset> minutes = await database.RunAsync(
+                static async (c, ct) =>
+                    await StatsCommands.SelectStatPeriodStartsAsync(c, StatsCommands.MinuteSpan, ct).ToListAsync(ct),
+                cancellationToken
+            );
 
             foreach (DateTime hour in minutes.Select(static minute => HourOf(minute.UtcDateTime)).Distinct())
             {
                 HourlyStats stats = new(
-                    await ReadCountersAsync(
-                        connection,
-                        StatsCommands.MinuteSpan,
-                        hour,
-                        hour.AddHours(1),
+                    await database.RunAsync(
+                        (c, ct) => ReadCountersAsync(c, StatsCommands.MinuteSpan, hour, hour.AddHours(1), ct),
                         cancellationToken
                     )
                 );
@@ -226,17 +233,16 @@ namespace DnsServerCore.Dns
                 yield return (FileName(hour, HourFileFormat, HourFileExtension), mS.ToArray());
             }
 
-            List<DateTimeOffset> days =
-                await StatsCommands.SelectStatPeriodStartsAsync(connection, StatsCommands.DaySpan, cancellationToken)
-                    .ToListAsync(cancellationToken);
+            List<DateTimeOffset> days = await database.RunAsync(
+                static async (c, ct) =>
+                    await StatsCommands.SelectStatPeriodStartsAsync(c, StatsCommands.DaySpan, ct).ToListAsync(ct),
+                cancellationToken
+            );
 
             foreach (DateTime day in days.Select(static day => day.UtcDateTime))
             {
-                List<(DateTime StartsAt, StatCounter Counter)> stored = await ReadCountersAsync(
-                    connection,
-                    StatsCommands.DaySpan,
-                    day,
-                    day.AddDays(1),
+                List<(DateTime StartsAt, StatCounter Counter)> stored = await database.RunAsync(
+                    (c, ct) => ReadCountersAsync(c, StatsCommands.DaySpan, day, day.AddDays(1), ct),
                     cancellationToken
                 );
 
@@ -261,22 +267,22 @@ namespace DnsServerCore.Dns
             await _storeGate.WaitAsync();
             try
             {
-                if (_database is not SqliteDataSource database)
+                if (_database is not Database database)
                     return;
 
-                await using (SqliteConnection connection = await database.OpenConnectionAsync(CancellationToken.None))
-                {
-                    await using SqliteTransaction transaction = connection.BeginTransaction();
-
-                    if (deleteExisting)
+                await database.RunAsync(
+                    async (connection, ct) =>
                     {
-                        await StatsCommands.DeleteStatPeriodsAsync(connection, CancellationToken.None)
-                            .ExecuteAsync(CancellationToken.None);
-                    }
+                        await using SqliteTransaction transaction = connection.BeginTransaction();
 
-                    await ImportStatFilesAsync(connection, files, CancellationToken.None);
-                    await transaction.CommitAsync(CancellationToken.None);
-                }
+                        if (deleteExisting)
+                            await StatsCommands.DeleteStatPeriodsAsync(connection, ct).ExecuteAsync(ct);
+
+                        await ImportStatFilesAsync(connection, files, ct);
+                        await transaction.CommitAsync(ct);
+                    },
+                    CancellationToken.None
+                );
 
                 Flush();
                 await LoadLastHourStatsAsync();
@@ -415,15 +421,17 @@ namespace DnsServerCore.Dns
             await _storeGate.WaitAsync();
             try
             {
-                if (_database is not SqliteDataSource database)
+                if (_database is not Database database)
                     return;
 
-                await using SqliteConnection connection = await database.OpenConnectionAsync(CancellationToken.None);
-                foreach (long span in (long[])[StatsCommands.MinuteSpan, StatsCommands.DaySpan])
-                {
-                    await StatsCommands.DeleteStatPeriodsBeforeAsync(connection, span, cutoff, CancellationToken.None)
-                        .ExecuteAsync(CancellationToken.None);
-                }
+                await database.RunAsync(
+                    async (c, ct) =>
+                    {
+                        foreach (long span in (long[])[StatsCommands.MinuteSpan, StatsCommands.DaySpan])
+                            await StatsCommands.DeleteStatPeriodsBeforeAsync(c, span, cutoff, ct).ExecuteAsync(ct);
+                    },
+                    CancellationToken.None
+                );
             }
             finally
             {
@@ -437,22 +445,15 @@ namespace DnsServerCore.Dns
         /// </summary>
         private async Task LoadLastHourStatsAsync()
         {
-            if (Store is not SqliteDataSource database)
+            if (Store is not Database database)
                 return;
 
             DateTime from = MinuteOf(DateTime.UtcNow.AddMinutes(-60));
 
-            Dictionary<DateTime, StatCounter> stored;
-            await using (SqliteConnection connection = await database.OpenConnectionAsync(CancellationToken.None))
-            {
-                stored = (await ReadCountersAsync(
-                    connection,
-                    StatsCommands.MinuteSpan,
-                    from,
-                    from.AddMinutes(60),
-                    CancellationToken.None
-                )).ToDictionary(static minute => minute.StartsAt, static minute => minute.Counter);
-            }
+            Dictionary<DateTime, StatCounter> stored = (await database.RunAsync(
+                (c, ct) => ReadCountersAsync(c, StatsCommands.MinuteSpan, from, from.AddMinutes(60), ct),
+                CancellationToken.None
+            )).ToDictionary(static minute => minute.StartsAt, static minute => minute.Counter);
 
             for (int i = 0; i < 60; i++)
             {
@@ -484,7 +485,7 @@ namespace DnsServerCore.Dns
             bool truncate = true
         )
         {
-            if (Store is not SqliteDataSource database)
+            if (Store is not Database database)
                 return HourlyStats.Empty;
 
             DateTime hour = HourOf(dateTime);
@@ -499,17 +500,10 @@ namespace DnsServerCore.Dns
                 return cached;
             }
 
-            List<(DateTime StartsAt, StatCounter Counter)> minutes;
-            await using (SqliteConnection connection = await database.OpenConnectionAsync(CancellationToken.None))
-            {
-                minutes = await ReadCountersAsync(
-                    connection,
-                    StatsCommands.MinuteSpan,
-                    hour,
-                    hour.AddHours(1),
-                    CancellationToken.None
-                );
-            }
+            List<(DateTime StartsAt, StatCounter Counter)> minutes = await database.RunAsync(
+                (c, ct) => ReadCountersAsync(c, StatsCommands.MinuteSpan, hour, hour.AddHours(1), ct),
+                CancellationToken.None
+            );
 
             HourlyStats hourlyStats;
             if (minutes.Count > 0)
@@ -533,21 +527,38 @@ namespace DnsServerCore.Dns
         /// </summary>
         private async Task<StatCounter> LoadDailyStatsAsync(DateTime dateTime)
         {
-            if (Store is not SqliteDataSource database)
+            if (Store is not Database database)
                 return StatCounter.Empty;
 
             DateTime day = DayOf(dateTime);
             if (_dailyStatsCache.TryGetValue(day, out StatCounter? cached))
                 return cached;
 
-            await using SqliteConnection connection = await database.OpenConnectionAsync(CancellationToken.None);
+            (StatCounter dailyStats, bool final) = await database.RunAsync(
+                (c, ct) => ReadDailyStatsAsync(c, day, ct),
+                CancellationToken.None
+            );
 
+            if (final)
+                _dailyStatsCache[day] = dailyStats;
+
+            return dailyStats;
+        }
+
+        /// <summary>The day's summary, summed from its minutes and kept when it has none.</summary>
+        /// <returns>The summary, and whether it is final, so it can be cached.</returns>
+        private static async Task<(StatCounter Stats, bool Final)> ReadDailyStatsAsync(
+            SqliteConnection connection,
+            DateTime day,
+            CancellationToken cancellationToken
+        )
+        {
             List<(DateTime StartsAt, StatCounter Counter)> stored = await ReadCountersAsync(
                 connection,
                 StatsCommands.DaySpan,
                 day,
                 day.AddDays(1),
-                CancellationToken.None
+                cancellationToken
             );
 
             StatCounter dailyStats;
@@ -565,7 +576,7 @@ namespace DnsServerCore.Dns
                     StatsCommands.MinuteSpan,
                     day,
                     day.AddDays(1),
-                    CancellationToken.None
+                    cancellationToken
                 );
 
                 foreach ((DateTime _, StatCounter minute) in minutes)
@@ -576,32 +587,34 @@ namespace DnsServerCore.Dns
                 // A day still going, or one whose last minutes upkeep may not have written yet, is summed again next
                 // time.
                 if (day.AddDays(1) + DaySummaryDelay > DateTime.UtcNow)
-                    return dailyStats;
+                    return (dailyStats, false);
 
                 if (!dailyStats.HasNothing)
                 {
                     await using SqliteTransaction transaction = connection.BeginTransaction();
-                    await dailyStats.WriteToAsync(connection, StatsCommands.DaySpan, day, CancellationToken.None);
-                    await transaction.CommitAsync(CancellationToken.None);
+                    await dailyStats.WriteToAsync(connection, StatsCommands.DaySpan, day, cancellationToken);
+                    await transaction.CommitAsync(cancellationToken);
                 }
             }
 
-            _dailyStatsCache[day] = dailyStats;
-            return dailyStats;
+            return (dailyStats, true);
         }
 
-        private static async Task SavePeriodAsync(
-            SqliteDataSource database,
+        private static Task SavePeriodAsync(
+            Database database,
             long spanMinutes,
             DateTime startsAt,
             StatCounter counter
-        )
-        {
-            await using SqliteConnection connection = await database.OpenConnectionAsync(CancellationToken.None);
-            await using SqliteTransaction transaction = connection.BeginTransaction();
-            await counter.WriteToAsync(connection, spanMinutes, startsAt, CancellationToken.None);
-            await transaction.CommitAsync(CancellationToken.None);
-        }
+        ) =>
+            database.RunAsync(
+                async (connection, ct) =>
+                {
+                    await using SqliteTransaction transaction = connection.BeginTransaction();
+                    await counter.WriteToAsync(connection, spanMinutes, startsAt, ct);
+                    await transaction.CommitAsync(ct);
+                },
+                CancellationToken.None
+            );
 
         /// <summary>
         /// Adds a minute just written to its hour in the cache, or drops the hour from the cache when it was cut to

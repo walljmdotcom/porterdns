@@ -4,8 +4,8 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using DnsServerCore.Data;
 using DnsServerCore.Dns;
-using JMW.Database.Sqlite.Abstractions;
 using Microsoft.Data.Sqlite;
 
 namespace DnsServerCore.Settings;
@@ -28,7 +28,7 @@ internal sealed class SettingsStorage : IAsyncDisposable
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private readonly Lock _pendingLock = new();
     private readonly Timer _saveTimer;
-    private SqliteDataSource? _database;
+    private Database? _database;
     private bool _savePending;
     private bool _disposed;
 
@@ -57,13 +57,12 @@ internal sealed class SettingsStorage : IAsyncDisposable
     /// porter.db holds only part of the settings or a value the server can't take, or an upstream file can't be
     /// read. Nothing is written, and the caller fails the start.
     /// </exception>
-    public async Task OpenAsync(SqliteDataSource database, CancellationToken cancellationToken)
+    public async Task OpenAsync(Database database, CancellationToken cancellationToken)
     {
         await _saveGate.WaitAsync(cancellationToken);
         try
         {
-            await using SqliteConnection connection = await database.OpenConnectionAsync(cancellationToken);
-            StoredSettings? stored = await StoredSettings.ReadAsync(connection, cancellationToken);
+            StoredSettings? stored = await database.RunAsync(StoredSettings.ReadAsync, cancellationToken);
 
             bool write;
             if (stored is null)
@@ -79,7 +78,10 @@ internal sealed class SettingsStorage : IAsyncDisposable
             }
 
             if (write)
-                await Capture().WriteAsync(connection, cancellationToken);
+            {
+                StoredSettings captured = Capture();
+                await database.RunAsync(captured.WriteAsync, cancellationToken);
+            }
 
             _database = database;
             _dnsServer.CertificateChanged = SaveSoon;
@@ -252,7 +254,7 @@ internal sealed class SettingsStorage : IAsyncDisposable
     /// <summary>Writes every setting, with <see cref="_saveGate"/> held. The timer retries a failed write.</summary>
     private async Task WriteNowAsync()
     {
-        SqliteDataSource database = _database ?? throw new InvalidOperationException("The settings aren't open.");
+        Database database = _database ?? throw new InvalidOperationException("The settings aren't open.");
 
         lock (_pendingLock)
         {
@@ -261,8 +263,8 @@ internal sealed class SettingsStorage : IAsyncDisposable
 
         try
         {
-            await using SqliteConnection connection = await database.OpenConnectionAsync(CancellationToken.None);
-            await Capture().WriteAsync(connection, CancellationToken.None);
+            StoredSettings captured = Capture();
+            await database.RunAsync(captured.WriteAsync, CancellationToken.None);
         }
         catch
         {

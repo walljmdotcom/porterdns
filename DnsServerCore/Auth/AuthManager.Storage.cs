@@ -8,7 +8,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Data;
-using JMW.Database.Sqlite.Abstractions;
 using Microsoft.Data.Sqlite;
 
 namespace DnsServerCore.Auth;
@@ -26,7 +25,7 @@ sealed partial class AuthManager
     readonly SemaphoreSlim _saveGate = new(1, 1);
     readonly Lock _pendingLock = new();
     readonly Timer _saveTimer;
-    SqliteDataSource? _database;
+    Database? _database;
     bool _savePending;
     bool _lastSeenPending;
     bool _disposed;
@@ -42,13 +41,12 @@ sealed partial class AuthManager
     /// porter.db holds only part of the auth data, or no users, or an upstream file can't be read. The caller fails
     /// the start rather than run with no one able to sign in.
     /// </exception>
-    public async Task OpenAsync(SqliteDataSource database, CancellationToken cancellationToken)
+    public async Task OpenAsync(Database database, CancellationToken cancellationToken)
     {
         await _saveGate.WaitAsync(cancellationToken);
         try
         {
-            await using SqliteConnection connection = await database.OpenConnectionAsync(cancellationToken);
-            StoredAuth stored = await StoredAuth.ReadAsync(connection, cancellationToken);
+            StoredAuth stored = await database.RunAsync(StoredAuth.ReadAsync, cancellationToken);
 
             string resetAdminFile = Path.Combine(_configFolder, ResetAdminFileName);
             bool resetAdmin = File.Exists(resetAdminFile);
@@ -64,7 +62,7 @@ sealed partial class AuthManager
                 ResetAdmin();
 
             if (resetAdmin || (stored.Settings is null))
-                await WriteAsync(connection, cancellationToken);
+                await database.RunAsync(WriteAsync, cancellationToken);
 
             _database = database;
 
@@ -355,7 +353,7 @@ sealed partial class AuthManager
     /// <summary>Writes everything, with <see cref="_saveGate"/> held. The timer retries a write that fails.</summary>
     private async Task WriteNowAsync()
     {
-        SqliteDataSource database = _database ?? throw new InvalidOperationException("The auth manager isn't open.");
+        Database database = _database ?? throw new InvalidOperationException("The auth manager isn't open.");
 
         lock (_pendingLock)
         {
@@ -365,8 +363,7 @@ sealed partial class AuthManager
 
         try
         {
-            await using SqliteConnection connection = await database.OpenConnectionAsync(CancellationToken.None);
-            await WriteAsync(connection, CancellationToken.None);
+            await database.RunAsync(WriteAsync, CancellationToken.None);
         }
         catch
         {

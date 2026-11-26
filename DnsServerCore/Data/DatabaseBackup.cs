@@ -7,7 +7,6 @@ using System.IO.Compression;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using JMW.Database.Sqlite.Abstractions;
 using Microsoft.Data.Sqlite;
 
 namespace DnsServerCore.Data;
@@ -150,7 +149,7 @@ internal static class DatabaseBackup
 
     private static async Task AddDatabaseAsync(
         ZipArchive archive,
-        SqliteDataSource database,
+        Database database,
         DatabaseName name,
         string configFolder,
         CancellationToken cancellationToken
@@ -161,13 +160,16 @@ internal static class DatabaseBackup
         string copy = Path.Combine(configFolder, CopyPrefix + Guid.NewGuid().ToString("N") + ".db");
         try
         {
-            await using (SqliteConnection connection = await database.OpenConnectionAsync(cancellationToken))
-            await using (SqliteCommand command = connection.CreateCommand())
-            {
-                command.CommandText = "VACUUM INTO $path";
-                command.Parameters.AddWithValue("$path", copy);
-                await command.ExecuteNonQueryAsync(cancellationToken);
-            }
+            await database.RunAsync(
+                async (connection, ct) =>
+                {
+                    await using SqliteCommand command = connection.CreateCommand();
+                    command.CommandText = "VACUUM INTO $path";
+                    command.Parameters.AddWithValue("$path", copy);
+                    await command.ExecuteNonQueryAsync(ct);
+                },
+                cancellationToken
+            );
 
             await using FileStream source = new(copy, FileMode.Open, FileAccess.Read, FileShare.Read);
             await using Stream entry = await archive.CreateEntry(DataStore.FileName(name)).OpenAsync(cancellationToken);
@@ -183,7 +185,7 @@ internal static class DatabaseBackup
         ZipArchive archive,
         string incoming,
         DatabaseName database,
-        SqliteDataSource live,
+        Database live,
         CancellationToken cancellationToken
     )
     {
@@ -196,18 +198,22 @@ internal static class DatabaseBackup
         await using (FileStream target = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             await source.CopyToAsync(target, cancellationToken);
 
-        long liveMigrations;
-        await using (SqliteConnection connection = await live.OpenConnectionAsync(cancellationToken))
-            liveMigrations = await MigrationCountAsync(connection, cancellationToken);
-
-        try
-        {
-            await CheckAsync(path, database, liveMigrations, cancellationToken);
-        }
-        catch (SqliteException ex)
-        {
-            throw new InvalidDataException("The backup's " + name + " isn't a database Porter wrote.", ex);
-        }
+        // The staged file's checks block like any SQLite work, so they run on the live database's threads too.
+        await live.RunAsync(
+            async (connection, ct) =>
+            {
+                long liveMigrations = await MigrationCountAsync(connection, ct);
+                try
+                {
+                    await CheckAsync(path, database, liveMigrations, ct);
+                }
+                catch (SqliteException ex)
+                {
+                    throw new InvalidDataException("The backup's " + name + " isn't a database Porter wrote.", ex);
+                }
+            },
+            cancellationToken
+        );
 
         // Opening a file made in write-ahead mode leaves these beside it, and they must not be staged.
         File.Delete(path + "-wal");
