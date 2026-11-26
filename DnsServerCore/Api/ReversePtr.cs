@@ -44,8 +44,7 @@ internal static class ReversePtr
 
     /// <summary>
     /// Makes the primary zone for an address no zone covers, granting it as any new zone, to its creator,
-    /// Administrators, and DNS Administrators. Null when the engine refuses it. The caller saves the grants and the
-    /// zone.
+    /// Administrators, and DNS Administrators. Null when the engine refuses it. The caller saves the grants.
     /// </summary>
     public static AuthZoneInfo? CreateZone(
         DnsServer dnsServer,
@@ -64,8 +63,7 @@ internal static class ReversePtr
     }
 
     /// <summary>
-    /// Points the address's reverse name at <paramref name="target"/>, replacing any PTR records it had. The reverse
-    /// zone is saved within seconds; a caller answering a request saves it first.
+    /// Points the address's reverse name at <paramref name="target"/>, replacing any PTR records it had.
     /// </summary>
     public static void Set(
         AuthZoneManager zones,
@@ -83,12 +81,11 @@ internal static class ReversePtr
         info.ExpiryTtl = expiryTtl;
 
         zones.SetRecord(reverseZone.Name, ptr);
-        zones.SaveZoneSoon(reverseZone.Name);
     }
 
     /// <summary>
     /// Deletes the address's PTR record that points at <paramref name="target"/>, leaving others. False when there
-    /// was none. The reverse zone is saved within seconds; a caller answering a request saves it first.
+    /// was none.
     /// </summary>
     public static bool DeleteMatching(AuthZoneManager zones, AuthZoneInfo reverseZone, IPAddress address, string target)
     {
@@ -98,7 +95,6 @@ internal static class ReversePtr
             if ((ptr.RDATA is DnsPTRRecordData data) && data.Domain.Equals(target, StringComparison.OrdinalIgnoreCase))
             {
                 zones.DeleteRecord(reverseZone.Name, name, DnsResourceRecordType.PTR, ptr.RDATA);
-                zones.SaveZoneSoon(reverseZone.Name);
                 return true;
             }
         }
@@ -107,14 +103,9 @@ internal static class ReversePtr
     }
 
     /// <summary>
-    /// Deletes every PTR record at the address's reverse name. The reverse zone is saved within seconds; a caller
-    /// answering a request saves it first.
-    /// </summary>
-    public static void DeleteAll(AuthZoneManager zones, AuthZoneInfo reverseZone, IPAddress address)
-    {
+    /// <summary>Deletes every PTR record at the address's reverse name.</summary>
+    public static void DeleteAll(AuthZoneManager zones, AuthZoneInfo reverseZone, IPAddress address) =>
         zones.DeleteRecords(reverseZone.Name, NameOf(address), DnsResourceRecordType.PTR);
-        zones.SaveZoneSoon(reverseZone.Name);
-    }
 
     private static bool IsIpv4(IPAddress address) => address.AddressFamily == AddressFamily.InterNetwork;
 }

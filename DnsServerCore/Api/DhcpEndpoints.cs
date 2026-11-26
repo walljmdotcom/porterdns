@@ -21,8 +21,8 @@ namespace DnsServerCore.Api;
 
 /// <summary>
 /// DHCP scopes, leases, reservations, and declined addresses under /api/v1/dhcp, in the dhcp section. Scopes are
-/// keyed by name, and leases and reservations by MAC within a scope. Changes are made one at a time, and each saves
-/// the scope's file.
+/// keyed by name, and leases and reservations by MAC within a scope. Changes are made one at a time, and
+/// <see cref="SaveChangesFilter"/> writes them to porter.db before the reply.
 /// </summary>
 internal sealed class DhcpEndpoints
 {
@@ -40,6 +40,7 @@ internal sealed class DhcpEndpoints
     {
         DhcpEndpoints endpoints = new(host);
         RouteGroupBuilder dhcp = api.MapGroup("/dhcp").RequireSection(PermissionSection.DhcpServer);
+        dhcp.AddEndpointFilter(SaveChangesFilter.ForDhcp(host));
 
         dhcp.MapGet("/scopes", endpoints.ListScopes);
         dhcp.MapPost("/scopes", endpoints.CreateScopeAsync);
@@ -155,8 +156,6 @@ internal sealed class DhcpEndpoints
             DhcpScopes.Apply(scope, settings);
             if (renamed)
                 await Dhcp.RenameScopeAsync(name, settings.Name);
-            else
-                await Dhcp.SaveScopeAsync(name);
 
             Logged(
                 context,
@@ -277,7 +276,6 @@ internal sealed class DhcpEndpoints
             }
 
             scope.ReleaseLease(lease);
-            await Dhcp.SaveScopeAsync(name);
 
             Logged(context, "DHCP lease " + lease.Address + " for " + parsed + " was released in scope: " + name);
             return TypedResults.NoContent();
@@ -341,7 +339,6 @@ internal sealed class DhcpEndpoints
             if (!scope.TryReserve(reservation.ToLease()))
                 return ApiProblem.Conflict("This MAC has a reservation in this scope.");
 
-            await Dhcp.SaveScopeAsync(name);
             Logged(
                 context,
                 "DHCP reservation " + reservation.Address + " for " + reservation.Mac + " was added in scope: " + name
@@ -389,7 +386,6 @@ internal sealed class DhcpEndpoints
 
             scope.Unreserve(parsed.ToBytes());
             scope.TryReserve(reservation.ToLease());
-            await Dhcp.SaveScopeAsync(name);
 
             Logged(
                 context,
@@ -420,7 +416,6 @@ internal sealed class DhcpEndpoints
                 return ApiProblem.NotFound();
             }
 
-            await Dhcp.SaveScopeAsync(name);
             Logged(context, "DHCP reservation for " + parsed + " was removed from scope: " + name);
             return TypedResults.NoContent();
         }
@@ -466,7 +461,6 @@ internal sealed class DhcpEndpoints
                 return ApiProblem.NotFound();
             }
 
-            await Dhcp.SaveScopeAsync(name);
             Logged(context, "Declined DHCP address " + parsed + " was returned to the pool of scope: " + name);
             return TypedResults.NoContent();
         }

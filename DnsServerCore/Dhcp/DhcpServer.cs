@@ -973,14 +973,6 @@ namespace DnsServerCore.Dhcp
                         _dnsServer.AuthZoneManager.SetRecord(reverseZoneName, existingPtrRecord);
                     }
                 }
-
-                //save auth zone file
-                if (zoneName is not null)
-                    _dnsServer?.AuthZoneManager.SaveZoneSoon(zoneName);
-
-                //save reverse auth zone file
-                if (reverseZoneName is not null)
-                    _dnsServer?.AuthZoneManager.SaveZoneSoon(reverseZoneName);
             }
             catch (Exception ex)
             {
@@ -1007,17 +999,14 @@ namespace DnsServerCore.Dhcp
 
             try
             {
-                string zoneName = null;
                 string reverseDomain = Zone.GetReverseZone(address, 32);
-                string reverseZoneName = null;
 
                 //remove from forward zone
                 AuthZoneInfo zoneInfo = _dnsServer.AuthZoneManager.FindAuthZoneInfo(domain);
                 if ((zoneInfo is not null) && ((zoneInfo.Type == AuthZoneType.Primary) || (zoneInfo.Type == AuthZoneType.Forwarder)))
                 {
                     //primary zone exists
-                    zoneName = zoneInfo.Name;
-                    _dnsServer.AuthZoneManager.DeleteRecord(zoneName, domain, DnsResourceRecordType.A, new DnsARecordData(address));
+                    _dnsServer.AuthZoneManager.DeleteRecord(zoneInfo.Name, domain, DnsResourceRecordType.A, new DnsARecordData(address));
                     _log.Write("DHCP Server deleted DNS A record '" + domain + "' with address [" + address.ToString() + "].");
                 }
 
@@ -1026,18 +1015,9 @@ namespace DnsServerCore.Dhcp
                 if ((reverseZoneInfo != null) && ((reverseZoneInfo.Type == AuthZoneType.Primary) || (reverseZoneInfo.Type == AuthZoneType.Forwarder)))
                 {
                     //primary reverse zone exists
-                    reverseZoneName = reverseZoneInfo.Name;
-                    _dnsServer.AuthZoneManager.DeleteRecord(reverseZoneName, reverseDomain, DnsResourceRecordType.PTR, new DnsPTRRecordData(domain));
+                    _dnsServer.AuthZoneManager.DeleteRecord(reverseZoneInfo.Name, reverseDomain, DnsResourceRecordType.PTR, new DnsPTRRecordData(domain));
                     _log.Write("DHCP Server deleted DNS PTR record '" + reverseDomain + "' with domain '" + domain + "'.");
                 }
-
-                //save auth zone file
-                if (zoneName is not null)
-                    _dnsServer.AuthZoneManager.SaveZoneSoon(zoneName);
-
-                //save reverse auth zone file
-                if (reverseZoneName is not null)
-                    _dnsServer.AuthZoneManager.SaveZoneSoon(reverseZoneName);
             }
             catch (Exception ex)
             {

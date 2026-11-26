@@ -26,9 +26,10 @@ public sealed class ZoneStorageTests
     private const string Secret = "c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0IQ==";
 
     /// <summary>
-    /// Records with their comments, expiry, and enabled flag; a zone turned off; every option; signing and a key
-    /// added; a zone file imported and replaced; a clone; a conversion; and a delete. Each is checked in porter.db
-    /// right after its call, on porter.db's own connection, and after a restart every zone describes the same.
+    /// Records with their comments, expiry, and enabled flag; a PTR record in a reverse zone the call makes; a zone
+    /// turned off; every option; signing and a key added; a zone file imported and replaced; a clone; a conversion;
+    /// and a delete. Each is checked in porter.db right after its call, on porter.db's own connection, and after a
+    /// restart every zone describes the same.
     /// </summary>
     [Fact]
     public async Task EveryNewApiChange_IsInPorterDbWhenItReturns_AndSurvivesARestart()
@@ -46,6 +47,12 @@ public sealed class ZoneStorageTests
             "the host|86400",
             await ValueAsync(folder, RecordColumn("kept.test", "host.kept.test", 1, "r.comments||'|'||r.expiry_ttl"))
         );
+
+        // The PTR record goes into a reverse zone the call makes, which the request names nowhere.
+        System.Text.Json.Nodes.JsonObject linked = Body("linked", "A", """{"address":"192.0.2.77"}""");
+        linked["ptr"] = true;
+        await AddRecordAsync(web, "kept.test", linked);
+        Assert.Equal(1L, await RecordCountAsync(folder, "2.0.192.in-addr.arpa", "77.2.0.192.in-addr.arpa", 12));
 
         // A signed zone holds no turned-off records, so signing gets a zone of its own.
         await CreatePrimaryAsync(web, "signed.test");

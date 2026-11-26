@@ -439,6 +439,12 @@ namespace DnsServerCore.Dns.Zones
             }
         }
 
+        /// <summary>Writes the zone to porter.db within seconds, after one of its options changed.</summary>
+        internal void SaveSoon()
+        {
+            _dnsServer.AuthZoneManager.SaveZoneSoon(_name);
+        }
+
         public void TriggerNotify()
         {
             if (Disabled)
@@ -519,7 +525,6 @@ namespace DnsServerCore.Dns.Zones
             try
             {
                 IReadOnlyList<AuthZone> authZones = _dnsServer.AuthZoneManager.GetApexZoneWithSubDomainZones(_name);
-                bool recordsDeleted = false;
 
                 foreach (AuthZone authZone in authZones)
                 {
@@ -533,8 +538,7 @@ namespace DnsServerCore.Dns.Zones
                                 uint pendingExpiryTtl = recordInfo.GetPendingExpiryTtl();
                                 if (pendingExpiryTtl == 0u)
                                 {
-                                    if (_dnsServer.AuthZoneManager.DeleteRecord(_name, record))
-                                        recordsDeleted = true;
+                                    _dnsServer.AuthZoneManager.DeleteRecord(_name, record);
                                 }
                                 else
                                 {
@@ -547,9 +551,6 @@ namespace DnsServerCore.Dns.Zones
                         }
                     }
                 }
-
-                if (recordsDeleted)
-                    _dnsServer.AuthZoneManager.SaveZoneSoon(_name);
             }
             catch (Exception ex)
             {

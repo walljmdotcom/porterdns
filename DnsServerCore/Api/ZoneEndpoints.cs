@@ -101,6 +101,7 @@ internal sealed class ZoneEndpoints
     {
         ZoneEndpoints endpoints = new(host);
         RouteGroupBuilder zones = api.MapGroup("/zones").RequireSection(PermissionSection.Zones);
+        zones.AddEndpointFilter(SaveChangesFilter.ForZones(host));
 
         zones.MapGet("", endpoints.List);
         zones.MapPost("", endpoints.CreateAsync);
@@ -259,7 +260,6 @@ internal sealed class ZoneEndpoints
             }
         }
 
-        await Zones.SaveZoneAsync(zone.Name);
         Logged(context, zone.TypeName + " zone was created: " + zone.DisplayName);
         return ApiJson.Created(Describe(zone));
     }
@@ -277,7 +277,6 @@ internal sealed class ZoneEndpoints
         if (hasEnabled && (zone.Disabled == enabled))
         {
             zone.Disabled = !enabled;
-            await Zones.SaveZoneAsync(zone.Name);
             _host.DnsServer.CacheZoneManager.DeleteZone(zone.Name);
             string change = enabled ? "enabled" : "disabled";
             Logged(context, zone.TypeName + " zone was " + change + ": " + zone.DisplayName);
@@ -319,7 +318,6 @@ internal sealed class ZoneEndpoints
             return ApiProblem.Conflict("A zone with this name exists.");
 
         AuthZoneInfo clone = Zones.CloneZone(cloneName, source.Name);
-        await Zones.SaveZoneAsync(clone.Name);
 
         _host.AuthManager.CopyZoneGrants(source.Name, clone.Name);
         _host.AuthManager.GrantNewZone(clone.Name, caller.User);
@@ -375,7 +373,6 @@ internal sealed class ZoneEndpoints
             return ApiProblem.Conflict("Unsign the zone first. Converting it would lose its DNSSEC keys.");
 
         AuthZoneInfo converted = Zones.ConvertZoneTypeTo(zone.Name, type);
-        await Zones.SaveZoneAsync(converted.Name);
         _host.DnsServer.CacheZoneManager.DeleteZone(converted.Name);
 
         Logged(
@@ -398,13 +395,12 @@ internal sealed class ZoneEndpoints
         return TypedResults.Accepted((string?)null);
     }
 
-    /// <summary>Deletes a zone from memory and porter.db, its grants, and what the cache learned under it.</summary>
+    /// <summary>Deletes a zone, its grants, and what the cache learned under it.</summary>
     private async Task<bool> RemoveZoneAsync(AuthZoneInfo zone)
     {
         if (!Zones.DeleteZone(zone))
             return false;
 
-        await Zones.SaveZoneAsync(zone.Name);
         _host.AuthManager.RemoveAllPermissions(PermissionSection.Zones, zone.Name);
         await _host.AuthManager.SaveAsync();
         _host.DnsServer.CacheZoneManager.DeleteZone(zone.Name);

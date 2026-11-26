@@ -259,7 +259,7 @@ namespace DnsServerCore
 
                 if (_dnsServer.AuthZoneManager.CreateForwarderZone(ntpDomain, DnsTransportProtocol.Udp, "this-server", false, DnsForwarderRecordProxyType.DefaultProxy, null, 0, null, null, fwdRecordComments) is not null)
                 {
-                    await _dnsServer.AuthZoneManager.SaveZoneAsync(ntpDomain);
+                    await _dnsServer.AuthZoneManager.SavePendingZonesAsync();
 
                     //set permissions
                     _authManager.SetPermission(PermissionSection.Zones, ntpDomain, _authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);

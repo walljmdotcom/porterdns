@@ -108,30 +108,10 @@ public sealed partial class AuthZoneManager
         }
     }
 
-    /// <summary>Writes the zone to porter.db now, or deletes its rows when no zone of that name is left.</summary>
-    /// <remarks>
-    /// An API call that changes a zone awaits this before it answers. It takes no cancellation token: the change is
-    /// already in memory, so a write cut short would leave porter.db behind what the server answers with.
-    /// </remarks>
-    /// <exception cref="SqliteException">The write failed. It is retried within seconds.</exception>
-    public async Task SaveZoneAsync(string zoneName)
-    {
-        if (_database is null)
-            return;
-
-        string name = zoneName.ToLowerInvariant();
-        lock (_saveLock)
-        {
-            _pendingSaveZones.Remove(name);
-        }
-
-        await WriteZonesAsync([name]);
-    }
-
     /// <summary>
-    /// Writes the zone to porter.db within a few seconds, for a change no request waits on: a zone transfer or
-    /// refresh, DNSSEC key maintenance, record expiry, a dynamic update, or DHCP. Several changes to a zone in that
-    /// time write once.
+    /// Writes the zone to porter.db within a few seconds, or deletes its rows when no zone of that name is left. Every
+    /// change to a zone calls this: the record, zone, and DNSSEC methods here, and the setters of
+    /// <see cref="AuthZoneInfo"/>. Several changes to a zone in that time write once.
     /// </summary>
     public void SaveZoneSoon(string zoneName)
     {
@@ -148,24 +128,41 @@ public sealed partial class AuthZoneManager
         }
     }
 
-    /// <summary>Writes every zone waiting on <see cref="SaveZoneSoon"/> now, in one transaction.</summary>
+    /// <summary>
+    /// Writes every zone waiting on <see cref="SaveZoneSoon"/> now, in one transaction, once any write already under
+    /// way has finished. An API request that changes zones awaits this before it answers.
+    /// </summary>
+    /// <remarks>
+    /// It takes no cancellation token: the changes are already in memory, so a write cut short would leave porter.db
+    /// behind what the server answers with.
+    /// </remarks>
     /// <exception cref="SqliteException">The write failed. It is retried within seconds.</exception>
     public async Task SavePendingZonesAsync()
     {
         if (_database is null)
             return;
 
-        string[] names;
-        lock (_saveLock)
+        // Taking the gate first waits out a timer write that took a zone this caller changed, so the caller
+        // doesn't return before that zone is in porter.db.
+        await _storeGate.WaitAsync();
+        try
         {
-            if (_pendingSaveZones.Count == 0)
-                return;
+            string[] names;
+            lock (_saveLock)
+            {
+                if (_pendingSaveZones.Count == 0)
+                    return;
 
-            names = [.. _pendingSaveZones];
-            _pendingSaveZones.Clear();
+                names = [.. _pendingSaveZones];
+                _pendingSaveZones.Clear();
+            }
+
+            await WriteZonesAsync(names);
         }
-
-        await WriteZonesAsync(names);
+        finally
+        {
+            _storeGate.Release();
+        }
     }
 
     /// <summary>Writes the zones still waiting on the timer, logging a failure. The server's stop runs this.</summary>
@@ -181,9 +178,9 @@ public sealed partial class AuthZoneManager
         }
     }
 
+    // The caller holds the gate. A failed write puts the zones back for the timer to try again.
     private async Task WriteZonesAsync(IReadOnlyCollection<string> names)
     {
-        await _storeGate.WaitAsync();
         try
         {
             // An open that failed while this write waited leaves nothing to write to.
@@ -214,10 +211,6 @@ public sealed partial class AuthZoneManager
             }
 
             throw;
-        }
-        finally
-        {
-            _storeGate.Release();
         }
     }
 

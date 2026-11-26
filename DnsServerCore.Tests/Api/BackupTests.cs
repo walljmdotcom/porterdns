@@ -53,10 +53,7 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
     {
         const string zone = "backup-content.test";
         if (_web.DnsServer.AuthZoneManager.GetAuthZoneInfo(zone) is null)
-        {
             _web.DnsServer.AuthZoneManager.CreatePrimaryZone(zone, false);
-            _web.DnsServer.AuthZoneManager.SaveZoneSoon(zone);
-        }
 
         byte[] zip = await BackupCalls.TakeAsync(_web, "porter");
 

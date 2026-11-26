@@ -883,9 +883,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             return null;
         }
 
-        /// <summary>
-        /// Removes the zone from memory. porter.db keeps it until the zone's name is saved, which deletes its rows.
-        /// </summary>
+        /// <summary>Removes the zone from memory, and from porter.db within seconds.</summary>
         public bool DeleteZone(string zoneName)
         {
             AuthZoneInfo zoneInfo = GetAuthZoneInfo(zoneName);
@@ -907,6 +905,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                     _zoneIndex.Remove(zoneInfo);
 
+                    SaveZoneSoon(zoneInfo.Name);
                     return true;
                 }
             }
@@ -1656,6 +1655,8 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             if (authZone is SubDomainZone subDomainZone)
                 subDomainZone.AutoUpdateState();
+
+            SaveZoneSoon(zoneName);
         }
 
         public void SetRecord(string zoneName, DnsResourceRecord record)
@@ -1668,6 +1669,8 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             if (authZone is SubDomainZone subDomainZone)
                 subDomainZone.AutoUpdateState();
+
+            SaveZoneSoon(zoneName);
         }
 
         public bool AddRecord(string zoneName, DnsResourceRecord record)
@@ -1681,6 +1684,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                 if (authZone is SubDomainZone subDomainZone)
                     subDomainZone.AutoUpdateState();
 
+                SaveZoneSoon(zoneName);
                 return true;
             }
 
@@ -1764,6 +1768,8 @@ namespace DnsServerCore.Dns.ZoneManagers
                     }
                     break;
             }
+
+            SaveZoneSoon(zoneName);
         }
 
         public bool DeleteRecord(string zoneName, DnsResourceRecord record)
@@ -1787,6 +1793,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                             subDomainZone.AutoUpdateState();
                     }
 
+                    SaveZoneSoon(zoneName);
                     return true;
                 }
             }
@@ -1810,6 +1817,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                             subDomainZone.AutoUpdateState();
                     }
 
+                    SaveZoneSoon(zoneName);
                     return true;
                 }
             }
@@ -2594,6 +2602,8 @@ namespace DnsServerCore.Dns.ZoneManagers
                     _zoneIndexLock.ExitWriteLock();
                 }
 
+                // A save between the delete and the restore deletes the zone's rows, so the restored zone is written.
+                SaveZoneSoon(zoneName);
                 throw;
             }
         }

@@ -3168,8 +3168,6 @@ namespace DnsServerCore.Dns
                             }
                         }
 
-                        _authZoneManager.SaveZoneSoon(zoneInfo.Name);
-
                         _log.Write(remoteEP, protocol, "DNS Server successfully processed a zone UPDATE request for zone: " + zoneInfo.DisplayName);
 
                         //NOERROR

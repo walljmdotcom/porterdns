@@ -152,7 +152,7 @@ public sealed class ZoneAndScopeConfigCompatibilityTests
         {
             await ZoneStore.OpenAsync(first, folder.Path);
             Assert.True(first.AuthZoneManager.DeleteZone("fixture.test"));
-            await first.AuthZoneManager.SaveZoneAsync("fixture.test");
+            await first.AuthZoneManager.SavePendingZonesAsync();
         }
 
         CopyFixture(folder, "stub.fixture.test", "zones");

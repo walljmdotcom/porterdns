@@ -69,6 +69,13 @@ public sealed partial class DhcpServer
     /// <exception cref="SqliteException">The write failed. Upkeep retries it within seconds.</exception>
     public Task SaveScopeAsync(string name) => SaveScopesAsync([name]);
 
+    /// <summary>
+    /// Writes every scope to porter.db now. An API request that may have changed a scope awaits this before it
+    /// answers, since a scope's settings change through its setters, which mark nothing.
+    /// </summary>
+    /// <exception cref="SqliteException">The write failed. Upkeep retries it within seconds.</exception>
+    public Task SaveAllScopesAsync() => SaveScopesAsync([.. _scopes.Keys]);
+
     private async Task SaveScopesAsync(HashSet<string> names)
     {
         if (names.Count == 0)

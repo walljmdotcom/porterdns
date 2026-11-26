@@ -1234,6 +1234,7 @@ namespace DnsServerCore.Dns.Zones
                     throw new InvalidOperationException();
 
                 _apexZone.Disabled = value;
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1252,6 +1253,7 @@ namespace DnsServerCore.Dns.Zones
                     throw new InvalidOperationException();
 
                 _apexZone.QueryAccess = value;
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1270,6 +1272,7 @@ namespace DnsServerCore.Dns.Zones
                     throw new InvalidOperationException();
 
                 _apexZone.QueryAccessNetworkACL = value;
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1288,6 +1291,7 @@ namespace DnsServerCore.Dns.Zones
                     throw new InvalidOperationException();
 
                 _apexZone.ZoneTransfer = value;
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1306,6 +1310,7 @@ namespace DnsServerCore.Dns.Zones
                     throw new InvalidOperationException();
 
                 _apexZone.ZoneTransferNetworkACL = value;
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1328,6 +1333,7 @@ namespace DnsServerCore.Dns.Zones
                     AuthZoneType.Primary or AuthZoneType.Secondary or AuthZoneType.Forwarder => value,
                     _ => throw new InvalidOperationException(),
                 };
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1357,6 +1363,7 @@ namespace DnsServerCore.Dns.Zones
                     throw new InvalidOperationException();
 
                 _apexZone.Notify = value;
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1375,6 +1382,7 @@ namespace DnsServerCore.Dns.Zones
                     throw new InvalidOperationException();
 
                 _apexZone.NotifyNameServers = value;
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1393,6 +1401,7 @@ namespace DnsServerCore.Dns.Zones
                     throw new InvalidOperationException();
 
                 _apexZone.Update = value;
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1411,6 +1420,7 @@ namespace DnsServerCore.Dns.Zones
                     throw new InvalidOperationException();
 
                 _apexZone.UpdateNetworkACL = value;
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1433,6 +1443,7 @@ namespace DnsServerCore.Dns.Zones
                     AuthZoneType.Primary or AuthZoneType.Forwarder => value,
                     _ => throw new InvalidOperationException(),
                 };
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1484,6 +1495,8 @@ namespace DnsServerCore.Dns.Zones
                     default:
                         throw new InvalidOperationException();
                 }
+
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1510,6 +1523,7 @@ namespace DnsServerCore.Dns.Zones
                     AuthZoneType.Secondary => value,
                     _ => throw new InvalidOperationException(),
                 };
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1536,6 +1550,7 @@ namespace DnsServerCore.Dns.Zones
                     AuthZoneType.Secondary => value,
                     _ => throw new InvalidOperationException(),
                 };
+                _apexZone.SaveSoon();
             }
         }
 
@@ -1578,6 +1593,7 @@ namespace DnsServerCore.Dns.Zones
                     AuthZoneType.Secondary => value,
                     _ => throw new InvalidOperationException(),
                 };
+                _apexZone.SaveSoon();
             }
         }
 

@@ -128,7 +128,6 @@ internal sealed class ZoneFileEndpoints
             throw new ApiProblemException(FieldProblem(field, RefusedMessage));
         }
 
-        await Zones.SaveZoneAsync(zone.Name);
         _host.Log.Write(
             _host.GetClientEndPoint(context),
             "[" + ApiCaller.Require(context).User.Username + "] " + records.Count + " record(s) were "

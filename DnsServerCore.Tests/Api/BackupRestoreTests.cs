@@ -28,14 +28,13 @@ public sealed class BackupRestoreTests
         string folder = web.WebService.ConfigFolder;
         AuthZoneManager zones = web.DnsServer.AuthZoneManager;
         zones.CreatePrimaryZone("kept.test", false);
-        await zones.SaveZoneAsync("kept.test");
+        await zones.SavePendingZonesAsync();
         await SetMaximumTtlAsync(web, 12345);
         byte[] zip = await BackupCalls.TakeAsync(web, "porter");
 
         zones.DeleteZone("kept.test");
-        await zones.SaveZoneAsync("kept.test");
         zones.CreatePrimaryZone("added.test", false);
-        await zones.SaveZoneAsync("added.test");
+        await zones.SavePendingZonesAsync();
         await SetMaximumTtlAsync(web, 54321);
         await web.CreateUserAsync("later");
 
