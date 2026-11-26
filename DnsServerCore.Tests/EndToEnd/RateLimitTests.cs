@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Net;
+using System.Net.Sockets;
 using System.Threading.Tasks;
 using DnsServerCore.Dns;
 using DnsServerCore.Tests.Blocking;
 using TechnitiumLibrary.Net.Dns;
+using TechnitiumLibrary.Net.Dns.EDnsOptions;
+using TechnitiumLibrary.Net.Dns.ResourceRecords;
 using Xunit;
 
 namespace DnsServerCore.Tests.EndToEnd;
@@ -76,6 +79,84 @@ public sealed class RateLimitTests : IClassFixture<RateLimitTests.Running>
         Assert.Single(response.Answer);
         Assert.False(Server.HasQpmLimitExceeded(client, DnsTransportProtocol.Udp));
     }
+
+    /// <summary>
+    /// A network's limit counts the queries of every address in it: two addresses each under a /24 or /64 limit on
+    /// their own put their network over it together.
+    /// </summary>
+    [Fact]
+    public async Task ANetworksLimit_CountsEveryAddressInIt()
+    {
+        IPAddress[] clients =
+        [
+            IPAddress.Parse("198.51.100.1"), IPAddress.Parse("198.51.100.2"),
+            IPAddress.Parse("2001:db8:1::1"), IPAddress.Parse("2001:db8:1::2"),
+        ];
+
+        // Over the sample, each address alone averages under the limit, and each pair averages over it.
+        const int EachSends = (Limit * SampleMinutes / 2) + 1;
+        foreach (IPAddress client in clients)
+        {
+            for (int i = 0; i < EachSends; i++)
+            {
+                DnsDatagram? response = await _harness.SendUdpAsync(Question(client), ReplyTimeout);
+                Assert.NotNull(response);
+                Assert.False(response.Truncation);
+            }
+        }
+
+        // Put back every setting, since the other tests here share the server and a network over its limit.
+        int sampleMinutes = Server.QpmLimitSampleMinutes;
+        int truncation = Server.QpmLimitUdpTruncationPercentage;
+        IReadOnlyDictionary<int, (int, int)> ipv4Limits = Server.QpmPrefixLimitsIPv4;
+        IReadOnlyDictionary<int, (int, int)> ipv6Limits = Server.QpmPrefixLimitsIPv6;
+        try
+        {
+            Server.QpmLimitSampleMinutes = SampleMinutes;
+            Server.QpmLimitUdpTruncationPercentage = 100;
+            Server.QpmPrefixLimitsIPv4 = new Dictionary<int, (int, int)> { [24] = (Limit, Limit) };
+            Server.QpmPrefixLimitsIPv6 = new Dictionary<int, (int, int)> { [64] = (Limit, Limit) };
+
+            await DnsRequest.WaitUntilAsync(
+                () => Server.HasQpmLimitExceeded(clients[0], DnsTransportProtocol.Udp)
+                    && Server.HasQpmLimitExceeded(clients[2], DnsTransportProtocol.Udp),
+                "the server to mark 198.51.100.0/24 and 2001:db8:1::/64 as over their limits"
+            );
+        }
+        finally
+        {
+            Server.QpmLimitSampleMinutes = sampleMinutes;
+            Server.QpmLimitUdpTruncationPercentage = truncation;
+            Server.QpmPrefixLimitsIPv4 = ipv4Limits;
+            Server.QpmPrefixLimitsIPv6 = ipv6Limits;
+        }
+    }
+
+    /// <summary>A query whose client subnet option names the whole address, a /32 or a /128.</summary>
+    private static DnsDatagram Question(IPAddress client) =>
+        new(
+            DnsRequest.RandomId(),
+            false,
+            DnsOpcode.StandardQuery,
+            false,
+            false,
+            true,
+            false,
+            false,
+            false,
+            DnsResponseCode.NoError,
+            [new DnsQuestionRecord(Name, DnsResourceRecordType.A, DnsClass.IN)],
+            null,
+            null,
+            null,
+            1232,
+            EDnsHeaderFlags.None,
+            EDnsClientSubnetOptionData.GetEDnsClientSubnetOption(
+                (byte)(client.AddressFamily == AddressFamily.InterNetwork ? 32 : 128),
+                0,
+                client
+            )
+        );
 
     private async Task CrossTheLimitAsync(IPAddress client, int truncationPercentage)
     {

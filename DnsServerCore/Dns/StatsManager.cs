@@ -2160,6 +2160,7 @@ namespace DnsServerCore.Dns
                     {
                         existingValue.Item1 += value.Item1.Count;
                         existingValue.Item2 += value.Item2.Count;
+                        clientSubnetStats[clientSubnet] = existingValue;
                     }
                     else
                     {
