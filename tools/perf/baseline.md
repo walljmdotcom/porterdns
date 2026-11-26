@@ -1,6 +1,6 @@
 # Engine performance baseline
 
-Before-and-after numbers for the engine performance fixes, which were phase 2 of [PLAN.md](../../PLAN.md), taken with `DnsPerf run` (see [README.md](README.md)). The first table was taken on 2026-11-18 before any of them.
+Before-and-after numbers for the engine performance fixes, taken with `DnsPerf run` (see [README.md](README.md)). The first table was taken on 2026-11-18 before any of them.
 
 The plan's first measurements were taken on a laptop, not this machine, so compare a later run on this machine against this file. The laptop's finding that lowering `maxConcurrentResolutionsPerCore` from 100 to 4 cut CPU by 59% at 1,000 queries per second did not repeat here: it cut CPU by 10%, though it lowered p50 latency from 2.1 to 1.1 ms and peak threads from 106 to 41.
 

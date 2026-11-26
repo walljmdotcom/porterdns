@@ -207,7 +207,7 @@ A comment line every 15 seconds keeps proxies from closing the stream. Each conn
 
 ## Endpoints
 
-**Phase** is the PLAN.md phase that built the endpoint; PLAN.md no longer lists phase 4. **Engine** says what the engine did when the phase began: `today` means the phase only wrote the endpoint, `partial` names what was missing, and `new` means the phase built the engine feature too.
+**Phase** is the build phase that added the endpoint, as are the phase numbers elsewhere in this doc; PLAN.md no longer lists the phases. **Engine** says what the engine did when the phase began: `today` means the phase only wrote the endpoint, `partial` names what was missing, and `new` means the phase built the engine feature too.
 
 ### Sign-in and account
 
@@ -572,7 +572,7 @@ The web UI shows a page or control only when `/me` grants the flag it needs.
 - **Signing up.** The Sign-in section says that with sign-up off, "an admin adds each person before they can sign in". The engine can't do that: it keys a Keycloak user by Keycloak's subject ID, which it learns only at first sign-in, so `POST /users` makes local users only.
 - **Rule precedence.** The Blocking page says "An allowed domain is never blocked, for the devices it applies to." A device or group block beats an allow at a wider scope, so the line needs rewording.
 - **Query log domain filter.** The mockup matches any part of a name. The API matches a name and its subdomains, so `doubleclick` alone finds nothing.
-- **"My blocked domains" list.** The Blocking page lists it in the group matrix as if it were a downloaded list. The plan scopes rules to everyone, a group, or a device, so the API has no such list, and the matrix loses that row.
+- **"My blocked domains" list.** The Blocking page lists it in the group matrix as if it were a downloaded list. A rule is scoped to everyone, a group, or a device, so the API has no such list, and the matrix loses that row.
 - **In the mockup, not the plan:** device vendor (settled decision 7); the forwarder that answered a query; answer codes compared with the previous period; "Never block for these addresses" and the list update interval on the Blocking page; the cache browser; CSV export of queries; a 1-year Overview range. The API includes all of them. Vendor needs data the engine doesn't keep.
 - **Queries page.** The mockup filters domains by any text in the name; the API matches a name and its subdomains, so the page's filter does too. In the mockup, A on a query that wasn't blocked allows its name for everyone; the page's A only allows a blocked one, since the detail offers no allow for the rest. The detail's "Allow for the device's group" isn't offered, only the device and everyone. A cached query's detail doesn't say when the record expires, since the log doesn't keep that.
 - **Overview.** The mockup's Custom range isn't built: the ranges are 1h, 24h, 7d, 30d, and 1y, charted in 15-minute, hourly, and daily buckets; the daily ones are the server's days, asked for with `days`. The counts read again every minute, and the feed of new queries needs `logs: view`.

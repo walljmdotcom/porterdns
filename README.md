@@ -23,11 +23,11 @@ PorterDNS is a personal hard fork of [Technitium DNS Server](https://github.com/
 
 ## Status
 
-Work in progress, and not in production yet. [PLAN.md](PLAN.md) has the decisions and the phases still to do.
+Work in progress, and not in production yet. [PLAN.md](PLAN.md) has the decisions and what's still open.
 
 Built so far: the `/api/v1` API for sign-in, users and permissions, tokens, metrics, zones and records, DNSSEC, DHCP, devices, blocking, the query log, statistics, lookup, and settings, and the web UI's Overview, Queries, Users, System, Look up, Settings, Zones, Clients, DHCP, and Blocking pages. Blocking's lists, groups, and rules are imported once from upstream's files, and every query is kept in `history.db` with what blocked it. Forwarders each have their own protocol and a health check.
 
-Still to come: a few query log and forwarding items, analyzers, and the cutover that puts PorterDNS in production.
+Still open: the gaps PLAN.md lists. Replacing production's Technitium isn't planned; [docs/cutover.md](docs/cutover.md) keeps the notes.
 
 ## Build and run
 
@@ -43,7 +43,7 @@ Run the published `DnsServerApp` and open `http://localhost:5380/`. The `DNS_SER
 
 ## Docs
 
-- [PLAN.md](PLAN.md): what the fork keeps, the settled decisions, and the remaining phases.
+- [PLAN.md](PLAN.md): what the fork keeps, the settled decisions, and what's still open.
 - [docs/api.md](docs/api.md): the design of the API and web UI.
 - [build.md](build.md): building, testing, publishing, and the Docker image.
 - [UPSTREAM.md](UPSTREAM.md): how upstream security fixes are found and ported, and what is skipped.
