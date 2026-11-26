@@ -1,6 +1,7 @@
 UPDATE blocking_lists
 SET
     name = $name
-    , url = $url
+    , source = $source
+    , local = $local
     , enabled = $enabled
 WHERE id = $id

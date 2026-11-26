@@ -1,7 +1,8 @@
 SELECT
     id
     , name
-    , url
+    , source
+    , local
     , action
     , enabled
     , format

@@ -13,18 +13,18 @@ namespace DnsServerCore.Blocking;
 internal sealed record ImportedRule(BlockingAction Action, BlockingRuleKind Kind, string Value);
 
 /// <summary>A group to make, with the lists it uses and its rules. Null <paramref name="Name"/> is Everyone.</summary>
-internal sealed record ImportedGroup(string? Name, List<string> ListUrls, List<ImportedRule> Rules);
+internal sealed record ImportedGroup(string? Name, List<ListSource> Lists, List<ImportedRule> Rules);
 
 /// <summary>
-/// What upstream's blocking held, read for one import into porter.db: the lists by URL, the groups with their lists
-/// and rules, how often lists download, and what the import couldn't carry over.
+/// What upstream's blocking held, read for one import into porter.db: the lists by source, the groups with their
+/// lists and rules, how often lists download, and what the import couldn't carry over.
 /// </summary>
-/// <param name="Lists">Each list's URL and whether it blocks or allows. A URL is listed once.</param>
+/// <param name="Lists">Each list's source and whether it blocks or allows. A source is listed once.</param>
 /// <param name="UpdateIntervalHours">Null when no file said.</param>
 /// <param name="Files">The files read, for the log.</param>
 /// <param name="Notes">Lines for the log about what was left behind.</param>
 internal sealed record ImportedBlocking(
-    Dictionary<string, BlockingAction> Lists,
+    Dictionary<ListSource, BlockingAction> Lists,
     List<ImportedGroup> Groups,
     int? UpdateIntervalHours,
     List<string> Files,
@@ -49,8 +49,7 @@ internal static class BlockingImport
     /// <exception cref="InvalidDataException">A file is there but can't be read. Nothing was imported.</exception>
     public static ImportedBlocking Read(string configFolder)
     {
-        Dictionary<string, BlockingAction> lists = new(StringComparer.Ordinal);
-        ImportedBlocking imported = new(lists, [], null, [], []);
+        ImportedBlocking imported = new([], [], null, [], []);
         ImportedGroup everyone = new(null, [], []);
         imported.Groups.Add(everyone);
 
@@ -332,28 +331,57 @@ internal static class BlockingImport
 
     private static void AddList(ImportedBlocking imported, ImportedGroup group, string url, BlockingAction action)
     {
-        if (
-            !Uri.TryCreate(url, UriKind.Absolute, out Uri? address)
-            || ((address.Scheme != Uri.UriSchemeHttp) && (address.Scheme != Uri.UriSchemeHttps))
-        )
+        ListSource? source = ListSource.FromUrl(url) ?? LocalFileOf(url);
+        if (source is null)
         {
-            imported.Notes.Add("The list at '" + url + "' isn't at an http or https address, so it was left behind.");
+            imported.Notes.Add(
+                "The list at '" + url + "' isn't at an http or https address or in a " + ListSource.LocalFolder
+                + " folder, so it was left behind."
+            );
             return;
         }
 
-        string key = address.AbsoluteUri;
-        if (imported.Lists.TryGetValue(key, out BlockingAction existing) && (existing != action))
+        if (imported.Lists.TryGetValue(source, out BlockingAction existing) && (existing != action))
         {
             imported.Notes.Add(
-                "The list at " + key + " was used both to block and to allow. It was imported to "
+                "The list at " + source.Value + " was used both to block and to allow. It was imported to "
                 + (existing == BlockingAction.Allow ? "allow" : "block") + " only."
             );
             return;
         }
 
-        imported.Lists[key] = action;
-        if (!group.ListUrls.Contains(key, StringComparer.Ordinal))
-            group.ListUrls.Add(key);
+        if (imported.Lists.TryAdd(source, action) && source.Local)
+        {
+            imported.Notes.Add(
+                "The list file " + url + " is read from '" + source.Value + "' in the config folder's "
+                + ListSource.LocalFolder + " folder at each update."
+            );
+        }
+
+        if (!group.Lists.Contains(source))
+            group.Lists.Add(source);
+    }
+
+    /// <summary>
+    /// The local list for a file URL whose folder is named blocklists: the same file name in this config folder's
+    /// blocklists folder, where upstream's config folder kept it. Null for any other file URL.
+    /// </summary>
+    private static ListSource? LocalFileOf(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? address) || !address.IsFile)
+            return null;
+
+        // Segments stay escaped and split on '/' only, so they read the same whatever system wrote the URL.
+        string[] segments = address.Segments;
+        if (
+            (segments.Length < 3)
+            || !string.Equals(segments[^2], ListSource.LocalFolder + "/", StringComparison.Ordinal)
+        )
+        {
+            return null;
+        }
+
+        return ListSource.FromFileName(Uri.UnescapeDataString(segments[^1]));
     }
 
     private static void AddRules(

@@ -69,11 +69,14 @@ internal enum ApiMatchSource : byte
     List,
 }
 
-/// <param name="LastError">Why the latest download failed; null after one succeeds.</param>
+/// <param name="Url">The address the list downloads from, or null for a file.</param>
+/// <param name="File">The file in the config folder's blocklists folder the list reads, or null for an address.</param>
+/// <param name="LastError">Why the latest download or read failed; null after one succeeds.</param>
 internal sealed record BlockingListResponse(
     long Id,
     string Name,
-    string Url,
+    string? Url,
+    string? File,
     ApiBlockAction Action,
     ApiListFormat Format,
     bool Enabled,
@@ -83,9 +86,12 @@ internal sealed record BlockingListResponse(
     string? LastError
 );
 
-internal sealed record BlockingListRequest(string? Url, string? Name, ApiBlockAction? Action);
+/// <param name="Url">An http or https address. Give this or <paramref name="File"/>.</param>
+/// <param name="File">A file name in the config folder's blocklists folder, with no folder in it.</param>
+internal sealed record BlockingListRequest(string? Url, string? File, string? Name, ApiBlockAction? Action);
 
-internal sealed record BlockingListPatch(string? Name, string? Url, bool? Enabled);
+/// <param name="Url">Moves the list to this address. Give at most one of this and <paramref name="File"/>.</param>
+internal sealed record BlockingListPatch(string? Name, string? Url, string? File, bool? Enabled);
 
 internal sealed record BlockingListPresetResponse(
     string Family,
@@ -333,7 +339,8 @@ internal sealed class BlockingEndpoints
         new(
             list.Id,
             list.Name,
-            list.Url,
+            list.Source.Local ? null : list.Source.Value,
+            list.Source.Local ? list.Source.Value : null,
             ToApi(list.Action),
             list.Format switch
             {
@@ -351,6 +358,39 @@ internal sealed class BlockingEndpoints
 
     private static BlockingGroupResponse Describe(BlockingGroupView group) =>
         new(group.Id, group.Name, group.ListIds, group.DeviceCount, group.BuiltIn);
+
+    /// <summary>The list source a body names, or null when it names none or a bad one, which adds to the errors.</summary>
+    private static ListSource? SourceOf(string? url, string? file, FieldErrors errors)
+    {
+        if ((url is not null) && (file is not null))
+        {
+            errors.Add("file", "Give a url or a file, not both.");
+            return null;
+        }
+
+        if (url is not null)
+        {
+            ListSource? address = ListSource.FromUrl(url);
+            if (address is null)
+                errors.Add("url", "Give the list's address, starting with http:// or https://.");
+
+            return address;
+        }
+
+        if (file is null)
+            return null;
+
+        ListSource? local = ListSource.FromFileName(file);
+        if (local is null)
+        {
+            errors.Add(
+                "file",
+                "Give the name of a file in the " + ListSource.LocalFolder + " folder, with no folder in it."
+            );
+        }
+
+        return local;
+    }
 
     private static ApiBlockAction ToApi(BlockingAction action) =>
         action == BlockingAction.Allow ? ApiBlockAction.Allow : ApiBlockAction.Block;
@@ -373,17 +413,18 @@ internal sealed class BlockingEndpoints
         BlockingListRequest body = await ApiJson.ReadBodyAsync<BlockingListRequest>(context.Request, cancellationToken);
 
         FieldErrors errors = new();
-        if (body.Url is null)
+        ListSource? source = SourceOf(body.Url, body.File, errors);
+        if ((source is null) && (body.Url is null) && (body.File is null))
             errors.Add("url", FieldErrors.Required);
         if (body.Action is null)
             errors.Add("action", FieldErrors.Required);
-        if (errors.Any || (body.Url is null) || (body.Action is not ApiBlockAction action))
+        if (errors.Any || (source is null) || (body.Action is not ApiBlockAction action))
             return errors.ToProblem();
 
         try
         {
-            BlockingListView list = await Blocking.AddListAsync(body.Url, body.Name, FromApi(action));
-            Logged(context, "Blocking list was added: " + list.Url);
+            BlockingListView list = await Blocking.AddListAsync(source, body.Name, FromApi(action));
+            Logged(context, "Blocking list was added: " + list.Source.Value);
             return ApiJson.Created(Describe(list));
         }
         catch (BlockingChangeException refused)
@@ -392,17 +433,24 @@ internal sealed class BlockingEndpoints
         }
     }
 
-    /// <summary>Renames a list, turns it on or off, or moves it to a new URL. A field left out or null stays.</summary>
+    /// <summary>
+    /// Renames a list, turns it on or off, or moves it to a new address or file. A field left out or null stays.
+    /// </summary>
     private async Task<IResult> PatchListAsync(HttpContext context, long id, CancellationToken cancellationToken)
     {
         BlockingListPatch body = await ApiJson.ReadBodyAsync<BlockingListPatch>(context.Request, cancellationToken);
 
+        FieldErrors errors = new();
+        ListSource? source = SourceOf(body.Url, body.File, errors);
+        if (errors.Any)
+            return errors.ToProblem();
+
         try
         {
-            if (await Blocking.UpdateListAsync(id, body.Name, body.Url, body.Enabled) is not BlockingListView list)
+            if (await Blocking.UpdateListAsync(id, body.Name, source, body.Enabled) is not BlockingListView list)
                 return ApiProblem.NotFound();
 
-            Logged(context, "Blocking list was changed: " + list.Url);
+            Logged(context, "Blocking list was changed: " + list.Source.Value);
             return ApiJson.Ok(Describe(list));
         }
         catch (BlockingChangeException refused)

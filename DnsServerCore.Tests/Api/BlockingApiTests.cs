@@ -72,12 +72,13 @@ public sealed class BlockingApiTests : IClassFixture<BlockingWebService>
         long id = Id(added);
         Assert.Equal(
             [
-                "id", "name", "url", "action", "format", "enabled", "entryCount", "hitsToday", "lastUpdatedAt",
-                "lastError",
+                "id", "name", "url", "file", "action", "format", "enabled", "entryCount", "hitsToday",
+                "lastUpdatedAt", "lastError",
             ],
             Fields(added.Json)
         );
         Assert.Equal("lists.test", Text(added.Json, "name"));
+        Assert.Equal(JsonValueKind.Null, added.Json.GetProperty("file").ValueKind);
         Assert.Equal(JsonValueKind.Null, added.Json.GetProperty("lastUpdatedAt").ValueKind);
 
         await Host.Blocking.IdleAsync();
@@ -107,6 +108,42 @@ public sealed class BlockingApiTests : IClassFixture<BlockingWebService>
 
         (await DeleteAsync(Lists + "/" + id)).Expect(HttpStatusCode.NoContent);
         (await DeleteAsync(Lists + "/" + id)).Expect(Gone);
+    }
+
+    /// <summary>
+    /// A list may read a file in the config folder's blocklists folder, named by its file name alone. Anything that
+    /// names a path, a file URL included, is refused, so the API can't read a file anywhere else.
+    /// </summary>
+    [Fact]
+    public async Task AList_MayReadAFileInTheBlocklistsFolder_ByNameOnly()
+    {
+        V1Reply added = (await PostAsync(Lists, new { file = "api-missing.txt", action = "allow" })).Expect(Created);
+        long id = Id(added);
+        Assert.Equal(JsonValueKind.Null, added.Json.GetProperty("url").ValueKind);
+        Assert.Equal("api-missing.txt", Text(added.Json, "file"));
+        Assert.Equal("api-missing.txt", Text(added.Json, "name"));
+
+        await Host.Blocking.IdleAsync();
+        JsonElement list = (await ItemsAsync(Lists)).Single(l => l.GetProperty("id").GetInt64() == id);
+        Assert.Equal("There is no file 'api-missing.txt' in the blocklists folder.", Text(list, "lastError"));
+
+        (await PostAsync(Lists, new { file = "api-missing.txt", action = "block" }))
+            .Expect(HttpStatusCode.Conflict, "conflict");
+        foreach (string bad in (string[])["../porter.db", "/etc/hosts", "file:///etc/hosts", "sub/a.txt", "..", ""])
+            AssertInvalid(await PostAsync(Lists, new { file = bad, action = "block" }), "file");
+
+        AssertInvalid(
+            await PostAsync(Lists, new { url = "https://lists.test/both.txt", file = "both.txt", action = "block" }),
+            "file"
+        );
+
+        V1Reply moved = (await PatchAsync(Lists + "/" + id, new { url = "https://lists.test/api-moved.txt" }))
+            .Expect(Ok);
+        Assert.Equal("https://lists.test/api-moved.txt", Text(moved.Json, "url"));
+        Assert.Equal(JsonValueKind.Null, moved.Json.GetProperty("file").ValueKind);
+        AssertInvalid(await PatchAsync(Lists + "/" + id, new { file = "../porter.db" }), "file");
+
+        (await DeleteAsync(Lists + "/" + id)).Expect(HttpStatusCode.NoContent);
     }
 
     [Fact]

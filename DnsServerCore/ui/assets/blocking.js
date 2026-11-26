@@ -189,10 +189,10 @@ function listsHtml(v) {
     const rows = lists.map(list => {
         const updated = list.lastError
             ? `<span class="bad-text">Couldn't update</span><div class="url">${esc(list.lastError)}</div>`
-            : list.lastUpdatedAt ? esc(formatAgo(list.lastUpdatedAt)) : `<span class="muted">Downloading…</span>`;
+            : list.lastUpdatedAt ? esc(formatAgo(list.lastUpdatedAt)) : `<span class="muted">${list.file ? "Reading…" : "Downloading…"}</span>`;
         return `<tr class="${list.enabled ? "" : "off"}">
             <td><input type="checkbox" class="switch" data-list-on="${list.id}" aria-label="Use ${esc(list.name)}" ${list.enabled ? "checked" : ""} ${write ? "" : "disabled"}></td>
-            <td><span class="name">${esc(list.name)}</span> ${list.action === "allow" ? `<span class="chip good">Allows</span>` : ""}<span class="url">${esc(list.url)}</span></td>
+            <td><span class="name">${esc(list.name)}</span> ${list.action === "allow" ? `<span class="chip good">Allows</span>` : ""}<span class="url">${esc(list.url ?? "blocklists/" + list.file)}</span></td>
             <td>${esc(FORMATS[list.format] ?? list.format)}</td>
             <td class="num">${Number(list.entryCount).toLocaleString()}</td>
             <td class="num">${Number(list.hitsToday).toLocaleString()}</td>
@@ -204,6 +204,7 @@ function listsHtml(v) {
     const add = !write ? "" : `
         <form class="add-form" id="add-list">
             <div class="field"><label for="list-url">Add a list by its address</label><input class="input" id="list-url" placeholder="https://" autocomplete="off" spellcheck="false" aria-describedby="list-url-hint"><span class="hint" id="list-url-hint">Adblock, hosts, plain domain, and pattern lists all work.</span></div>
+            <div class="field"><label for="list-file">Or a file in the blocklists folder</label><input class="input" id="list-file" placeholder="blocklist.txt" autocomplete="off" spellcheck="false" aria-describedby="list-file-hint"><span class="hint" id="list-file-hint">Its name only. It's read again at each update.</span></div>
             <div class="field"><label for="list-preset">Or pick a well-known one</label><select class="input" id="list-preset"><option value="">Choose…</option>${offered.map(p => `<option value="${esc(p.url)}">${esc(p.name)}: ${esc(p.description)}</option>`).join("")}</select></div>
             <div class="field"><label for="list-action">It lists names to</label><select class="input" id="list-action"><option value="block">Block</option><option value="allow">Allow</option></select></div>
             <button class="btn primary" type="submit">Add list</button>
@@ -413,7 +414,9 @@ function wire(v) {
         const value = id => form.querySelector("#" + id).value.trim();
 
         if (form.id === "add-list") {
-            act(v, () => api.post("/blocking/lists", { url: value("list-url"), name: null, action: value("list-action") }), list => toast(`Added ${list.name}. It's downloading now.`));
+            const file = value("list-file");
+            const source = file && !value("list-url") ? { file } : { url: value("list-url"), file: file || null };
+            act(v, () => api.post("/blocking/lists", { ...source, name: null, action: value("list-action") }), list => toast(`Added ${list.name}. It's ${list.file ? "being read" : "downloading"} now.`));
         } else if (form.id === "add-group") {
             act(v, () => api.post("/blocking/groups", { name: value("group-name"), listIds: [] }), group => toast(`Added ${group.name}. Tick the lists it uses.`));
         } else if (form.dataset.rule) {

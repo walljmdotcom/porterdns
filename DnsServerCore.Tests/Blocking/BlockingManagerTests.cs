@@ -40,7 +40,7 @@ public sealed class BlockingManagerTests
         await using Rig rig = await Rig.OpenAsync();
         rig.Web[Ads] = "! Title: Test Ads\n||ads.example^\n0.0.0.0 tracker.example\n";
 
-        BlockingListView added = await rig.Manager.AddListAsync(Ads, null, BlockingAction.Block);
+        BlockingListView added = await rig.Manager.AddListAsync(Url(Ads), null, BlockingAction.Block);
         Assert.Equal("lists.test", added.Name);
         Assert.Null(added.LastUpdatedAt);
         await rig.Manager.IdleAsync();
@@ -72,7 +72,7 @@ public sealed class BlockingManagerTests
     {
         await using Rig rig = await Rig.OpenAsync();
         rig.Web[Ads] = "ads.example\n";
-        BlockingListView list = await rig.Manager.AddListAsync(Ads, "My ads", BlockingAction.Block);
+        BlockingListView list = await rig.Manager.AddListAsync(Url(Ads), "My ads", BlockingAction.Block);
         await rig.Manager.IdleAsync();
 
         rig.Web.Remove(Ads, out _);
@@ -85,11 +85,11 @@ public sealed class BlockingManagerTests
         Assert.True(rig.Manager.Decide("ads.example", Laptop).Blocked);
 
         rig.Web[Ads] = "<html>not a list</html>\n";
-        Assert.StartsWith("The download holds no domain", await rig.Manager.RefreshListAsync(list.Id, Rig.Token));
+        Assert.StartsWith("The list holds no domain", await rig.Manager.RefreshListAsync(list.Id, Rig.Token));
         Assert.True(rig.Manager.Decide("ads.example", Laptop).Blocked);
 
         rig.Web[Kids] = "games.example\n";
-        BlockingListView? moved = await rig.Manager.UpdateListAsync(list.Id, null, Kids, null);
+        BlockingListView? moved = await rig.Manager.UpdateListAsync(list.Id, null, Url(Kids), null);
         Assert.Equal(0, moved?.EntryCount);
         Assert.Null(moved?.LastError);
         Assert.False(rig.Manager.Decide("ads.example", Laptop).Blocked);
@@ -107,25 +107,61 @@ public sealed class BlockingManagerTests
     }
 
     [Fact]
-    public async Task AList_NeedsAnHttpAddress_ThatNoOtherListHas()
+    public async Task AList_NeedsASource_ThatNoOtherListHas()
     {
         await using Rig rig = await Rig.OpenAsync();
-        await rig.Manager.AddListAsync(Ads, null, BlockingAction.Block);
+        await rig.Manager.AddListAsync(Url(Ads), null, BlockingAction.Block);
+        await rig.Manager.AddListAsync(File("mine.txt"), null, BlockingAction.Block);
 
         BlockingChangeException taken = await Assert.ThrowsAsync<BlockingChangeException>(
-            () => rig.Manager.AddListAsync(Ads, null, BlockingAction.Allow)
+            () => rig.Manager.AddListAsync(Url(Ads), null, BlockingAction.Allow)
         );
         Assert.True(taken.Conflict);
         Assert.Equal("url", taken.Field);
 
-        foreach (string url in (string[])["file:///etc/hosts", "lists.test/ads.txt", "", "ftp://lists.test/a"])
-        {
-            BlockingChangeException bad = await Assert.ThrowsAsync<BlockingChangeException>(
-                () => rig.Manager.AddListAsync(url, null, BlockingAction.Block)
-            );
-            Assert.False(bad.Conflict);
-        }
+        BlockingChangeException read = await Assert.ThrowsAsync<BlockingChangeException>(
+            () => rig.Manager.AddListAsync(File("mine.txt"), null, BlockingAction.Allow)
+        );
+        Assert.True(read.Conflict);
+        Assert.Equal("file", read.Field);
     }
+
+    /// <summary>
+    /// A local list reads its file in the config folder's blocklists folder again at each refresh, so an edit to the
+    /// file applies at the next one. A file that isn't there fails the refresh and keeps what the list had.
+    /// </summary>
+    [Fact]
+    public async Task ALocalList_ReadsItsFileAgain_AtEachRefresh()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        string folder = System.IO.Path.Combine(rig.FolderPath, ListSource.LocalFolder);
+        string path = System.IO.Path.Combine(folder, "mine.txt");
+        System.IO.Directory.CreateDirectory(folder);
+        await System.IO.File.WriteAllTextAsync(path, "ads.example\n", Rig.Token);
+
+        BlockingListView list = await rig.Manager.AddListAsync(File("mine.txt"), null, BlockingAction.Block);
+        Assert.Equal("mine.txt", list.Name);
+        await rig.Manager.IdleAsync();
+        Assert.True(rig.Manager.Decide("ads.example", Stranger).Blocked);
+
+        await System.IO.File.WriteAllTextAsync(path, "tracker.example\n", Rig.Token);
+        Assert.Null(await rig.Manager.RefreshListAsync(list.Id, Rig.Token));
+        Assert.False(rig.Manager.Decide("ads.example", Stranger).Blocked);
+        Assert.True(rig.Manager.Decide("tracker.example", Stranger).Blocked);
+
+        System.IO.File.Delete(path);
+        Assert.Equal(
+            "There is no file 'mine.txt' in the blocklists folder.",
+            await rig.Manager.RefreshListAsync(list.Id, Rig.Token)
+        );
+        Assert.True(rig.Manager.Decide("tracker.example", Stranger).Blocked);
+    }
+
+    private static ListSource Url(string url) =>
+        ListSource.FromUrl(url) ?? throw new ArgumentException("Not an http or https address.", nameof(url));
+
+    private static ListSource File(string name) =>
+        ListSource.FromFileName(name) ?? throw new ArgumentException("Not a file name.", nameof(name));
 
     /// <summary>
     /// A device in a group gets that group's lists and rules. Deleting the group puts it back in Everyone and takes
@@ -137,8 +173,8 @@ public sealed class BlockingManagerTests
         await using Rig rig = await Rig.OpenAsync();
         rig.Web[Ads] = "ads.example\n";
         rig.Web[Kids] = "games.example\n";
-        BlockingListView ads = await rig.Manager.AddListAsync(Ads, null, BlockingAction.Block);
-        BlockingListView kidsList = await rig.Manager.AddListAsync(Kids, null, BlockingAction.Block);
+        BlockingListView ads = await rig.Manager.AddListAsync(Url(Ads), null, BlockingAction.Block);
+        BlockingListView kidsList = await rig.Manager.AddListAsync(Url(Kids), null, BlockingAction.Block);
         await rig.Manager.IdleAsync();
         await rig.Manager.RefreshAllAsync(Rig.Token);
 
@@ -325,7 +361,7 @@ public sealed class BlockingManagerTests
         DateTime start = DateTime.Parse(startText, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
         await using Rig rig = await Rig.OpenAsync(new ManualTime(start, TestZones.Eastern));
         rig.Web[Ads] = "tracker.example\n";
-        BlockingListView list = await rig.Manager.AddListAsync(Ads, "Ads", BlockingAction.Block);
+        BlockingListView list = await rig.Manager.AddListAsync(Url(Ads), "Ads", BlockingAction.Block);
         await rig.Manager.IdleAsync();
         Assert.Null(await rig.Manager.RefreshListAsync(list.Id, Rig.Token));
         await rig.Manager.AddRuleAsync(BlockingAction.Block, BlockingRuleKind.Domain, "ads.example", null, null, null);
@@ -369,6 +405,8 @@ public sealed class BlockingManagerTests
 
         public BlockingManager Manager => _manager ?? throw new InvalidOperationException("The rig isn't open.");
 
+        public string FolderPath => _folder.Path;
+
         /// <param name="time">Blocking's clock; now, in the host's zone, when null.</param>
         public static async Task<Rig> OpenAsync(ManualTime? time = null)
         {
@@ -393,7 +431,7 @@ public sealed class BlockingManagerTests
             DataStore data = _data ?? throw new InvalidOperationException("The rig isn't open.");
             _manager = await BlockingManager.OpenAsync(
                 data.Porter,
-                null,
+                _folder.Path,
                 [],
                 _log,
                 () => new FakeWeb(Web),

@@ -39,7 +39,7 @@ internal sealed record BlockingGroupView(
 internal sealed record BlockingListView(
     long Id,
     string Name,
-    string Url,
+    ListSource Source,
     BlockingAction Action,
     BlockListFormat Format,
     bool Enabled,
@@ -101,6 +101,7 @@ internal sealed class BlockingManager : IAsyncDisposable
     private static readonly TimeSpan ScheduleInterval = TimeSpan.FromMinutes(15);
 
     private readonly Database _database;
+    private readonly string _configFolder;
     private readonly LogManager _log;
     private readonly BlockListHttpHandlerFactory _createHandler;
     private readonly DeviceOfAddress _deviceOf;
@@ -130,6 +131,7 @@ internal sealed class BlockingManager : IAsyncDisposable
 
     private BlockingManager(
         Database database,
+        string configFolder,
         LogManager log,
         BlockListHttpHandlerFactory createHandler,
         DeviceOfAddress deviceOf,
@@ -137,6 +139,7 @@ internal sealed class BlockingManager : IAsyncDisposable
     )
     {
         _database = database;
+        _configFolder = configFolder;
         _log = log;
         _createHandler = createHandler;
         _deviceOf = deviceOf;
@@ -152,15 +155,18 @@ internal sealed class BlockingManager : IAsyncDisposable
 
     /// <summary>Loads blocking from porter.db and reads each list's stored download.</summary>
     /// <param name="configFolder">
-    /// Where upstream's blocking files are, read once when porter.db doesn't hold blocking yet. Null imports nothing.
+    /// Where upstream's blocking files are, read once when porter.db doesn't hold blocking yet, and whose
+    /// <see cref="ListSource.LocalFolder"/> local lists are read from.
     /// </param>
     /// <param name="firstStartListUrls">
     /// Lists for Everyone from DNS_SERVER_BLOCK_LIST_URLS on a first start, added by the same one-time import.
     /// </param>
-    /// <exception cref="InvalidDataException">One of upstream's files can't be read. Nothing was imported.</exception>
+    /// <exception cref="InvalidDataException">
+    /// One of upstream's files can't be read, and nothing was imported, or a stored list's source is damaged.
+    /// </exception>
     public static async Task<BlockingManager> OpenAsync(
         Database database,
-        string? configFolder,
+        string configFolder,
         IReadOnlyList<string> firstStartListUrls,
         LogManager log,
         BlockListHttpHandlerFactory createHandler,
@@ -169,8 +175,8 @@ internal sealed class BlockingManager : IAsyncDisposable
         CancellationToken cancellationToken
     )
     {
-        BlockingManager manager = new(database, log, createHandler, deviceOf, time);
-        await manager.ImportAsync(configFolder, firstStartListUrls, cancellationToken);
+        BlockingManager manager = new(database, configFolder, log, createHandler, deviceOf, time);
+        await manager.ImportAsync(firstStartListUrls, cancellationToken);
         await manager.LoadAsync(cancellationToken);
         return manager;
     }
@@ -454,27 +460,40 @@ internal sealed class BlockingManager : IAsyncDisposable
     /// <summary>
     /// Adds a list in Everyone and starts its first download in the background.
     /// </summary>
-    /// <param name="name">Null takes the name the list gives itself, or its host until the download says.</param>
-    /// <exception cref="BlockingChangeException">The URL isn't http or https, or a list already has it.</exception>
-    public async Task<BlockingListView> AddListAsync(string url, string? name, BlockingAction action)
+    /// <param name="name">
+    /// Null takes the name the list gives itself, or until it is read, its host or file name.
+    /// </param>
+    /// <exception cref="BlockingChangeException">A list already has this source.</exception>
+    public async Task<BlockingListView> AddListAsync(ListSource source, string? name, BlockingAction action)
     {
         BlockingListView added = await ChangeAsync(
             async connection =>
             {
-                Uri address = ListUrl(url, except: null);
+                CheckUnused(source, except: null);
                 bool named = !string.IsNullOrWhiteSpace(name);
-                string listName = named ? CheckText("name", name, MaxNameLength) ?? address.Host : address.Host;
+                string listName = (named ? CheckText("name", name, MaxNameLength) : null) ?? source.DefaultName;
 
                 CancellationToken none = CancellationToken.None;
                 await using SqliteTransaction transaction = connection.BeginTransaction();
                 long id = await BlockingCommands
-                    .InsertBlockingListAsync(connection, listName, address.AbsoluteUri, (long)action, true, none)
+                    .InsertBlockingListAsync(connection, listName, source.Value, source.Local, (long)action, true, none)
                     .SingleAsync(none);
                 await BlockingCommands.InsertBlockingGroupListAsync(connection, EveryoneGroupId, id, none)
                     .ExecuteAsync(none);
                 await transaction.CommitAsync(none);
 
-                BlockingListRow row = new(id, listName, address.AbsoluteUri, (long)action, true, 0, 0, null, null);
+                BlockingListRow row = new(
+                    id,
+                    listName,
+                    source.Value,
+                    source.Local,
+                    (long)action,
+                    true,
+                    0,
+                    0,
+                    null,
+                    null
+                );
                 lock (_stateLock)
                 {
                     _lists[id] = new ListState(row, null, NameFromList: !named);
@@ -492,11 +511,12 @@ internal sealed class BlockingManager : IAsyncDisposable
     }
 
     /// <summary>
-    /// Renames a list, turns it on or off, or moves it to a new URL, which drops its download and starts another.
-    /// Null leaves a part as it is.
+    /// Renames a list, turns it on or off, or moves it to a new source, which drops its download and reads the new
+    /// one. Null leaves a part as it is.
     /// </summary>
     /// <returns>Null when no list has the ID.</returns>
-    public async Task<BlockingListView?> UpdateListAsync(long id, string? name, string? url, bool? enabled)
+    /// <exception cref="BlockingChangeException">Another list has the new source, or the name is empty.</exception>
+    public async Task<BlockingListView?> UpdateListAsync(long id, string? name, ListSource? source, bool? enabled)
     {
         bool moved = false;
         BlockingListView? updated = await ChangeAsync(
@@ -516,16 +536,24 @@ internal sealed class BlockingManager : IAsyncDisposable
                 if (enabled is bool on)
                     row = row with { Enabled = on };
 
-                if (url is not null)
+                if (source is not null)
                 {
-                    string address = ListUrl(url, except: id).AbsoluteUri;
-                    moved = address != row.Url;
-                    row = row with { Url = address };
+                    CheckUnused(source, except: id);
+                    moved = (source.Value != row.Source) || (source.Local != row.Local);
+                    row = row with { Source = source.Value, Local = source.Local };
                 }
 
                 await using SqliteTransaction transaction = connection.BeginTransaction();
                 await BlockingCommands
-                    .UpdateBlockingListAsync(connection, id, row.Name, row.Url, row.Enabled, CancellationToken.None)
+                    .UpdateBlockingListAsync(
+                        connection,
+                        id,
+                        row.Name,
+                        row.Source,
+                        row.Local,
+                        row.Enabled,
+                        CancellationToken.None
+                    )
                     .ExecuteAsync(CancellationToken.None);
 
                 ParsedBlockList? content = list.Content;
@@ -591,8 +619,10 @@ internal sealed class BlockingManager : IAsyncDisposable
             return _lists.ContainsKey(id);
     }
 
-    /// <summary>Downloads one list now and reads it. A failure keeps the download the list had.</summary>
-    /// <returns>Why the download failed, or null when it worked or the list is gone.</returns>
+    /// <summary>
+    /// Downloads one list now, or reads its file again, and parses it. A failure keeps the copy the list had.
+    /// </summary>
+    /// <returns>Why it failed, or null when it worked or the list is gone.</returns>
     public async Task<string?> RefreshListAsync(long id, CancellationToken cancellationToken)
     {
         ListState? list;
@@ -602,21 +632,22 @@ internal sealed class BlockingManager : IAsyncDisposable
         if (list is null)
             return null;
 
-        string url = list.Row.Url;
+        ListSource source = ListSource.FromStored(list.Row.Source, list.Row.Local);
         byte[]? bytes = null;
         ParsedBlockList? parsed = null;
         string? error;
         try
         {
-            (bytes, error) = await FetchAsync(new Uri(url), cancellationToken);
+            (bytes, error) = await ReadSourceAsync(source, cancellationToken);
             if (bytes is not null)
             {
                 parsed = Parse(bytes);
                 if (parsed.EntryCount == 0)
-                    error = "The download holds no domain or pattern this server can read.";
+                    error = "The list holds no domain or pattern this server can read.";
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException)
+        catch (Exception ex)
+            when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
             error = ex.Message;
         }
@@ -632,8 +663,8 @@ internal sealed class BlockingManager : IAsyncDisposable
                 lock (_stateLock)
                     _lists.TryGetValue(id, out current);
 
-                // Gone, or moved to another URL while this download ran.
-                if ((current is null) || (current.Row.Url != url))
+                // Gone, or moved to another source while this read ran.
+                if ((current is null) || (current.Row.Source != source.Value) || (current.Row.Local != source.Local))
                     return false;
 
                 BlockingListRow row = current.Row;
@@ -683,7 +714,7 @@ internal sealed class BlockingManager : IAsyncDisposable
         if (view is not null)
         {
             if (error is not null)
-                _log.Write("Blocking could not update the list '" + view.Name + "' from " + url + ": " + error);
+                _log.Write("Blocking could not update the list '" + view.Name + "' from " + source.Value + ": " + error);
 
             ListRefreshed?.Invoke(view, error);
         }
@@ -991,7 +1022,7 @@ internal sealed class BlockingManager : IAsyncDisposable
         new(
             list.Row.Id,
             list.Row.Name,
-            list.Row.Url,
+            ListSource.FromStored(list.Row.Source, list.Row.Local),
             (BlockingAction)list.Row.Action,
             (BlockListFormat)list.Row.Format,
             list.Row.Enabled,
@@ -1039,23 +1070,17 @@ internal sealed class BlockingManager : IAsyncDisposable
         }
     }
 
-    private Uri ListUrl(string url, long? except)
+    private void CheckUnused(ListSource source, long? except)
     {
-        if (
-            !Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out Uri? address)
-            || ((address.Scheme != Uri.UriSchemeHttp) && (address.Scheme != Uri.UriSchemeHttps))
-        )
-        {
-            throw new BlockingChangeException("url", "Give the list's address, starting with http:// or https://.");
-        }
-
         lock (_stateLock)
         {
-            if (_lists.Values.Any(l => (l.Row.Id != except) && (l.Row.Url == address.AbsoluteUri)))
-                throw new BlockingChangeException("url", "Another list has this address.", conflict: true);
+            if (_lists.Values.Any(l => (l.Row.Id != except) && (l.Row.Source == source.Value)))
+            {
+                throw source.Local
+                    ? new BlockingChangeException("file", "Another list reads this file.", conflict: true)
+                    : new BlockingChangeException("url", "Another list has this address.", conflict: true);
+            }
         }
-
-        return address;
     }
 
     /// <summary>A rule as porter.db keeps it, with its value read and its scope checked.</summary>
@@ -1198,16 +1223,11 @@ internal sealed class BlockingManager : IAsyncDisposable
     /// groups that used it, its groups, and their rules, with any first-start lists added to Everyone. The lists
     /// download once the loop starts.
     /// </summary>
-    private Task ImportAsync(
-        string? configFolder,
-        IReadOnlyList<string> firstStartListUrls,
-        CancellationToken cancellationToken
-    ) =>
-        _database.RunAsync((c, ct) => ImportAsync(c, configFolder, firstStartListUrls, ct), cancellationToken);
+    private Task ImportAsync(IReadOnlyList<string> firstStartListUrls, CancellationToken cancellationToken) =>
+        _database.RunAsync((c, ct) => ImportAsync(c, firstStartListUrls, ct), cancellationToken);
 
     private async Task ImportAsync(
         SqliteConnection connection,
-        string? configFolder,
         IReadOnlyList<string> firstStartListUrls,
         CancellationToken cancellationToken
     )
@@ -1218,9 +1238,7 @@ internal sealed class BlockingManager : IAsyncDisposable
         if ((await BlockingCommands.SelectBlockingImportAsync(c, ct).ToListAsync(ct)).Count > 0)
             return;
 
-        ImportedBlocking imported = configFolder is null
-            ? new ImportedBlocking([], [new ImportedGroup(null, [], [])], null, [], [])
-            : BlockingImport.Read(configFolder);
+        ImportedBlocking imported = BlockingImport.Read(_configFolder);
 
         List<string> sources = [.. imported.Files];
         if (firstStartListUrls.Count > 0)
@@ -1231,11 +1249,11 @@ internal sealed class BlockingManager : IAsyncDisposable
 
         await using SqliteTransaction transaction = connection.BeginTransaction();
 
-        Dictionary<string, long> listIds = new(StringComparer.Ordinal);
-        foreach ((string url, BlockingAction action) in imported.Lists)
+        Dictionary<ListSource, long> listIds = [];
+        foreach ((ListSource source, BlockingAction action) in imported.Lists)
         {
-            string name = new Uri(url).Host;
-            listIds[url] = await BlockingCommands.InsertBlockingListAsync(c, name, url, (long)action, true, ct)
+            listIds[source] = await BlockingCommands
+                .InsertBlockingListAsync(c, source.DefaultName, source.Value, source.Local, (long)action, true, ct)
                 .SingleAsync(ct);
         }
 
@@ -1255,8 +1273,8 @@ internal sealed class BlockingManager : IAsyncDisposable
                 }
             }
 
-            foreach (string url in group.ListUrls)
-                await BlockingCommands.InsertBlockingGroupListAsync(c, groupId, listIds[url], ct).ExecuteAsync(ct);
+            foreach (ListSource source in group.Lists)
+                await BlockingCommands.InsertBlockingGroupListAsync(c, groupId, listIds[source], ct).ExecuteAsync(ct);
 
             // A rule of Everyone's is for everyone, with no group named.
             long? scope = group.Name is null ? null : groupId;
@@ -1364,7 +1382,11 @@ internal sealed class BlockingManager : IAsyncDisposable
             }
 
             foreach (BlockingListRow list in lists)
+            {
+                // Fails the start on a damaged source, rather than the first time something shows the list.
+                _ = ListSource.FromStored(list.Source, list.Local);
                 _lists[list.Id] = new ListState(list, parsed.GetValueOrDefault(list.Id), NameFromList: false);
+            }
 
             foreach (BlockingRuleRow rule in rules)
                 _rules[rule.Id] = rule;
@@ -1457,18 +1479,56 @@ internal sealed class BlockingManager : IAsyncDisposable
         if (!response.IsSuccessStatusCode)
             return (null, "The server answered " + (int)response.StatusCode + " " + response.ReasonPhrase + ".");
 
-        string tooLarge = "The list is larger than " + (MaxListBytes / (1024 * 1024)) + " MiB.";
         if (response.Content.Headers.ContentLength > MaxListBytes)
-            return (null, tooLarge);
+            return (null, TooLarge);
 
         await using Stream body = await response.Content.ReadAsStreamAsync(cancellationToken);
+        return await ReadAllAsync(body, cancellationToken);
+    }
+
+    /// <returns>The list's bytes, or why there are none.</returns>
+    private Task<(byte[]? Bytes, string? Error)> ReadSourceAsync(
+        ListSource source,
+        CancellationToken cancellationToken
+    ) =>
+        source.Local ? ReadFileAsync(source, cancellationToken) : FetchAsync(new Uri(source.Value), cancellationToken);
+
+    /// <returns>The file's bytes, or why there are none.</returns>
+    private async Task<(byte[]? Bytes, string? Error)> ReadFileAsync(
+        ListSource source,
+        CancellationToken cancellationToken
+    )
+    {
+        string path = source.PathIn(_configFolder);
+        if (!File.Exists(path))
+            return (null, "There is no file '" + source.Value + "' in the " + ListSource.LocalFolder + " folder.");
+
+        await using FileStream file = new(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 0,
+            FileOptions.Asynchronous | FileOptions.SequentialScan
+        );
+        return await ReadAllAsync(file, cancellationToken);
+    }
+
+    private static string TooLarge => "The list is larger than " + (MaxListBytes / (1024 * 1024)) + " MiB.";
+
+    /// <returns>Everything the stream holds, or why it was refused.</returns>
+    private static async Task<(byte[]? Bytes, string? Error)> ReadAllAsync(
+        Stream body,
+        CancellationToken cancellationToken
+    )
+    {
         using MemoryStream copy = new();
         byte[] buffer = new byte[81920];
         int read;
         while ((read = await body.ReadAsync(buffer, cancellationToken)) > 0)
         {
             if (copy.Length + read > MaxListBytes)
-                return (null, tooLarge);
+                return (null, TooLarge);
 
             await copy.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
         }

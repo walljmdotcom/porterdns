@@ -368,9 +368,9 @@ Domain rule values match the name and every subdomain; `*.example.com` matches s
 
 | Method | Path | Purpose and notable fields | Phase | Engine |
 |---|---|---|---|---|
-| GET | `/blocking/lists` | `id, name, url, action (block, allow), format (adblock, hosts, domains, regex), enabled, entryCount, hitsToday, lastUpdatedAt, lastError`. | 6 | new |
-| POST | `/blocking/lists` | `{ url, name, action }`. `name: null` reads it from the list header. 201 at once; the download runs in the background and ends with a `notice`. New lists join Everyone. | 6 | new |
-| PATCH | `/blocking/lists/{id}` | `{ name, url, enabled }`. A new `url` drops the cached download. | 6 | new |
+| GET | `/blocking/lists` | `id, name, url, file, action (block, allow), format (adblock, hosts, domains, regex), enabled, entryCount, hitsToday, lastUpdatedAt, lastError`. One of `url` and `file` is set: an http or https address, or the name of a file in the config folder's `blocklists/`, read again at each update. | 6 | new |
+| POST | `/blocking/lists` | `{ url or file, name, action }`. `file` is a file name alone: a path, a separator, or a file URL is 422 `validation-failed`, so a list can't read a file anywhere else. `name: null` reads it from the list header. 201 at once; the download or read runs in the background and ends with a `notice`. New lists join Everyone. | 6 | new |
+| PATCH | `/blocking/lists/{id}` | `{ name, url or file, enabled }`. A new `url` or `file` drops the cached copy. | 6 | new |
 | DELETE | `/blocking/lists/{id}` | Removes it from every group and deletes its cached download. | 6 | new |
 | POST | `/blocking/lists/{id}/update` | Download now. 202, then a `notice`. | 6 | new |
 | POST | `/blocking/lists/update` | Download every enabled list now. 202, then a `notice`. | 6 | new |

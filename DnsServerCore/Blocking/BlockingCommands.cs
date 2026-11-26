@@ -15,11 +15,13 @@ internal sealed record BlockingGroupListRow(long GroupId, long ListId);
 
 /// <param name="Action">A <see cref="BlockingAction"/>.</param>
 /// <param name="Format">A <see cref="BlockListFormat"/>, of the last good download.</param>
+/// <param name="Source">The address, or with <paramref name="Local"/> the file name: see <see cref="ListSource"/>.</param>
 /// <param name="LastError">Why the latest download failed, or null.</param>
 internal sealed record BlockingListRow(
     long Id,
     string Name,
-    string Url,
+    string Source,
+    bool Local,
     long Action,
     bool Enabled,
     long Format,
@@ -155,7 +157,8 @@ internal static partial class BlockingCommands
     public static partial IAsyncEnumerable<long> InsertBlockingListAsync(
         SqliteConnection connection,
         string name,
-        string url,
+        string source,
+        bool local,
         long action,
         bool enabled,
         CancellationToken cancellationToken
@@ -166,7 +169,8 @@ internal static partial class BlockingCommands
         SqliteConnection connection,
         long id,
         string name,
-        string url,
+        string source,
+        bool local,
         bool enabled,
         CancellationToken cancellationToken
     );

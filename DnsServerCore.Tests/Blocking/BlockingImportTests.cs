@@ -48,20 +48,20 @@ public sealed class BlockingImportTests
             Assert.Equal(12, first.UpdateIntervalHours);
 
             BlockingListView[] lists = [.. first.Lists()];
-            Assert.Contains(lists, static l => (l.Url == Home + "hosts.txt") && (l.Action == BlockingAction.Block));
-            Assert.Contains(lists, static l => (l.Url == Home + "plain.txt") && (l.Action == BlockingAction.Block));
-            Assert.Contains(lists, static l => (l.Url == Home + "allow.txt") && (l.Action == BlockingAction.Allow));
-            Assert.Contains(lists, static l => l.Url == Home + "adblock.txt");
-            Assert.Contains(lists, static l => l.Url == Home + "regex-block.txt");
+            Assert.Contains(lists, static l => (l.Source.Value == Home + "hosts.txt") && (l.Action == BlockingAction.Block));
+            Assert.Contains(lists, static l => (l.Source.Value == Home + "plain.txt") && (l.Action == BlockingAction.Block));
+            Assert.Contains(lists, static l => (l.Source.Value == Home + "allow.txt") && (l.Action == BlockingAction.Allow));
+            Assert.Contains(lists, static l => l.Source.Value == Home + "adblock.txt");
+            Assert.Contains(lists, static l => l.Source.Value == Home + "regex-block.txt");
             Assert.All(lists, static l => Assert.True(l.Enabled));
-            Assert.Equal(lists.Length, lists.Select(static l => l.Url).Distinct().Count());
+            Assert.Equal(lists.Length, lists.Select(static l => l.Source.Value).Distinct().Count());
 
             // "home" was the app's group for 0.0.0.0/0, so it is Everyone here, beside the built-in lists.
             BlockingGroupView[] groups = [.. first.Groups()];
             Assert.DoesNotContain(groups, static g => g.Name == "home");
             BlockingGroupView everyone = groups.Single(static g => g.BuiltIn);
-            long hosts = lists.Single(static l => l.Url == Home + "hosts.txt").Id;
-            long plain = lists.Single(static l => l.Url == Home + "plain.txt").Id;
+            long hosts = lists.Single(static l => l.Source.Value == Home + "hosts.txt").Id;
+            long plain = lists.Single(static l => l.Source.Value == Home + "plain.txt").Id;
             Assert.Contains(hosts, everyone.ListIds);
             Assert.Contains(plain, everyone.ListIds);
             Assert.Contains(groups, static g => g.Name == "kids");
@@ -147,8 +147,8 @@ public sealed class BlockingImportTests
 
         await using (BlockingManager first = await OpenAsync(folder, urls))
         {
-            BlockingListView[] lists = [.. first.Lists().OrderBy(static l => l.Url, StringComparer.Ordinal)];
-            Assert.Equal([Home + "allow.txt", Home + "hosts.txt"], lists.Select(static l => l.Url));
+            BlockingListView[] lists = [.. first.Lists().OrderBy(static l => l.Source.Value, StringComparer.Ordinal)];
+            Assert.Equal([Home + "allow.txt", Home + "hosts.txt"], lists.Select(static l => l.Source.Value));
             Assert.Equal([BlockingAction.Allow, BlockingAction.Block], lists.Select(static l => l.Action));
 
             BlockingGroupView everyone = Assert.Single(first.Groups());
@@ -156,7 +156,68 @@ public sealed class BlockingImportTests
         }
 
         await using BlockingManager second = await OpenAsync(folder, [Home + "plain.txt"]);
-        Assert.DoesNotContain(second.Lists(), static l => l.Url == Home + "plain.txt");
+        Assert.DoesNotContain(second.Lists(), static l => l.Source.Value == Home + "plain.txt");
+    }
+
+    /// <summary>
+    /// Production's lists are files in its config folder's blocklists folder, named by file URL. Each becomes a list
+    /// that reads that file by name from this config folder's blocklists folder, wherever the folder now is, keeping
+    /// whether it blocks or allows. A file URL anywhere else is left behind.
+    /// </summary>
+    [Fact]
+    public async Task FileUrlsIntoABlocklistsFolder_ImportAsLocalLists_AndOthersAreLeftBehind()
+    {
+        using ConfigFolder folder = new();
+        Directory.CreateDirectory(folder.PathOf("apps/Advanced Blocking"));
+        await File.WriteAllTextAsync(
+            folder.PathOf("apps/Advanced Blocking/dnsApp.config"),
+            """
+            {
+              "enableBlocking": true,
+              "blockListUrlUpdateIntervalHours": 24,
+              "networkGroupMap": { "0.0.0.0/0": "home", "[::]/0": "home" },
+              "groups": [
+                {
+                  "name": "home",
+                  "enableBlocking": true,
+                  "allowListUrls": [ "file:///etc/dns/blocklists/allowlist.txt" ],
+                  "blockListUrls": [
+                    "file:///etc/dns/blocklists/blocklist.txt",
+                    "file:///etc/hosts",
+                    "file:///etc/dns/blocklists/../porter.db",
+                    "file:///etc/dns/blocklists/..%2Fporter.db",
+                    "file:///etc/dns/other/blocklist.txt"
+                  ]
+                }
+              ]
+            }
+            """,
+            TestContext.Current.CancellationToken
+        );
+        Directory.CreateDirectory(folder.PathOf(ListSource.LocalFolder));
+        await File.WriteAllTextAsync(
+            folder.PathOf(ListSource.LocalFolder + "/blocklist.txt"),
+            "ads.example\nok.ads.example\n",
+            TestContext.Current.CancellationToken
+        );
+        await File.WriteAllTextAsync(
+            folder.PathOf(ListSource.LocalFolder + "/allowlist.txt"),
+            "ok.ads.example\n",
+            TestContext.Current.CancellationToken
+        );
+
+        await using BlockingManager manager = await OpenAsync(folder);
+        await manager.RefreshAllAsync(TestContext.Current.CancellationToken);
+
+        string[] lists =
+        [
+            .. manager.Lists()
+                .Select(static l => l.Source.Local + " " + l.Source.Value + " " + l.Action + " " + l.LastError)
+                .Order(StringComparer.Ordinal),
+        ];
+        Assert.Equal(["True allowlist.txt Allow ", "True blocklist.txt Block "], lists);
+        Assert.True(manager.Decide("ads.example", System.Net.IPAddress.Loopback).Blocked);
+        Assert.False(manager.Decide("ok.ads.example", System.Net.IPAddress.Loopback).Blocked);
     }
 
     private static async Task<BlockingManager> OpenAsync(ConfigFolder folder, string[]? firstStartListUrls = null)

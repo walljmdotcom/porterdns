@@ -231,7 +231,7 @@ public sealed class CoreBlockingEndToEndTests
             DataStore data = await DataStore.OpenAsync(harness.Folder.Path, TestContext.Current.CancellationToken);
             BlockingManager blocking = await BlockingManager.OpenAsync(
                 data.Porter,
-                null,
+                harness.Folder.Path,
                 [],
                 harness.Server.LogManager,
                 static () => new FakeWeb(new ConcurrentDictionary<string, string>()),
