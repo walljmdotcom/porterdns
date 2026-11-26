@@ -276,6 +276,9 @@ namespace DnsServerCore.Dns
 
         volatile ServiceState _state = ServiceState.Stopped;
 
+        // Cancelled when the server stops, which closes every connection it accepted while running.
+        CancellationTokenSource _running = new CancellationTokenSource();
+
         #endregion
 
         #region constructor
@@ -343,6 +346,7 @@ namespace DnsServerCore.Dns
                 return;
 
             await StopAsync();
+            _running.Dispose();
 
             StopTlsCertificateUpdateTimer();
 
@@ -1817,6 +1821,7 @@ namespace DnsServerCore.Dns
         private async Task AcceptConnectionAsync(Socket tcpListener, DnsTransportProtocol protocol)
         {
             IPEndPoint localEP = tcpListener.LocalEndPoint as IPEndPoint;
+            CancellationToken stopping = _running.Token;
 
             try
             {
@@ -1828,7 +1833,7 @@ namespace DnsServerCore.Dns
                 {
                     Socket socket = await tcpListener.AcceptAsync();
 
-                    _ = ProcessConnectionAsync(socket, protocol);
+                    _ = ProcessConnectionAsync(socket, protocol, stopping);
                 }
             }
             catch (SocketException ex)
@@ -1851,9 +1856,10 @@ namespace DnsServerCore.Dns
             }
         }
 
-        private async Task ProcessConnectionAsync(Socket socket, DnsTransportProtocol protocol)
+        private async Task ProcessConnectionAsync(Socket socket, DnsTransportProtocol protocol, CancellationToken stopping)
         {
             IPEndPoint remoteEP = null;
+            using CancellationTokenRegistration closeOnStop = stopping.Register(static state => ((Socket)state).Dispose(), socket);
 
             try
             {
@@ -1876,7 +1882,7 @@ namespace DnsServerCore.Dns
                                 serverName = clientHelloInfo.ServerName;
                                 return ValueTask.FromResult(_dotSslServerAuthenticationOptions);
                             }, null, cancellationToken1);
-                        }, _tcpReceiveTimeout);
+                        }, _tcpReceiveTimeout, stopping);
 
                         NameServerAddress dnsEP;
 
@@ -1898,7 +1904,7 @@ namespace DnsServerCore.Dns
                         ProxyProtocolStream proxyStream = await TechnitiumLibrary.TaskExtensions.TimeoutAsync(delegate (CancellationToken cancellationToken1)
                         {
                             return ProxyProtocolStream.CreateAsServerAsync(new NetworkStream(socket), cancellationToken1);
-                        }, _tcpReceiveTimeout);
+                        }, _tcpReceiveTimeout, stopping);
 
                         if (!proxyStream.IsLocal)
                             remoteEP = new IPEndPoint(proxyStream.SourceAddress, proxyStream.SourcePort);
@@ -1921,6 +1927,10 @@ namespace DnsServerCore.Dns
             catch (IOException)
             {
                 //ignore IO exceptions
+            }
+            catch (Exception) when (stopping.IsCancellationRequested)
+            {
+                //the server stopped and closed the connection
             }
             catch (Exception ex)
             {
@@ -2063,6 +2073,8 @@ namespace DnsServerCore.Dns
 
         private async Task AcceptQuicConnectionAsync(QuicListener quicListener)
         {
+            CancellationToken stopping = _running.Token;
+
             try
             {
                 while (true)
@@ -2071,7 +2083,7 @@ namespace DnsServerCore.Dns
                     {
                         QuicConnection quicConnection = await quicListener.AcceptConnectionAsync();
 
-                        _ = ProcessQuicConnectionAsync(quicConnection);
+                        _ = ProcessQuicConnectionAsync(quicConnection, stopping);
                     }
                     catch (AuthenticationException)
                     {
@@ -2107,7 +2119,7 @@ namespace DnsServerCore.Dns
             }
         }
 
-        private async Task ProcessQuicConnectionAsync(QuicConnection quicConnection)
+        private async Task ProcessQuicConnectionAsync(QuicConnection quicConnection, CancellationToken stopping)
         {
             try
             {
@@ -2126,7 +2138,7 @@ namespace DnsServerCore.Dns
                         break;
                     }
 
-                    QuicStream quicStream = await quicConnection.AcceptInboundStreamAsync();
+                    QuicStream quicStream = await quicConnection.AcceptInboundStreamAsync(stopping);
 
                     _ = ProcessQuicStreamRequestAsync(quicStream, quicConnection.RemoteEndPoint, dnsEP);
                 }
@@ -5839,6 +5851,12 @@ namespace DnsServerCore.Dns
 
             _state = ServiceState.Starting;
 
+            if (_running.IsCancellationRequested)
+            {
+                _running.Dispose();
+                _running = new CancellationTokenSource();
+            }
+
             //bind on all local end points
             foreach (IPEndPoint localEP in _localEndPoints)
             {
@@ -6225,6 +6243,9 @@ namespace DnsServerCore.Dns
             _tcpProxyListeners.Clear();
             _tlsListeners.Clear();
             _quicListeners.Clear();
+
+            // A connection accepted before the stop would otherwise answer from the stopped server until it idled out.
+            await _running.CancelAsync();
 
             await StopDoHAsync();
 
