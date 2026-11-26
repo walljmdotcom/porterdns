@@ -23,6 +23,11 @@
 		<PackageVersion Include="JMW.Migrations.Sqlite" Version="0.2.0" />
 	</ItemGroup>
 
+	<!-- Analyzers -->
+	<ItemGroup>
+		<PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" />
+	</ItemGroup>
+
 	<!-- Testing -->
 	<ItemGroup>
 		<PackageVersion Include="xunit.v3" Version="4.0.3" />

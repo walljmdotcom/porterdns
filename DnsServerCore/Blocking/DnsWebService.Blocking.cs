@@ -80,7 +80,7 @@ public sealed partial class DnsWebService
         }
     }
 
-    private HttpMessageHandler CreateBlockListHttpHandler() =>
+    private HttpClientNetworkHandler CreateBlockListHttpHandler() =>
         new HttpClientNetworkHandler
         {
             Proxy = _dnsServer.Proxy,

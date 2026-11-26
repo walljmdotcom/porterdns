@@ -1,0 +1,14 @@
+//
+// Local time. The server's day comes from its clock's zone (ServerDay, TimeProvider.LocalTimeZone), so a test can
+// set it. Read the time from DateTime.UtcNow or a TimeProvider and convert where a setting asks for local time.
+//
+P:System.DateTime.Now;Use DateTime.UtcNow or a TimeProvider, and ServerDay for the server's day.
+P:System.DateTime.Today;Use ServerDay.Today.
+P:System.DateTimeOffset.Now;Use DateTimeOffset.UtcNow or a TimeProvider, and ServerDay for the server's day.
+
+//
+// System.Diagnostics.{Debug,Trace}: they do nothing in a Release build, and the server writes its log through
+// LogManager.
+//
+T:System.Diagnostics.Debug;Check the condition and throw, or write to LogManager.
+T:System.Diagnostics.Trace;Write to LogManager.

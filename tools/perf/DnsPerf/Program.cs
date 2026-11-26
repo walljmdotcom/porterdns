@@ -28,7 +28,7 @@ internal static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine(Usage);
+            await Console.Error.WriteLineAsync(Usage);
             return 2;
         }
 
@@ -53,8 +53,8 @@ internal static class Program
         }
         catch (ArgumentException ex)
         {
-            Console.Error.WriteLine(ex.Message);
-            Console.Error.WriteLine(Usage);
+            await Console.Error.WriteLineAsync(ex.Message);
+            await Console.Error.WriteLineAsync(Usage);
             return 2;
         }
     }

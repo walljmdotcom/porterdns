@@ -1150,7 +1150,7 @@ namespace DnsServerCore
 
                 if (forceGenerateNew || (_selfSignedTlsCertificate is null))
                 {
-                    RSA rsa = RSA.Create(2048);
+                    using RSA rsa = RSA.Create(2048);
                     CertificateRequest req = new CertificateRequest("cn=" + _dnsServer.ServerDomain, rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
 
                     SubjectAlternativeNameBuilder san = new SubjectAlternativeNameBuilder();

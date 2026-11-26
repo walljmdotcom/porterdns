@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Net;
 using System.Text.RegularExpressions;
@@ -59,7 +60,7 @@ internal static class BlockingNames
     private static readonly char[] Whitespace = [' ', '\t'];
 
     // What a regular expression has and a domain name doesn't.
-    private static readonly char[] PatternMarks = ['\\', '^', '$', '(', '[', '|', '+', '?', '{'];
+    private static readonly SearchValues<char> PatternMarks = SearchValues.Create("\\^$([|+?{");
 
     /// <summary>
     /// Reads one line. A name is lower-cased, loses a trailing dot, and has to be a valid domain name that isn't an IP
@@ -171,5 +172,5 @@ internal static class BlockingNames
     }
 
     private static bool IsPattern(string word) =>
-        (word.IndexOfAny(PatternMarks) >= 0) && (TryCompile(word) is not null);
+        word.AsSpan().ContainsAny(PatternMarks) && (TryCompile(word) is not null);
 }

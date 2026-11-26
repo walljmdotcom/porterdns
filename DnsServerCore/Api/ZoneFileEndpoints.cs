@@ -57,7 +57,7 @@ internal sealed class ZoneFileEndpoints
     {
         AuthZoneInfo zone = ZoneAccess.Require(_host, context, name, PermissionFlag.View);
 
-        StringWriter text = new(CultureInfo.InvariantCulture);
+        using StringWriter text = new(CultureInfo.InvariantCulture);
         await ZoneFileRecords.WriteAsync(Zones, zone.Name, text);
 
         context.Response.Headers.ContentDisposition = "attachment; filename=\"" + zone.Name + ".zone\"";

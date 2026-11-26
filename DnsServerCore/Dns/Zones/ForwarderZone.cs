@@ -65,7 +65,7 @@ namespace DnsServerCore.Dns.Zones
 
         #region internal
 
-        internal virtual void InitZone()
+        internal void InitZone()
         {
             //init forwarder zone with dummy SOA record
             DnsSOARecordData soa = new DnsSOARecordData(_dnsServer.ServerDomain, "invalid", 1, 900, 300, 604800, 900);

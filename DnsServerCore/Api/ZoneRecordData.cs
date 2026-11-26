@@ -370,7 +370,7 @@ internal static class RecordDataCodec
         return (int)stream.Length - 2;
     }
 
-    private static IReadOnlyList<string?> GlueOf(DnsResourceRecord record)
+    private static List<string?> GlueOf(DnsResourceRecord record)
     {
         IReadOnlyList<DnsResourceRecord>? glue = record.GetAuthNSRecordInfo().GlueRecords;
         if (glue is null)

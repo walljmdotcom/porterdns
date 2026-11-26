@@ -70,7 +70,7 @@ public sealed partial class DhcpServer
     /// <exception cref="SqliteException">The write failed. Upkeep retries it within seconds.</exception>
     public Task SaveScopeAsync(string name) => SaveScopesAsync([name]);
 
-    private async Task SaveScopesAsync(IReadOnlyCollection<string> names)
+    private async Task SaveScopesAsync(HashSet<string> names)
     {
         if (names.Count == 0)
             return;

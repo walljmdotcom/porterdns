@@ -838,7 +838,7 @@ internal sealed class ZoneRecordEndpoints
         return null;
     }
 
-    private DnsResourceRecord SoaOf(AuthZoneInfo zone) =>
+    private static DnsResourceRecord SoaOf(AuthZoneInfo zone) =>
         zone.ApexZone.GetRecords(DnsResourceRecordType.SOA) is { Count: > 0 } soa
             ? soa[0]
             : throw new InvalidOperationException("Zone '" + zone.Name + "' has no SOA record.");

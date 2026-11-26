@@ -2,6 +2,31 @@
 
 	<PropertyGroup>
 		<RepoRoot>$(MSBuildThisFileDirectory)</RepoRoot>
+		<IsVendoredLibrary>$([System.String]::Copy('$(MSBuildProjectDirectory)').StartsWith('$(MSBuildThisFileDirectory)TechnitiumLibrary'))</IsVendoredLibrary>
 	</PropertyGroup>
+
+	<!-- The .NET analyzers, for every project but the vendored library, which stays as upstream wrote it. -->
+	<PropertyGroup Condition="'$(IsVendoredLibrary)' != 'true'">
+		<EnableNETAnalyzers>true</EnableNETAnalyzers>
+		<AnalysisLevel>latest-all</AnalysisLevel>
+		<AnalysisMode>Recommended</AnalysisMode>
+		<!--
+		  Rules that are noise here, as in Boss's other services:
+		    CA2007 - ConfigureAwait: ASP.NET Core and this server have no SynchronizationContext
+		    CA1062 - Validate non-null arguments: nullable reference types check this at compile time
+		    CA1848, CA1873 - LoggerMessage delegates and log argument cost: the server log isn't ILogger
+		    CA1819 - Properties returning arrays: legitimate for DTO and record types
+		    CA1307, CA1305 - StringComparison and IFormatProvider overloads: the server isn't localized
+		    CA1054, CA1056 - URI parameters and properties as strings: JSON-bound DTOs carry strings
+		  And one that is wrong for DNS:
+		    CA1308 - Normalize to uppercase: DNS names, hex, and the API's enum strings are lowercase by convention
+		-->
+		<NoWarn>$(NoWarn);CA2007;CA1062;CA1848;CA1873;CA1819;CA1307;CA1305;CA1054;CA1056;CA1308</NoWarn>
+	</PropertyGroup>
+
+	<ItemGroup Condition="'$(IsVendoredLibrary)' != 'true'">
+		<PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
+		<AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" />
+	</ItemGroup>
 
 </Project>

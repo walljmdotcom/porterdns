@@ -83,7 +83,7 @@ internal static class ApiText
             if (body.Length + read > maxBytes)
                 throw new ApiProblemException(ApiProblem.TooLarge());
 
-            body.Write(buffer, 0, read);
+            await body.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
         }
 
         ReadOnlySpan<byte> bytes = body.GetBuffer().AsSpan(0, (int)body.Length);

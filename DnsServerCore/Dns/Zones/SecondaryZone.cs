@@ -655,7 +655,7 @@ namespace DnsServerCore.Dns.Zones
                                 }
 
                                 hashStream.Position = 0;
-                                computedDigestSHA384 = SHA384.HashData(hashStream);
+                                computedDigestSHA384 = await SHA384.HashDataAsync(hashStream, cancellationToken);
                             }
 
                             computedDigest = computedDigestSHA384;
@@ -674,7 +674,7 @@ namespace DnsServerCore.Dns.Zones
                                 }
 
                                 hashStream.Position = 0;
-                                computedDigestSHA512 = SHA512.HashData(hashStream);
+                                computedDigestSHA512 = await SHA512.HashDataAsync(hashStream, cancellationToken);
                             }
 
                             computedDigest = computedDigestSHA512;
@@ -921,7 +921,7 @@ namespace DnsServerCore.Dns.Zones
                         break;
 
                     default:
-                        throw new NotSupportedException("Zone transfer protocol is not supported: XFR-over-" + value.ToString().ToUpper());
+                        throw new NotSupportedException("Zone transfer protocol is not supported: XFR-over-" + value.ToString().ToUpperInvariant());
                 }
             }
         }

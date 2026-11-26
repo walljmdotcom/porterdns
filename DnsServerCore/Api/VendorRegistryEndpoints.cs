@@ -8,6 +8,7 @@ using DnsServerCore.Auth;
 using DnsServerCore.Devices;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
 
 namespace DnsServerCore.Api;
@@ -81,7 +82,7 @@ internal sealed class VendorRegistryEndpoints
     }
 
     /// <summary>Starts a download, or joins the one running. A notice reports how it ended.</summary>
-    private IResult Refresh(HttpContext context)
+    private Accepted Refresh(HttpContext context)
     {
         _ = _host.VendorRegistry.RefreshAsync();
         _host.Log.Write(

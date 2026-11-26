@@ -16,6 +16,7 @@ using DnsServerCore.Devices;
 using DnsServerCore.Dns;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
 using TechnitiumLibrary.Net;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
@@ -429,7 +430,7 @@ internal sealed class BlockingEndpoints
         return TypedResults.Accepted((string?)null);
     }
 
-    private IResult UpdateAllLists()
+    private Accepted UpdateAllLists()
     {
         _ = RunLoggedAsync(() => Blocking.RefreshAllAsync(CancellationToken.None));
         return TypedResults.Accepted((string?)null);

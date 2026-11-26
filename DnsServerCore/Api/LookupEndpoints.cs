@@ -10,6 +10,7 @@ using System.Net.Http;
 using System.Net.Quic;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -622,6 +623,7 @@ internal sealed class LookupEndpoints
             _ => throw new ArgumentOutOfRangeException(nameof(protocol), protocol, "Not a lookup protocol."),
         };
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ushort RandomIdentifier() => (ushort)Random.Shared.Next(1, ushort.MaxValue + 1);
 
     private sealed record LookupQuestion(string Name, DnsResourceRecordType Type, DnsClass Class);

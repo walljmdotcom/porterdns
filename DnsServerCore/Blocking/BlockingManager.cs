@@ -1465,7 +1465,7 @@ internal sealed class BlockingManager : IAsyncDisposable
             if (copy.Length + read > MaxListBytes)
                 return (null, tooLarge);
 
-            copy.Write(buffer, 0, read);
+            await copy.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
         }
 
         return (copy.ToArray(), null);

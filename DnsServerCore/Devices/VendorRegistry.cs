@@ -469,7 +469,7 @@ internal sealed class VendorRegistry : IAsyncDisposable
             if (copy.Length + read > MaxFileBytes)
                 return null;
 
-            copy.Write(buffer, 0, read);
+            await copy.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
         }
     }
 

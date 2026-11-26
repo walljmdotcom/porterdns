@@ -90,7 +90,7 @@ public sealed partial class DnsWebService
             new NoticeEvent(succeeded ? NoticeLevel.Info : NoticeLevel.Error, message, null)
         );
 
-    private HttpMessageHandler CreateVendorHttpHandler()
+    private HttpClientNetworkHandler CreateVendorHttpHandler()
     {
         HttpClientNetworkHandler handler = new()
         {

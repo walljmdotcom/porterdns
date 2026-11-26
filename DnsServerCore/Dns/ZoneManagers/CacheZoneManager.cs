@@ -126,7 +126,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                 if (Encoding.ASCII.GetString(fS.ReadExactly(2)) != "CZ")
                     throw new InvalidDataException("CacheZoneManager format is invalid.");
 
-                BinaryReader bR = new BinaryReader(fS);
+                using BinaryReader bR = new BinaryReader(fS);
 
                 int version = bR.ReadByte();
                 switch (version)
@@ -171,7 +171,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             using (FileStream fS = new FileStream(cacheZoneFile, FileMode.Create, FileAccess.Write))
             {
-                BinaryWriter bW = new BinaryWriter(fS);
+                using BinaryWriter bW = new BinaryWriter(fS);
 
                 bW.Write(Encoding.ASCII.GetBytes("CZ")); //format
                 bW.Write((byte)1); //version

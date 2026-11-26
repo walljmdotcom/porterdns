@@ -89,8 +89,7 @@ namespace DnsServerCore.Auth
 
         public UserSession(string token, User user)
         {
-            if (token is null)
-                throw new ArgumentNullException(nameof(token));
+            ArgumentNullException.ThrowIfNull(token);
 
             if (token.Length != 64)
                 throw new ArgumentException("Token length must be 64 bytes");

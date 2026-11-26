@@ -244,7 +244,11 @@ internal sealed class LokiShipper : IAsyncDisposable
         {
             using ReadOnlyMemoryContent content = new(body.WrittenMemory);
             content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-            using HttpResponseMessage response = await _http.PostAsync(url, content, cancellationToken);
+            using HttpResponseMessage response = await _http.PostAsync(
+                new Uri(url, UriKind.RelativeOrAbsolute),
+                content,
+                cancellationToken
+            );
 
             return response.IsSuccessStatusCode
                 ? null

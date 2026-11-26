@@ -126,7 +126,7 @@ public sealed partial class DnsWebService
 
     private async Task CloseAsync(FormerWebService formerWebService)
     {
-        formerWebService.Closing.Cancel();
+        await formerWebService.Closing.CancelAsync();
 
         try
         {

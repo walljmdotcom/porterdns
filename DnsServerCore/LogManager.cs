@@ -25,6 +25,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Channels;
@@ -468,6 +469,9 @@ namespace DnsServerCore
             return Path.GetFullPath(Path.Combine(_configFolder, path));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static DateTime LocalNow() => DateTime.Now;
+
         private void StartNewLogFile()
         {
             CloseCurrentLogFile();
@@ -477,7 +481,7 @@ namespace DnsServerCore
             if (!Directory.Exists(logFolder))
                 Directory.CreateDirectory(logFolder);
 
-            DateTime logStartDateTime = _useLocalTime ? DateTime.Now : DateTime.UtcNow;
+            DateTime logStartDateTime = _useLocalTime ? LocalNow() : DateTime.UtcNow;
 
             _logFile = Path.Combine(logFolder, logStartDateTime.ToString(LOG_FILE_DATE_TIME_FORMAT, CultureInfo.InvariantCulture) + ".log");
             _logWriter = new StreamWriter(new FileStream(_logFile, FileMode.Append, FileAccess.Write, FileShare.Read));
@@ -583,7 +587,7 @@ namespace DnsServerCore
                 if ((limit > fS.Length) || (limit < 1))
                     limit = fS.Length;
 
-                OffsetStream oFS = new OffsetStream(fS, 0, limit);
+                await using OffsetStream oFS = new OffsetStream(fS, 0, limit);
                 HttpRequest request = context.Request;
                 Stream s;
 
@@ -797,12 +801,12 @@ namespace DnsServerCore
 
         public void Write(EndPoint ep, string protocol, string message)
         {
-            Write(GetIpInfo(ep) + "[" + protocol.ToUpper() + "] " + message);
+            Write(GetIpInfo(ep) + "[" + protocol.ToUpperInvariant() + "] " + message);
         }
 
         public void Write(EndPoint ep, string protocol, string message, Exception ex)
         {
-            Write(GetIpInfo(ep) + "[" + protocol.ToUpper() + "] " + message + "\r\n" + (_noStackTrace ? ex.Message : ex.ToString()));
+            Write(GetIpInfo(ep) + "[" + protocol.ToUpperInvariant() + "] " + message + "\r\n" + (_noStackTrace ? ex.Message : ex.ToString()));
         }
 
         public void Write(string message)

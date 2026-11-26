@@ -32,7 +32,7 @@ internal static class AnswerSource
         {
             null => null,
             NameServerAddress server when server.Equals(RootServers) => RootServersVia,
-            NameServerAddress server => server.OriginalAddress,
+            var server => server.OriginalAddress,
         };
 }
 

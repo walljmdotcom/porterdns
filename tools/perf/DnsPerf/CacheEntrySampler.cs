@@ -15,7 +15,7 @@ namespace DnsPerf;
 /// </summary>
 internal sealed class CacheEntrySampler : IAsyncDisposable
 {
-    private const string CachePath = "/api/v1/cache?limit=1";
+    private static readonly Uri CachePath = new("/api/v1/cache?limit=1", UriKind.Relative);
 
     private readonly HttpClient _http;
     private readonly bool _print;

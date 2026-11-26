@@ -578,7 +578,7 @@ internal sealed class ZoneDnssecEndpoints
         FieldErrors errors
     )
     {
-        RecordDataCodec.TryParseEnum(value, out DnssecAlgorithm algorithm);
+        _ = RecordDataCodec.TryParseEnum(value, out DnssecAlgorithm algorithm);
         switch (algorithm)
         {
             case DnssecAlgorithm.RSASHA256:

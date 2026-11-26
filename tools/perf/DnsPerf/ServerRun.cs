@@ -52,8 +52,8 @@ internal static class ServerRun
 
         if (!File.Exists(app))
         {
-            Console.Error.WriteLine($"{app} not found. Build it first:");
-            Console.Error.WriteLine("  dotnet build DnsServerApp/DnsServerApp.csproj -c Release");
+            await Console.Error.WriteLineAsync($"{app} not found. Build it first:");
+            await Console.Error.WriteLineAsync("  dotnet build DnsServerApp/DnsServerApp.csproj -c Release");
             return 1;
         }
 
@@ -82,14 +82,18 @@ internal static class ServerRun
             int warmed = LoadGenerator.Warm(dns, load.HotNames, load.Timeout);
             if (warmed < load.HotNames)
             {
-                Console.Error.WriteLine($"Only {warmed} of {load.HotNames} hot names were answered. Server output:");
-                Console.Error.WriteLine(server.Output);
+                await Console.Error.WriteLineAsync(
+                    $"Only {warmed} of {load.HotNames} hot names were answered. Server output:"
+                );
+                await Console.Error.WriteLineAsync(server.Output);
                 return 1;
             }
 
             if (blockList > 0 && !LoadGenerator.WaitUntilBlocked(dns, BlockedName, BlockListLoad, load.Timeout))
             {
-                Console.Error.WriteLine($"The block list did not load within {BlockListLoad.TotalSeconds:0} s.");
+                await Console.Error.WriteLineAsync(
+                    $"The block list did not load within {BlockListLoad.TotalSeconds:0} s."
+                );
                 return 1;
             }
 

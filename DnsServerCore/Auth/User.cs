@@ -132,7 +132,7 @@ namespace DnsServerCore.Auth
                             {
                                 string otpKeyUri = bR.ReadString();
                                 if (!string.IsNullOrEmpty(otpKeyUri))
-                                    _totpKeyUri = AuthenticatorKeyUri.Parse(otpKeyUri);
+                                    _totpKeyUri = AuthenticatorKeyUri.Parse(new Uri(otpKeyUri));
 
                                 _totpEnabled = bR.ReadBoolean();
                             }
@@ -177,7 +177,7 @@ namespace DnsServerCore.Auth
             _passwordHash = row.PasswordHash;
 
             if (row.TotpKeyUri is not null)
-                _totpKeyUri = AuthenticatorKeyUri.Parse(row.TotpKeyUri);
+                _totpKeyUri = AuthenticatorKeyUri.Parse(new Uri(row.TotpKeyUri));
 
             _totpEnabled = row.TotpEnabled;
             _disabled = row.Disabled;

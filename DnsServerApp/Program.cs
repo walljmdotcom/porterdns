@@ -25,10 +25,14 @@ using System.Runtime.InteropServices;
 
 namespace DnsServerApp
 {
-    class Program
+    sealed class Program
     {
         private static volatile bool s_stopping;
         private static volatile bool s_restart;
+
+        // The exit and SIGTERM handlers wait on these after Main returns, so they live as long as the process.
+        private static readonly ManualResetEvent s_waitHandle = new ManualResetEvent(false);
+        private static readonly ManualResetEvent s_exitHandle = new ManualResetEvent(false);
 
         static async Task Main(string[] args)
         {
@@ -58,8 +62,6 @@ namespace DnsServerApp
                 }
             }
 
-            ManualResetEvent waitHandle = new ManualResetEvent(false);
-            ManualResetEvent exitHandle = new ManualResetEvent(false);
             DnsWebService? service = null;
             PosixSignalRegistration? psr = null;
 
@@ -72,14 +74,14 @@ namespace DnsServerApp
                 {
                     e.Cancel = true;
                     s_stopping = true;
-                    waitHandle.Set();
+                    s_waitHandle.Set();
                 };
 
                 AppDomain.CurrentDomain.ProcessExit += delegate (object? sender, EventArgs e)
                 {
                     s_stopping = true;
-                    waitHandle.Set();
-                    exitHandle.WaitOne();
+                    s_waitHandle.Set();
+                    s_exitHandle.WaitOne();
                 };
 
                 if (Environment.OSVersion.Platform == PlatformID.Unix)
@@ -87,8 +89,8 @@ namespace DnsServerApp
                     psr = PosixSignalRegistration.Create(PosixSignal.SIGTERM, delegate (PosixSignalContext context)
                     {
                         s_stopping = true;
-                        waitHandle.Set();
-                        exitHandle.WaitOne();
+                        s_waitHandle.Set();
+                        s_exitHandle.WaitOne();
                     });
                 }
 
@@ -101,7 +103,7 @@ namespace DnsServerApp
                     service.RestartRequested += delegate ()
                     {
                         s_restart = true;
-                        waitHandle.Set();
+                        s_waitHandle.Set();
                     };
 
                     await service.StartAsync(throwIfBindFails);
@@ -115,20 +117,20 @@ namespace DnsServerApp
 
                     Console.WriteLine($"PorterDNS was started successfully.\r\nStarted on: {service.UpTimeStamp.ToLocalTime()} Local Time\r\nUsing config folder: {service.ConfigFolder}\r\n\r\nNote: Open {serviceUrl} in web browser to access the web UI.\r\n\r\nPress [CTRL + C] to stop...");
 
-                    waitHandle.WaitOne();
+                    s_waitHandle.WaitOne();
 
                     if (s_stopping || !s_restart)
                         break;
 
                     Console.WriteLine("\r\nPorterDNS is restarting to apply a restored backup...");
-                    service.Dispose();
+                    await service.DisposeAsync();
                     service = null;
 
                     // A stop signal that arrived during the dispose set the handle again, and must not be lost.
                     if (s_stopping)
                         break;
 
-                    waitHandle.Reset();
+                    s_waitHandle.Reset();
                     if (s_stopping)
                         break;
                 }
@@ -141,11 +143,13 @@ namespace DnsServerApp
             {
                 Console.WriteLine("\r\nPorterDNS is stopping...");
 
-                service?.Dispose();
+                if (service is not null)
+                    await service.DisposeAsync();
+
                 psr?.Dispose();
 
                 Console.WriteLine("PorterDNS was stopped successfully.");
-                exitHandle.Set();
+                s_exitHandle.Set();
             }
         }
     }

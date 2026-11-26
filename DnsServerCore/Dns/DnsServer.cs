@@ -5526,7 +5526,7 @@ namespace DnsServerCore.Dns
                     if (IsQpmLimitBypassed(sampleEntry.Key.ToNetworkAddress().GetLastAddress()))
                         continue; //network bypassed
 
-                    IReadOnlyDictionary<int, (int, int)> qpmPrefixLimits;
+                    Dictionary<int, (int, int)> qpmPrefixLimits;
 
                     switch (sampleEntry.Key.AddressFamily)
                     {
@@ -5574,7 +5574,7 @@ namespace DnsServerCore.Dns
                 if (IsQpmLimitBypassed(sampleEntry.Key.ToNetworkAddress().GetLastAddress()))
                     continue; //network bypassed
 
-                IReadOnlyDictionary<int, (int, int)> qpmPrefixLimits;
+                Dictionary<int, (int, int)> qpmPrefixLimits;
 
                 switch (sampleEntry.Key.AddressFamily)
                 {

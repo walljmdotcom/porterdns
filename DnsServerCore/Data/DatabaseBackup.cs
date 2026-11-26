@@ -170,7 +170,7 @@ internal static class DatabaseBackup
             }
 
             await using FileStream source = new(copy, FileMode.Open, FileAccess.Read, FileShare.Read);
-            await using Stream entry = archive.CreateEntry(DataStore.FileName(name)).Open();
+            await using Stream entry = await archive.CreateEntry(DataStore.FileName(name)).OpenAsync(cancellationToken);
             await source.CopyToAsync(entry, cancellationToken);
         }
         finally
@@ -192,7 +192,7 @@ internal static class DatabaseBackup
             ?? throw new InvalidDataException("The backup holds no " + name + ".");
 
         string path = Path.Combine(incoming, name);
-        await using (Stream source = entry.Open())
+        await using (Stream source = await entry.OpenAsync(cancellationToken))
         await using (FileStream target = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             await source.CopyToAsync(target, cancellationToken);
 

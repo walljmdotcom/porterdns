@@ -8,6 +8,12 @@
 		<IsPackable>false</IsPackable>
 		<IsTestProject>true</IsTestProject>
 		<UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+		<!--
+		  CA1707 - Underscores in names: test names are sentences joined by underscores
+		  CA1515 - Make public types internal: xUnit finds only public test classes
+		  CA1861 - Constant arrays as arguments: a test's arguments cost nothing that matters
+		-->
+		<NoWarn>$(NoWarn);CA1707;CA1515;CA1861</NoWarn>
 	</PropertyGroup>
 
 	<ItemGroup>

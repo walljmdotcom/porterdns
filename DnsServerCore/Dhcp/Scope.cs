@@ -49,8 +49,8 @@ namespace DnsServerCore.Dhcp
         IPAddress _endingAddress;
         IPAddress _subnetMask;
         ushort _leaseTimeDays = 1; //default 1 day lease
-        byte _leaseTimeHours = 0;
-        byte _leaseTimeMinutes = 0;
+        byte _leaseTimeHours;
+        byte _leaseTimeMinutes;
         ushort _offerDelayTime;
 
         readonly LogManager _log;
@@ -64,7 +64,7 @@ namespace DnsServerCore.Dhcp
         string _domainName;
         IReadOnlyCollection<string> _domainSearchList;
         bool _dnsUpdates = true;
-        bool _dnsOverwriteForDynamicLease = false;
+        bool _dnsOverwriteForDynamicLease;
         uint _dnsTtl = 900;
         IPAddress _serverAddress;
         string _serverHostName;
@@ -1286,7 +1286,7 @@ namespace DnsServerCore.Dhcp
                             if ((startIndex + length) > request.VendorClassIdentifier.Identifier.Length)
                                 continue;
 
-                            int j = entry.Key.IndexOf("==", i);
+                            int j = entry.Key.IndexOf("==", i, StringComparison.Ordinal);
                             if (j < i)
                                 continue;
 

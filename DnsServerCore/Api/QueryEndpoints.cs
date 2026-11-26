@@ -168,7 +168,7 @@ internal sealed class QueryDescriber
     public static string ProtocolName(DnsTransportProtocol protocol) =>
         JsonNamingPolicy.CamelCase.ConvertName(protocol.ToString());
 
-    private static IReadOnlyList<QueryAnswerResponse> Answer(string? json)
+    private static List<QueryAnswerResponse> Answer(string? json)
     {
         if (json is null)
             return [];
