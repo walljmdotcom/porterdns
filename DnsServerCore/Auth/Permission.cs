@@ -263,13 +263,13 @@ namespace DnsServerCore.Auth
         /// </summary>
         public void RekeyGrants()
         {
-            KeyValuePair<User, PermissionFlag>[] userPermissions = _userPermissions.ToArray();
+            KeyValuePair<User, PermissionFlag>[] userPermissions = [.. _userPermissions];
             _userPermissions.Clear();
 
             foreach (KeyValuePair<User, PermissionFlag> userPermission in userPermissions)
                 _userPermissions[userPermission.Key] = userPermission.Value;
 
-            KeyValuePair<Group, PermissionFlag>[] groupPermissions = _groupPermissions.ToArray();
+            KeyValuePair<Group, PermissionFlag>[] groupPermissions = [.. _groupPermissions];
             _groupPermissions.Clear();
 
             foreach (KeyValuePair<Group, PermissionFlag> groupPermission in groupPermissions)

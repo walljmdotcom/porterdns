@@ -204,7 +204,7 @@ namespace DnsServerCore.Dhcp
                         break; //server stopping
 
                     default:
-                        if ((_state == ServiceState.Stopping) || (_state == ServiceState.Stopped))
+                        if (_state is ServiceState.Stopping or ServiceState.Stopped)
                             return; //server stopping
 
                         _log.Write(ex);
@@ -213,7 +213,7 @@ namespace DnsServerCore.Dhcp
             }
             catch (Exception ex)
             {
-                if ((_state == ServiceState.Stopping) || (_state == ServiceState.Stopped))
+                if (_state is ServiceState.Stopping or ServiceState.Stopped)
                     return; //server stopping
 
                 _log.Write(ex);
@@ -304,7 +304,7 @@ namespace DnsServerCore.Dhcp
             }
             catch (Exception ex)
             {
-                if ((_state == ServiceState.Stopping) || (_state == ServiceState.Stopped))
+                if (_state is ServiceState.Stopping or ServiceState.Stopped)
                     return; //server stopping
 
                 _log.Write(remoteEP, ex);
@@ -388,14 +388,14 @@ namespace DnsServerCore.Dhcp
                                 {
                                     //no existing lease or offer available for client
                                     //send nak
-                                    return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, new DhcpOption[] { new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption() });
+                                    return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, [new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption()]);
                                 }
 
                                 if (!request.ClientIpAddress.Equals(leaseOffer.Address))
                                 {
                                     //client ip is incorrect
                                     //send nak
-                                    return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, new DhcpOption[] { new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption() });
+                                    return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, [new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption()]);
                                 }
                             }
                             else
@@ -407,14 +407,14 @@ namespace DnsServerCore.Dhcp
                                 {
                                     //no existing lease or offer available for client
                                     //send nak
-                                    return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, new DhcpOption[] { new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption() });
+                                    return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, [new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption()]);
                                 }
 
                                 if (!request.RequestedIpAddress.Address.Equals(leaseOffer.Address))
                                 {
                                     //the client's notion of its IP address is not correct - RFC 2131
                                     //send nak
-                                    return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, new DhcpOption[] { new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption() });
+                                    return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, [new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption()]);
                                 }
                             }
 
@@ -423,7 +423,7 @@ namespace DnsServerCore.Dhcp
                                 //client ip is excluded/reserved for dynamic allocations
                                 scope.ReleaseLease(leaseOffer);
                                 //send nak
-                                return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, new DhcpOption[] { new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption() });
+                                return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, [new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption()]);
                             }
 
                             Lease reservedLease = scope.GetReservedLease(request);
@@ -434,7 +434,7 @@ namespace DnsServerCore.Dhcp
                                     //client's reserved lease has been removed so release the current lease and send NAK to allow it to get new allocation
                                     scope.ReleaseLease(leaseOffer);
                                     //send nak
-                                    return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, new DhcpOption[] { new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption() });
+                                    return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, [new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption()]);
                                 }
                             }
                             else
@@ -444,7 +444,7 @@ namespace DnsServerCore.Dhcp
                                     //client has a new reserved lease so release the current lease and send NAK to allow it to get new allocation
                                     scope.ReleaseLease(leaseOffer);
                                     //send nak
-                                    return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, new DhcpOption[] { new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption() });
+                                    return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, [new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption()]);
                                 }
                             }
                         }
@@ -463,14 +463,14 @@ namespace DnsServerCore.Dhcp
                             {
                                 //no existing lease or offer available for client
                                 //send nak
-                                return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, new DhcpOption[] { new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption() });
+                                return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, [new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption()]);
                             }
 
                             if (!request.RequestedIpAddress.Address.Equals(leaseOffer.Address))
                             {
                                 //requested ip is incorrect
                                 //send nak
-                                return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, new DhcpOption[] { new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption() });
+                                return DhcpMessage.CreateReply(request, IPAddress.Any, IPAddress.Any, null, null, [new DhcpMessageTypeOption(DhcpMessageType.Nak), new ServerIdentifierOption(scope.InterfaceAddress), DhcpOption.CreateEndOption()]);
                             }
                         }
 
@@ -729,11 +729,11 @@ namespace DnsServerCore.Dhcp
 
             foreach (char c in hostname)
             {
-                if ((c >= 97) && (c <= 122)) //[a-z]
+                if (c is >= (char)97 and <= (char)122) //[a-z]
                     sb.Append(c);
-                else if ((c >= 65) && (c <= 90)) //[A-Z]
+                else if (c is >= (char)65 and <= (char)90) //[A-Z]
                     sb.Append(c);
-                else if ((c >= 48) && (c <= 57)) //[0-9]
+                else if (c is >= (char)48 and <= (char)57) //[0-9]
                     sb.Append(c);
                 else if (c == 45) //[-]
                     sb.Append(c);
@@ -832,7 +832,7 @@ namespace DnsServerCore.Dhcp
 
                     _log.Write("DHCP Server create DNS primary zone '" + zoneInfo.DisplayName + "'.");
                 }
-                else if ((zoneInfo.Type != AuthZoneType.Primary) && (zoneInfo.Type != AuthZoneType.Forwarder))
+                else if (zoneInfo.Type is not AuthZoneType.Primary and not AuthZoneType.Forwarder)
                 {
                     if (zoneInfo.Name.Equals(scope.DomainName, StringComparison.OrdinalIgnoreCase))
                         throw new DhcpServerException("Cannot update DNS zone '" + zoneInfo.DisplayName + "': not a primary or a forwarder zone.");
@@ -923,7 +923,7 @@ namespace DnsServerCore.Dhcp
 
                     _log.Write("DHCP Server create DNS primary zone '" + reverseZoneInfo.DisplayName + "'.");
                 }
-                else if ((reverseZoneInfo.Type != AuthZoneType.Primary) && (reverseZoneInfo.Type != AuthZoneType.Forwarder))
+                else if (reverseZoneInfo.Type is not AuthZoneType.Primary and not AuthZoneType.Forwarder)
                 {
                     string reverseZone = Zone.GetReverseZone(address, scope.SubnetMask);
 
@@ -1061,7 +1061,7 @@ namespace DnsServerCore.Dhcp
                         const uint IOC_VENDOR = 0x18000000;
                         const uint SIO_UDP_CONNRESET = IOC_IN | IOC_VENDOR | 12;
 
-                        udpSocket.IOControl((IOControlCode)SIO_UDP_CONNRESET, new byte[] { Convert.ToByte(false) }, null);
+                        udpSocket.IOControl((IOControlCode)SIO_UDP_CONNRESET, [Convert.ToByte(false)], null);
                     }
 
                     #endregion
@@ -1338,8 +1338,7 @@ namespace DnsServerCore.Dhcp
 
         private void StartMaintenanceTimer()
         {
-            if (_maintenanceTimer == null)
-                _maintenanceTimer = new Timer(delegate (object state) { _ = MaintainAsync(); }, null, Timeout.Infinite, Timeout.Infinite);
+            _maintenanceTimer ??= new Timer(delegate (object state) { _ = MaintainAsync(); }, null, Timeout.Infinite, Timeout.Infinite);
 
             _maintenanceTimer.Change(MAINTENANCE_TIMER_INTERVAL, Timeout.Infinite);
         }
@@ -1473,7 +1472,7 @@ namespace DnsServerCore.Dhcp
 
         public IDictionary<string, string> GetAddressHostNameMap()
         {
-            Dictionary<string, string> map = new Dictionary<string, string>();
+            Dictionary<string, string> map = [];
 
             foreach (KeyValuePair<string, Scope> scope in _scopes)
             {

@@ -68,8 +68,7 @@ public sealed partial class DnsWebService
 
     private async Task StopBlockingAsync()
     {
-        if (_dnsServer is not null)
-            _dnsServer.Blocking = null;
+        _dnsServer?.Blocking = null;
 
         if (_blocking is not null)
         {

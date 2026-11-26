@@ -55,7 +55,7 @@ namespace DnsServerCore.Dhcp.Options
             if (s.Length < 5)
                 throw new InvalidDataException();
 
-            List<Route> routes = new List<Route>();
+            List<Route> routes = [];
 
             while (s.Position < s.Length)
             {

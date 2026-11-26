@@ -67,8 +67,7 @@ public sealed partial class DnsWebService
 
     private async Task StopDeviceRegistriesAsync()
     {
-        if (_dnsServer is not null)
-            _dnsServer.ClientQueried = null;
+        _dnsServer?.ClientQueried = null;
 
         if (_deviceRegistry is not null)
         {

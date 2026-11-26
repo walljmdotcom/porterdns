@@ -52,7 +52,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
         readonly DnsServer _dnsServer;
 
-        readonly CacheZoneTree _root = new CacheZoneTree();
+        readonly CacheZoneTree _root = [];
 
         uint _serveStaleResetTtl = SERVE_STALE_RESET_TTL;
         long _maximumEntries;
@@ -98,11 +98,8 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             lock (_cacheMaintenanceTimerLock)
             {
-                if (_cacheMaintenanceTimer is not null)
-                {
-                    _cacheMaintenanceTimer.Dispose();
-                    _cacheMaintenanceTimer = null;
-                }
+                _cacheMaintenanceTimer?.Dispose();
+                _cacheMaintenanceTimer = null;
             }
 
             _disposed = true;
@@ -241,8 +238,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                 if (resourceRecord.Type == DnsResourceRecordType.DNAME)
                 {
-                    if (dnameRecords is null)
-                        dnameRecords = new List<DnsResourceRecord>(1);
+                    dnameRecords ??= new List<DnsResourceRecord>(1);
 
                     dnameRecords.Add(resourceRecord);
                 }
@@ -343,10 +339,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             IReadOnlyList<DnsResourceRecord> records = delegation.QueryRecords(DnsResourceRecordType.DS, serveStale, true, eDnsClientSubnet, advancedForwardingClientSubnet);
             if ((records.Count > 0) && (records[0].Type == DnsResourceRecordType.DS))
             {
-                List<DnsResourceRecord> newNSRecords = new List<DnsResourceRecord>(nsRecords.Count + records.Count);
-
-                newNSRecords.AddRange(nsRecords);
-                newNSRecords.AddRange(records);
+                List<DnsResourceRecord> newNSRecords = [.. nsRecords, .. records];
 
                 return newNSRecords;
             }
@@ -355,10 +348,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             IReadOnlyList<DnsResourceRecord> nsecRecords = nsRecords[0].GetCacheRecordInfo().NSECRecords;
             if (nsecRecords is not null)
             {
-                List<DnsResourceRecord> newNSRecords = new List<DnsResourceRecord>(nsRecords.Count + nsecRecords.Count);
-
-                newNSRecords.AddRange(nsRecords);
-                newNSRecords.AddRange(nsecRecords);
+                List<DnsResourceRecord> newNSRecords = [.. nsRecords, .. nsecRecords];
 
                 return newNSRecords;
             }
@@ -392,8 +382,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                             continue;
 
                         //add NSEC/NSEC3 for the wildcard proof
-                        if (newAuthorityList is null)
-                            newAuthorityList = new List<DnsResourceRecord>(2);
+                        newAuthorityList ??= new List<DnsResourceRecord>(2);
 
                         IReadOnlyList<DnsResourceRecord> nsecRecords = rrInfo.NSECRecords;
                         if (nsecRecords is not null)
@@ -485,7 +474,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
         private List<DnsResourceRecord> GetAdditionalRecords(IReadOnlyList<DnsResourceRecord> refRecords, bool serveStale, bool dnssecOk, NetworkAddress eDnsClientSubnet, bool advancedForwardingClientSubnet)
         {
-            List<DnsResourceRecord> additionalRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> additionalRecords = [];
 
             foreach (DnsResourceRecord refRecord in refRecords)
             {
@@ -615,7 +604,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                 bool hasA = false;
                 bool hasAAAA = false;
 
-                if ((refRecord.Type == DnsResourceRecordType.SRV) || (refRecord.Type == DnsResourceRecordType.SVCB) || (refRecord.Type == DnsResourceRecordType.HTTPS))
+                if (refRecord.Type is DnsResourceRecordType.SRV or DnsResourceRecordType.SVCB or DnsResourceRecordType.HTTPS)
                 {
                     foreach (DnsResourceRecord additionalRecord in additionalRecords)
                     {
@@ -754,7 +743,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             if ((maximumEntries < 1) || (Volatile.Read(ref _totalEntries) <= maximumEntries))
                 return 0;
 
-            List<long> keys = _evictionKeys ??= new List<long>();
+            List<long> keys = _evictionKeys ??= [];
             keys.Clear();
 
             long countBefore = Volatile.Read(ref _totalEntries);
@@ -1036,10 +1025,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                                     }
                                     else
                                     {
-                                        List<EDnsOption> newOptions = new List<EDnsOption>(specialOptions.Count + 1);
-
-                                        newOptions.AddRange(specialOptions);
-                                        newOptions.Add(ecsOption[0]);
+                                        List<EDnsOption> newOptions = [.. specialOptions, ecsOption[0]];
 
                                         specialOptions = newOptions;
                                     }
@@ -1049,19 +1035,11 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                         if (dnssecOk)
                         {
-                            bool authenticData;
-
-                            switch (dnsSpecialCacheRecord.Type)
+                            var authenticData = dnsSpecialCacheRecord.Type switch
                             {
-                                case DnsSpecialCacheRecordType.NegativeCache:
-                                    authenticData = true;
-                                    break;
-
-                                default:
-                                    authenticData = false;
-                                    break;
-                            }
-
+                                DnsSpecialCacheRecordType.NegativeCache => true,
+                                _ => false,
+                            };
                             if (request.CheckingDisabled)
                                 return WithSourceOf(firstRR, new DnsDatagram(request.Identifier, true, DnsOpcode.StandardQuery, false, false, request.RecursionDesired, true, authenticData, true, dnsSpecialCacheRecord.OriginalRCODE, request.Question, dnsSpecialCacheRecord.OriginalAnswer, dnsSpecialCacheRecord.OriginalAuthority, dnsSpecialCacheRecord.OriginalAdditional, _dnsServer.UdpPayloadSize, EDnsHeaderFlags.DNSSEC_OK, specialOptions));
                             else
@@ -1171,10 +1149,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                                 }
                                 else
                                 {
-                                    List<EDnsOption> newOptions = new List<EDnsOption>(options.Count + 1);
-
-                                    newOptions.AddRange(options);
-                                    newOptions.Add(ecsOption[0]);
+                                    List<EDnsOption> newOptions = [.. options, ecsOption[0]];
 
                                     options = newOptions;
                                 }
@@ -1312,7 +1287,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             get { return _serveStaleResetTtl; }
             set
             {
-                if ((value < SERVE_STALE_MIN_RESET_TTL) || (value > SERVE_STALE_MAX_RESET_TTL))
+                if (value is < SERVE_STALE_MIN_RESET_TTL or > SERVE_STALE_MAX_RESET_TTL)
                     throw new ArgumentOutOfRangeException(nameof(ServeStaleResetTtl), "Serve stale reset TTL must be between " + SERVE_STALE_MIN_RESET_TTL + " and " + SERVE_STALE_MAX_RESET_TTL + " seconds. Recommended value is 30 seconds.");
 
                 _serveStaleResetTtl = value;

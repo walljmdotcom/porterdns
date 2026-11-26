@@ -205,7 +205,7 @@ public sealed class DhcpOptionTests
             DhcpOptionCode.RenewalTimeValue,
             DhcpOptionCode.RebindingTimeValue,
         ];
-        DhcpOptionCode[] codes = offer.Options.Select(static option => option.Code).ToArray();
+        DhcpOptionCode[] codes = [.. offer.Options.Select(static option => option.Code)];
         Assert.Equal(always, codes[..always.Length]);
         Assert.Equal(DhcpOptionCode.End, codes[^1]);
         Assert.Equal(expected.Select(static code => (DhcpOptionCode)code), codes[always.Length..^1]);

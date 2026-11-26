@@ -517,17 +517,15 @@ namespace DnsServerCore.Dhcp
             {
                 try
                 {
-                    using (Ping ping = new Ping())
+                    using Ping ping = new Ping();
+                    int retry = 0;
+                    do
                     {
-                        int retry = 0;
-                        do
-                        {
-                            PingReply reply = await ping.SendPingAsync(address, _pingCheckTimeout);
-                            if (reply.Status == IPStatus.Success)
-                                return AddressStatus.FALSE; //address is in use
-                        }
-                        while (++retry < _pingCheckRetries);
+                        PingReply reply = await ping.SendPingAsync(address, _pingCheckTimeout);
+                        if (reply.Status == IPStatus.Success)
+                            return AddressStatus.FALSE; //address is in use
                     }
+                    while (++retry < _pingCheckRetries);
                 }
                 catch
                 { }
@@ -651,7 +649,7 @@ namespace DnsServerCore.Dhcp
                         }
                         else
                         {
-                            List<Exclusion> exclusions = new List<Exclusion>();
+                            List<Exclusion> exclusions = [];
 
                             foreach (Exclusion exc in _exclusions)
                             {
@@ -742,7 +740,7 @@ namespace DnsServerCore.Dhcp
                             if ((addressNumber & subnetMaskNumber) == networkAddressNumber)
                             {
                                 //found address in this scope range to use as dns server
-                                _dnsServers = new IPAddress[] { localEP.Address };
+                                _dnsServers = [localEP.Address];
                                 return;
                             }
                         }
@@ -754,7 +752,7 @@ namespace DnsServerCore.Dhcp
                         if ((localEP.Address.AddressFamily == AddressFamily.InterNetwork) && !IPAddress.IsLoopback(localEP.Address))
                         {
                             //found address to use as dns server
-                            _dnsServers = new IPAddress[] { localEP.Address };
+                            _dnsServers = [localEP.Address];
                             return;
                         }
                     }
@@ -784,7 +782,7 @@ namespace DnsServerCore.Dhcp
                         if ((addressNumber & subnetMaskNumber) == networkAddressNumber)
                         {
                             //found address in this scope range to use as dns server
-                            _dnsServers = new IPAddress[] { ip.Address };
+                            _dnsServers = [ip.Address];
                             return;
                         }
                     }
@@ -806,7 +804,7 @@ namespace DnsServerCore.Dhcp
                         if (ip.Address.AddressFamily == AddressFamily.InterNetwork)
                         {
                             //use this address for dns
-                            _dnsServers = new IPAddress[] { ip.Address };
+                            _dnsServers = [ip.Address];
                             return;
                         }
                     }
@@ -826,7 +824,7 @@ namespace DnsServerCore.Dhcp
                     if (ip.Address.AddressFamily == AddressFamily.InterNetwork)
                     {
                         //use this address for dns
-                        _dnsServers = new IPAddress[] { ip.Address };
+                        _dnsServers = [ip.Address];
                         return;
                     }
                 }
@@ -1097,7 +1095,7 @@ namespace DnsServerCore.Dhcp
 
         internal async Task<List<DhcpOption>> GetOptionsAsync(DhcpMessage request, IPAddress serverIdentifierAddress, string reservedLeaseHostName, DnsServer dnsServer)
         {
-            List<DhcpOption> options = new List<DhcpOption>();
+            List<DhcpOption> options = [];
 
             switch (request.DhcpMessageType.Type)
             {
@@ -1145,7 +1143,7 @@ namespace DnsServerCore.Dhcp
                     options.Add(new DomainSearchOption(_domainSearchList));
 
                 if (_routerAddress is not null)
-                    options.Add(new RouterOption(new IPAddress[] { _routerAddress }));
+                    options.Add(new RouterOption([_routerAddress]));
 
                 if (_dnsServers is not null)
                     options.Add(new DomainNameServerOption(_dnsServers));
@@ -1195,7 +1193,7 @@ namespace DnsServerCore.Dhcp
 
                         case DhcpOptionCode.Router:
                             if (_routerAddress is not null)
-                                options.Add(new RouterOption(new IPAddress[] { _routerAddress }));
+                                options.Add(new RouterOption([_routerAddress]));
 
                             break;
 
@@ -1272,7 +1270,7 @@ namespace DnsServerCore.Dhcp
                             if (i < match.Length)
                                 continue;
 
-                            string[] parts = entry.Key.Substring(match.Length, i - match.Length).Split(',');
+                            string[] parts = entry.Key[match.Length..i].Split(',');
 
                             if (parts.Length != 2)
                                 continue;
@@ -1290,7 +1288,7 @@ namespace DnsServerCore.Dhcp
                             if (j < i)
                                 continue;
 
-                            string value = entry.Key.Substring(j + 2);
+                            string value = entry.Key[(j + 2)..];
                             value = value.Trim();
                             value = value.Trim('"');
 

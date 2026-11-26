@@ -51,7 +51,7 @@ namespace DnsServerCore
     {
         #region variables
 
-        static readonly char[] commaSeparator = new char[] { ',' };
+        static readonly char[] commaSeparator = [','];
 
         readonly bool _isPortableApp;
         readonly string _configFolder;
@@ -240,20 +240,12 @@ namespace DnsServerCore
                 }
                 else
                 {
-                    switch (Environment.OSVersion.Platform)
+                    _logFolder = Environment.OSVersion.Platform switch
                     {
-                        case PlatformID.Win32NT:
-                            _logFolder = Path.Combine(Environment.GetEnvironmentVariable("ProgramData"), "PorterDNS", "logs");
-                            break;
-
-                        case PlatformID.Unix:
-                            _logFolder = "/var/log/porterdns";
-                            break;
-
-                        default:
-                            _logFolder = "logs";
-                            break;
-                    }
+                        PlatformID.Win32NT => Path.Combine(Environment.GetEnvironmentVariable("ProgramData"), "PorterDNS", "logs"),
+                        PlatformID.Unix => "/var/log/porterdns",
+                        _ => "logs",
+                    };
                 }
             }
 
@@ -456,7 +448,7 @@ namespace DnsServerCore
         internal string ConvertToRelativePath(string path)
         {
             if (path.StartsWith(_configFolder.TrimEnd(['/', '\\']) + Path.DirectorySeparatorChar, Environment.OSVersion.Platform == PlatformID.Win32NT ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                path = path.Substring(_configFolder.Length).TrimStart(Path.DirectorySeparatorChar);
+                path = path[_configFolder.Length..].TrimStart(Path.DirectorySeparatorChar);
 
             return path;
         }
@@ -577,57 +569,55 @@ namespace DnsServerCore
             if (!logFilePath.StartsWith(logFolder.TrimEnd(['/', '\\']) + Path.DirectorySeparatorChar, Environment.OSVersion.Platform == PlatformID.Win32NT ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new ArgumentException("Invalid log file name.", nameof(logName));
 
-            using (FileStream fS = new FileStream(logFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 64 * 1024, true))
+            using FileStream fS = new FileStream(logFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 64 * 1024, true);
+            HttpResponse response = context.Response;
+
+            response.ContentType = "text/plain";
+            response.Headers.ContentDisposition = "attachment;filename=" + logFileName;
+
+            if ((limit > fS.Length) || (limit < 1))
+                limit = fS.Length;
+
+            await using OffsetStream oFS = new OffsetStream(fS, 0, limit);
+            HttpRequest request = context.Request;
+            Stream s;
+
+            string acceptEncoding = request.Headers.AcceptEncoding;
+            if (string.IsNullOrEmpty(acceptEncoding))
             {
-                HttpResponse response = context.Response;
+                s = response.Body;
+            }
+            else
+            {
+                string[] acceptEncodingParts = acceptEncoding.Split(commaSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-                response.ContentType = "text/plain";
-                response.Headers.ContentDisposition = "attachment;filename=" + logFileName;
-
-                if ((limit > fS.Length) || (limit < 1))
-                    limit = fS.Length;
-
-                await using OffsetStream oFS = new OffsetStream(fS, 0, limit);
-                HttpRequest request = context.Request;
-                Stream s;
-
-                string acceptEncoding = request.Headers.AcceptEncoding;
-                if (string.IsNullOrEmpty(acceptEncoding))
+                if (acceptEncodingParts.Contains("br"))
                 {
-                    s = response.Body;
+                    response.Headers.ContentEncoding = "br";
+                    s = new BrotliStream(response.Body, CompressionMode.Compress);
+                }
+                else if (acceptEncodingParts.Contains("gzip"))
+                {
+                    response.Headers.ContentEncoding = "gzip";
+                    s = new GZipStream(response.Body, CompressionMode.Compress);
+                }
+                else if (acceptEncodingParts.Contains("deflate"))
+                {
+                    response.Headers.ContentEncoding = "deflate";
+                    s = new DeflateStream(response.Body, CompressionMode.Compress);
                 }
                 else
                 {
-                    string[] acceptEncodingParts = acceptEncoding.Split(commaSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-                    if (acceptEncodingParts.Contains("br"))
-                    {
-                        response.Headers.ContentEncoding = "br";
-                        s = new BrotliStream(response.Body, CompressionMode.Compress);
-                    }
-                    else if (acceptEncodingParts.Contains("gzip"))
-                    {
-                        response.Headers.ContentEncoding = "gzip";
-                        s = new GZipStream(response.Body, CompressionMode.Compress);
-                    }
-                    else if (acceptEncodingParts.Contains("deflate"))
-                    {
-                        response.Headers.ContentEncoding = "deflate";
-                        s = new DeflateStream(response.Body, CompressionMode.Compress);
-                    }
-                    else
-                    {
-                        s = response.Body;
-                    }
+                    s = response.Body;
                 }
+            }
 
-                await using (s)
-                {
-                    await oFS.CopyToAsync(s);
+            await using (s)
+            {
+                await oFS.CopyToAsync(s);
 
-                    if (fS.Length > limit)
-                        await s.WriteAsync(Encoding.UTF8.GetBytes("\r\n####___TRUNCATED___####"));
-                }
+                if (fS.Length > limit)
+                    await s.WriteAsync(Encoding.UTF8.GetBytes("\r\n####___TRUNCATED___####"));
             }
         }
 

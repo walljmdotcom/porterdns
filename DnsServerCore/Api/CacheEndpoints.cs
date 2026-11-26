@@ -210,7 +210,7 @@ internal sealed class CacheEndpoints
     private static bool TryDecodeCursor(string cursor, out string label)
     {
         label = "";
-        if ((cursor.Length == 0) || (cursor.Length > 128))
+        if (cursor.Length is 0 or > 128)
             return false;
 
         Span<byte> bytes = stackalloc byte[96];

@@ -124,11 +124,10 @@ internal sealed class BlockingSnapshot
     /// <param name="deviceId">The device, or null for a client the device registry doesn't know.</param>
     public BlockingVerdict Decide(ReadOnlySpan<char> name, long groupId, string? deviceId)
     {
-        BlockingVerdict verdict;
         if (
             (deviceId is not null)
             && _byDevice.TryGetValue(deviceId, out RuleSet? device)
-            && device.TryMatch(name, out verdict)
+            && device.TryMatch(name, out BlockingVerdict verdict)
         )
         {
             return verdict;

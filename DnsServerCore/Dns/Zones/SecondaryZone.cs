@@ -194,11 +194,8 @@ namespace DnsServerCore.Dns.Zones
                 {
                     lock (_refreshTimerLock)
                     {
-                        if (_refreshTimer != null)
-                        {
-                            _refreshTimer.Dispose();
-                            _refreshTimer = null;
-                        }
+                        _refreshTimer?.Dispose();
+                        _refreshTimer = null;
                     }
                 }
 
@@ -710,7 +707,7 @@ namespace DnsServerCore.Dns.Zones
             //list zone records for ZONEMD Simple scheme
             List<DnsResourceRecord> records;
             {
-                List<DnsResourceRecord> allZoneRecords = new List<DnsResourceRecord>();
+                List<DnsResourceRecord> allZoneRecords = [];
 
                 _dnsServer.AuthZoneManager.ListAllZoneRecords(_name, allZoneRecords);
 
@@ -751,7 +748,7 @@ namespace DnsServerCore.Dns.Zones
             }
 
             //group records into zones by DNS name
-            List<KeyValuePair<string, Dictionary<DnsResourceRecordType, List<DnsResourceRecord>>>> zones = new List<KeyValuePair<string, Dictionary<DnsResourceRecordType, List<DnsResourceRecord>>>>(DnsResourceRecord.GroupRecords(records, true));
+            List<KeyValuePair<string, Dictionary<DnsResourceRecordType, List<DnsResourceRecord>>>> zones = [.. DnsResourceRecord.GroupRecords(records, true)];
 
             //sort zones by canonical DNS name
             zones.Sort(delegate (KeyValuePair<string, Dictionary<DnsResourceRecordType, List<DnsResourceRecord>>> x, KeyValuePair<string, Dictionary<DnsResourceRecordType, List<DnsResourceRecord>>> y)
@@ -765,7 +762,7 @@ namespace DnsServerCore.Dns.Zones
             foreach (KeyValuePair<string, Dictionary<DnsResourceRecordType, List<DnsResourceRecord>>> zone in zones)
             {
                 //list all RRSets for current zone owner name
-                List<KeyValuePair<DnsResourceRecordType, List<DnsResourceRecord>>> rrSets = new List<KeyValuePair<DnsResourceRecordType, List<DnsResourceRecord>>>(zone.Value);
+                List<KeyValuePair<DnsResourceRecordType, List<DnsResourceRecord>>> rrSets = [.. zone.Value];
 
                 //RRsets having the same owner name MUST be numerically ordered, in ascending order, by their numeric RR TYPE
                 rrSets.Sort(delegate (KeyValuePair<DnsResourceRecordType, List<DnsResourceRecord>> x, KeyValuePair<DnsResourceRecordType, List<DnsResourceRecord>> y)
@@ -912,17 +909,11 @@ namespace DnsServerCore.Dns.Zones
             get { return _primaryZoneTransferProtocol; }
             set
             {
-                switch (value)
+                _primaryZoneTransferProtocol = value switch
                 {
-                    case DnsTransportProtocol.Tcp:
-                    case DnsTransportProtocol.Tls:
-                    case DnsTransportProtocol.Quic:
-                        _primaryZoneTransferProtocol = value;
-                        break;
-
-                    default:
-                        throw new NotSupportedException("Zone transfer protocol is not supported: XFR-over-" + value.ToString().ToUpperInvariant());
-                }
+                    DnsTransportProtocol.Tcp or DnsTransportProtocol.Tls or DnsTransportProtocol.Quic => value,
+                    _ => throw new NotSupportedException("Zone transfer protocol is not supported: XFR-over-" + value.ToString().ToUpperInvariant()),
+                };
             }
         }
 

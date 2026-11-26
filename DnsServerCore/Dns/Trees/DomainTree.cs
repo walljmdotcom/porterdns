@@ -27,8 +27,8 @@ namespace DnsServerCore.Dns.Trees
     {
         #region variables
 
-        readonly static byte[] _keyMap;
-        readonly static byte[] _reverseKeyMap;
+        static readonly byte[] _keyMap;
+        static readonly byte[] _reverseKeyMap;
 
         #endregion
 
@@ -67,7 +67,7 @@ namespace DnsServerCore.Dns.Trees
                     _keyMap[i] = (byte)keyCode;
                     _reverseKeyMap[keyCode] = (byte)i;
                 }
-                else if ((i >= 48) && (i <= 57)) //[0-9]
+                else if (i is >= 48 and <= 57) //[0-9]
                 {
                     keyCode = i - 44; //4 - 13
                     _keyMap[i] = (byte)keyCode;
@@ -79,13 +79,13 @@ namespace DnsServerCore.Dns.Trees
                     _keyMap[i] = (byte)keyCode;
                     _reverseKeyMap[keyCode] = (byte)i;
                 }
-                else if ((i >= 97) && (i <= 122)) //[a-z]
+                else if (i is >= 97 and <= 122) //[a-z]
                 {
                     keyCode = i - 82; //15 - 40
                     _keyMap[i] = (byte)keyCode;
                     _reverseKeyMap[keyCode] = (byte)i;
                 }
-                else if ((i >= 65) && (i <= 90)) //[A-Z]
+                else if (i is >= 65 and <= 90) //[A-Z]
                 {
                     keyCode = i - 50; //15 - 40
                     _keyMap[i] = (byte)keyCode;
@@ -208,7 +208,7 @@ namespace DnsServerCore.Dns.Trees
                 domain[i] = _reverseKeyMap[k];
             }
 
-            return Encoding.ASCII.GetString(domain.Slice(0, i));
+            return Encoding.ASCII.GetString(domain[..i]);
         }
 
         #endregion

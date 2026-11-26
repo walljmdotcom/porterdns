@@ -49,7 +49,7 @@ namespace DnsServerCore.Auth
         #region variables
 
         readonly string _token;
-        UserSessionType _type;
+        readonly UserSessionType _type;
         readonly string _tokenName;
         readonly User _user;
         DateTime _lastSeen;
@@ -84,7 +84,7 @@ namespace DnsServerCore.Auth
             _lastSeenUserAgent = lastSeenUserAgent;
 
             if ((_lastSeenUserAgent is not null) && (_lastSeenUserAgent.Length > 255))
-                _lastSeenUserAgent = _lastSeenUserAgent.Substring(0, 255);
+                _lastSeenUserAgent = _lastSeenUserAgent[..255];
         }
 
         public UserSession(string token, User user)
@@ -240,7 +240,7 @@ namespace DnsServerCore.Auth
             _lastSeenUserAgent = lastSeenUserAgent;
 
             if ((_lastSeenUserAgent is not null) && (_lastSeenUserAgent.Length > 255))
-                _lastSeenUserAgent = _lastSeenUserAgent.Substring(0, 255);
+                _lastSeenUserAgent = _lastSeenUserAgent[..255];
         }
 
         /// <param name="webIdleTimeoutSeconds">

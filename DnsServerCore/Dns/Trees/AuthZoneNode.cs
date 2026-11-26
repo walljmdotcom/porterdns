@@ -53,8 +53,7 @@ namespace DnsServerCore.Dns.Trees
             if (_disposed)
                 return;
 
-            if (_apexZone is not null)
-                _apexZone.Dispose();
+            _apexZone?.Dispose();
 
             _disposed = true;
         }
@@ -95,8 +94,7 @@ namespace DnsServerCore.Dns.Trees
                 if (parentSideZone is not null)
                     return parentSideZone;
 
-                if (newParentSideZone is null)
-                    newParentSideZone = valueFactory();
+                newParentSideZone ??= valueFactory();
 
                 if (TryAdd(newParentSideZone))
                     return newParentSideZone;
@@ -108,7 +106,7 @@ namespace DnsServerCore.Dns.Trees
             if ((_apexZone is null) || (type == DnsResourceRecordType.DS))
             {
                 if (_parentSideZone is null)
-                    return Array.Empty<DnsResourceRecord>();
+                    return [];
 
                 return _parentSideZone.QueryRecords(type, dnssecOk);
             }

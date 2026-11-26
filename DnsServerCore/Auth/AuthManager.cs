@@ -129,10 +129,8 @@ namespace DnsServerCore.Auth
             }
             else if (!string.IsNullOrEmpty(strSsoClientSecretFile))
             {
-                using (StreamReader sR = new StreamReader(strSsoClientSecretFile, true))
-                {
-                    SsoClientSecret = sR.ReadLine();
-                }
+                using StreamReader sR = new StreamReader(strSsoClientSecretFile, true);
+                SsoClientSecret = sR.ReadLine();
             }
 
             string strSsoMetadataAddress = Environment.GetEnvironmentVariable("DNS_SERVER_SSO_METADATA_ADDRESS");
@@ -178,24 +176,22 @@ namespace DnsServerCore.Auth
         /// </summary>
         private void ImplantSession(UserSession implantSession)
         {
-            using (MemoryStream mS = new MemoryStream())
-            {
-                //implant current user
-                implantSession.User.WriteTo(new BinaryWriter(mS));
+            using MemoryStream mS = new MemoryStream();
+            //implant current user
+            implantSession.User.WriteTo(new BinaryWriter(mS));
 
-                mS.Position = 0;
-                User newUser = new User(new BinaryReader(mS), _groups);
-                newUser.AddToGroup(GetGroup(Group.ADMINISTRATORS));
-                _users[newUser.Username] = newUser;
+            mS.Position = 0;
+            User newUser = new User(new BinaryReader(mS), _groups);
+            newUser.AddToGroup(GetGroup(Group.ADMINISTRATORS));
+            _users[newUser.Username] = newUser;
 
-                //implant current session
-                mS.SetLength(0);
-                implantSession.WriteTo(new BinaryWriter(mS));
+            //implant current session
+            mS.SetLength(0);
+            implantSession.WriteTo(new BinaryWriter(mS));
 
-                mS.Position = 0;
-                UserSession newSession = new UserSession(new BinaryReader(mS), _users);
-                _sessions[newSession.Token] = newSession;
-            }
+            mS.Position = 0;
+            UserSession newSession = new UserSession(new BinaryReader(mS), _users);
+            _sessions[newSession.Token] = newSession;
         }
 
         private void ReadConfigFrom(Stream s, out bool restartWebService)
@@ -425,95 +421,6 @@ namespace DnsServerCore.Auth
             }
         }
 
-        private void WriteConfigTo(Stream s)
-        {
-            BinaryWriter bW = new BinaryWriter(s);
-
-            bW.Write(Encoding.ASCII.GetBytes("AS")); //format
-            bW.Write((byte)4); //version
-
-            bW.Write(Convert.ToByte(_groups.Count));
-
-            foreach (KeyValuePair<string, Group> group in _groups)
-                group.Value.WriteTo(bW);
-
-            bW.Write(Convert.ToByte(_users.Count));
-
-            foreach (KeyValuePair<string, User> user in _users)
-                user.Value.WriteTo(bW);
-
-            bW.Write(_permissions.Count);
-
-            foreach (KeyValuePair<PermissionSection, Permission> permission in _permissions)
-                permission.Value.WriteTo(bW);
-
-            List<UserSession> activeSessions = new List<UserSession>(_sessions.Count);
-
-            foreach (KeyValuePair<string, UserSession> session in _sessions)
-            {
-                if (session.Value.HasExpired(_idleTimeoutSeconds))
-                    _sessions.TryRemove(session.Key, out _);
-                else
-                    activeSessions.Add(session.Value);
-            }
-
-            bW.Write(activeSessions.Count);
-
-            foreach (UserSession session in activeSessions)
-                session.WriteTo(bW);
-
-            bW.Write(_ssoEnabled);
-            s.WriteShortString(_ssoAuthority?.OriginalString ?? "");
-            s.WriteShortString(_ssoClientId ?? "");
-            s.WriteShortString(_ssoClientSecret ?? "");
-            s.WriteShortString(_ssoMetadataAddress?.OriginalString ?? "");
-
-            if (_ssoScopes.Count == 0)
-            {
-                bW.Write((byte)0);
-            }
-            else
-            {
-                bW.Write(Convert.ToByte(_ssoScopes.Count));
-
-                foreach (string scope in _ssoScopes)
-                    s.WriteShortString(scope);
-            }
-
-            bW.Write(_ssoAllowSignup);
-            bW.Write(_ssoAllowSignupOnlyForMappedUsers);
-
-            if ((_ssoGroupMap is null) || (_ssoGroupMap.Count == 0))
-            {
-                bW.Write((byte)0);
-            }
-            else
-            {
-                bW.Write(Convert.ToByte(_ssoGroupMap.Count));
-
-                foreach (KeyValuePair<string, string> entry in _ssoGroupMap)
-                {
-                    s.WriteShortString(entry.Key);
-                    s.WriteShortString(entry.Value);
-                }
-            }
-
-            //LDAP sign-in is not supported, so its settings are written as unconfigured defaults to keep upstream's file format
-            bW.Write(false); //enabled
-            s.WriteShortString(""); //server
-            bW.Write(389); //port
-            bW.Write((byte)0); //SSL option: None
-            bW.Write(false); //ignore SSL errors
-            s.WriteShortString(""); //bind username
-            s.WriteShortString(""); //bind password
-            s.WriteShortString(""); //search base
-            s.WriteShortString(""); //user search filter
-            s.WriteShortString(""); //group attribute
-            bW.Write(false); //allow signup
-            bW.Write(true); //allow signup only for mapped users
-            bW.Write((byte)0); //group map count
-        }
-
         #endregion
 
         #region private
@@ -574,11 +481,9 @@ namespace DnsServerCore.Auth
             {
                 try
                 {
-                    using (StreamReader sR = new StreamReader(adminPasswordFile, true))
-                    {
-                        string password = sR.ReadLine();
-                        adminUser = CreateUser("Administrator", "admin", password);
-                    }
+                    using StreamReader sR = new StreamReader(adminPasswordFile, true);
+                    string password = sR.ReadLine();
+                    adminUser = CreateUser("Administrator", "admin", password);
                 }
                 catch (Exception ex)
                 {
@@ -597,17 +502,12 @@ namespace DnsServerCore.Auth
 
         private static IPAddress GetClientNetwork(IPAddress address)
         {
-            switch (address.AddressFamily)
+            return address.AddressFamily switch
             {
-                case AddressFamily.InterNetwork:
-                    return address.GetNetworkAddress(32);
-
-                case AddressFamily.InterNetworkV6:
-                    return address.GetNetworkAddress(64);
-
-                default:
-                    throw new InvalidOperationException();
-            }
+                AddressFamily.InterNetwork => address.GetNetworkAddress(32),
+                AddressFamily.InterNetworkV6 => address.GetNetworkAddress(64),
+                _ => throw new InvalidOperationException(),
+            };
         }
 
         private void MarkFailedLoginAttempt(IPAddress network)
@@ -784,7 +684,7 @@ namespace DnsServerCore.Auth
 
         public List<User> GetGroupMembers(Group group)
         {
-            List<User> members = new List<User>();
+            List<User> members = [];
 
             foreach (KeyValuePair<string, User> user in _users)
             {
@@ -906,7 +806,7 @@ namespace DnsServerCore.Auth
 
         public List<UserSession> GetSessions(User user)
         {
-            List<UserSession> userSessions = new List<UserSession>();
+            List<UserSession> userSessions = [];
 
             foreach (KeyValuePair<string, UserSession> session in _sessions)
             {
@@ -919,10 +819,7 @@ namespace DnsServerCore.Auth
 
         public UserSession CreateSession(UserSessionType type, string tokenName, string username, IPAddress remoteAddress, string userAgent)
         {
-            User user = GetUser(username);
-            if (user is null)
-                throw new DnsWebServiceException("No such user exists: " + username);
-
+            User user = GetUser(username) ?? throw new DnsWebServiceException("No such user exists: " + username);
             return CreateSession(type, tokenName, user, remoteAddress, userAgent);
         }
 
@@ -1190,7 +1087,7 @@ namespace DnsServerCore.Auth
                 }
                 else if (!value.Contains("openid") || !value.Contains("profile"))
                 {
-                    HashSet<string> ssoScopes = new HashSet<string>() { "openid", "profile" };
+                    HashSet<string> ssoScopes = ["openid", "profile"];
 
                     foreach (string scope in value)
                     {

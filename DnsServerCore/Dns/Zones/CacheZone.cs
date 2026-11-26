@@ -120,7 +120,7 @@ namespace DnsServerCore.Dns.Zones
 
             if ((count > 1) && records[0].Type is DnsResourceRecordType.A or DnsResourceRecordType.AAAA)
             {
-                List<DnsResourceRecord> newRecords = new List<DnsResourceRecord>(records);
+                List<DnsResourceRecord> newRecords = [.. records];
                 newRecords.Shuffle(); //shuffle records to allow load balancing
                 return newRecords;
             }

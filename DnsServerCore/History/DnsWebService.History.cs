@@ -83,8 +83,7 @@ public sealed partial class DnsWebService
     /// <summary>Writes the queries still waiting. Call it after the DNS server stops, so its last are in.</summary>
     private async Task StopHistoryAsync()
     {
-        if (_dnsServer is not null)
-            _dnsServer.QueryAnswered = null;
+        _dnsServer?.QueryAnswered = null;
 
         if (_history is not null)
             await _history.DisposeAsync();

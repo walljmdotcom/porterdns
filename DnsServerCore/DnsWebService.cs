@@ -72,7 +72,7 @@ namespace DnsServerCore
     {
         #region variables
 
-        readonly static char[] commaSeparator = new char[] { ',' };
+        static readonly char[] commaSeparator = [','];
         static readonly IPEndPoint IPENDPOINT_ANY_0 = new IPEndPoint(IPAddress.Any, 0);
 
         readonly Version _currentVersion;
@@ -271,9 +271,11 @@ namespace DnsServerCore
 
         private async Task InspectAndFixZonePermissionsAsync()
         {
-            Permission permission = _authManager.GetPermission(PermissionSection.Zones);
-            if (permission is null)
-                throw new DnsWebServiceException("Failed to read 'Zones' permissions: porter.db's auth data is probably damaged.");
+            Permission permission =
+                _authManager.GetPermission(PermissionSection.Zones)
+                ?? throw new DnsWebServiceException(
+                    "Failed to read 'Zones' permissions: porter.db's auth data is probably damaged."
+                );
 
             bool saveConfig = false;
 
@@ -293,13 +295,17 @@ namespace DnsServerCore
 
             //add missing admin permissions
             IReadOnlyList<AuthZoneInfo> zones = _dnsServer.AuthZoneManager.GetAllZones();
-            Group admins = _authManager.GetGroup(Group.ADMINISTRATORS);
-            if (admins is null)
-                throw new DnsWebServiceException("Failed to find 'Administrators' group: porter.db's auth data is probably damaged.");
+            Group admins =
+                _authManager.GetGroup(Group.ADMINISTRATORS)
+                ?? throw new DnsWebServiceException(
+                    "Failed to find 'Administrators' group: porter.db's auth data is probably damaged."
+                );
 
-            Group dnsAdmins = _authManager.GetGroup(Group.DNS_ADMINISTRATORS);
-            if (dnsAdmins is null)
-                throw new DnsWebServiceException("Failed to find 'DNS Administrators' group: porter.db's auth data is probably damaged.");
+            Group dnsAdmins =
+                _authManager.GetGroup(Group.DNS_ADMINISTRATORS)
+                ?? throw new DnsWebServiceException(
+                    "Failed to find 'DNS Administrators' group: porter.db's auth data is probably damaged."
+                );
 
             foreach (AuthZoneInfo zone in zones)
             {
@@ -534,11 +540,6 @@ namespace DnsServerCore
         #endregion
 
         #region server version
-
-        private string GetServerVersion()
-        {
-            return GetCleanVersion(_currentVersion);
-        }
 
         internal static string GetCleanVersion(Version version)
         {
@@ -967,17 +968,12 @@ namespace DnsServerCore
             if (_webServiceEnableHttp3)
                 return true;
 
-            switch (Environment.OSVersion.Platform)
+            return Environment.OSVersion.Platform switch
             {
-                case PlatformID.Win32NT:
-                    return Environment.OSVersion.Version.Major >= 10; //http/2 supported on Windows Server 2016/Windows 10 or later
-
-                case PlatformID.Unix:
-                    return true; //http/2 supported on Linux with OpenSSL 1.0.2 or later (for example, Ubuntu 16.04 or later)
-
-                default:
-                    return false;
-            }
+                PlatformID.Win32NT => Environment.OSVersion.Version.Major >= 10,//http/2 supported on Windows Server 2016/Windows 10 or later
+                PlatformID.Unix => true,//http/2 supported on Linux with OpenSSL 1.0.2 or later (for example, Ubuntu 16.04 or later)
+                _ => false,
+            };
         }
 
         private IPEndPoint GetRemoteEndPoint(HttpContext context)
@@ -1042,9 +1038,7 @@ namespace DnsServerCore
 
         private void StartTlsCertificateUpdateTimer()
         {
-            if (_tlsCertificateUpdateTimer is null)
-            {
-                _tlsCertificateUpdateTimer = new Timer(delegate (object state)
+            _tlsCertificateUpdateTimer ??= new Timer(delegate (object state)
                 {
                     if (!string.IsNullOrEmpty(_webServiceTlsCertificatePath))
                     {
@@ -1069,16 +1063,12 @@ namespace DnsServerCore
                         }
                     }
                 }, null, TLS_CERTIFICATE_UPDATE_TIMER_INITIAL_INTERVAL, TLS_CERTIFICATE_UPDATE_TIMER_INTERVAL);
-            }
         }
 
         private void StopTlsCertificateUpdateTimer()
         {
-            if (_tlsCertificateUpdateTimer is not null)
-            {
-                _tlsCertificateUpdateTimer.Dispose();
-                _tlsCertificateUpdateTimer = null;
-            }
+            _tlsCertificateUpdateTimer?.Dispose();
+            _tlsCertificateUpdateTimer = null;
         }
 
         /// <param name="source">Where the certificate came from, for the log.</param>
@@ -1086,7 +1076,7 @@ namespace DnsServerCore
         {
             X509Certificate2Collection certificateCollection = certificate.Open(tlsCertificatePassword, WebServiceTlsCertificateName, out X509Certificate2 serverCertificate);
 
-            List<SslApplicationProtocol> applicationProtocols = new List<SslApplicationProtocol>();
+            List<SslApplicationProtocol> applicationProtocols = [];
 
             if (_webServiceEnableHttp3)
                 applicationProtocols.Add(new SslApplicationProtocol("h3"));

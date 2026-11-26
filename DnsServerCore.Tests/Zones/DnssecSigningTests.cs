@@ -148,10 +148,9 @@ public sealed class DnssecSigningTests : IClassFixture<DnssecSigningTests.Runnin
         Assert.Equal(5, param.Iterations);
         Assert.Equal(8, param.Salt.Length);
 
-        List<DnsNSEC3RecordData> chain = AllRecords(zone)
+        List<DnsNSEC3RecordData> chain = [.. AllRecords(zone)
             .Where(static record => record.Type == DnsResourceRecordType.NSEC3)
-            .Select(static record => (DnsNSEC3RecordData)record.RDATA)
-            .ToList();
+            .Select(static record => (DnsNSEC3RecordData)record.RDATA)];
         Assert.NotEmpty(chain);
         Assert.All(chain, nsec3 =>
         {
@@ -443,12 +442,11 @@ public sealed class DnssecSigningTests : IClassFixture<DnssecSigningTests.Runnin
 
     /// <summary>The key tags of the RRSIGs over everything but the DNSKEY set, which only KSKs sign.</summary>
     private HashSet<ushort> SignatureKeyTags(string zone) =>
-        AllRecords(zone)
+        [.. AllRecords(zone)
             .Where(static record => record.Type == DnsResourceRecordType.RRSIG)
             .Select(SigOf)
             .Where(static sig => sig.TypeCovered != DnsResourceRecordType.DNSKEY)
-            .Select(static sig => sig.KeyTag)
-            .ToHashSet();
+            .Select(static sig => sig.KeyTag)];
 
     private DnsClient ValidatingClient(string zone)
     {

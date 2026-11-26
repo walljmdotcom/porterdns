@@ -145,7 +145,5 @@ public sealed class LeaseDnsRecordTests
         harness.Dns.AuthZoneManager.GetRecords(Domain, name, DnsResourceRecordType.A);
 
     private static List<string> PtrTargets(DhcpHarness harness, string name) =>
-        harness.Dns.AuthZoneManager.GetRecords(ReverseZone, name, DnsResourceRecordType.PTR)
-            .Select(static record => ((DnsPTRRecordData)record.RDATA).Domain)
-            .ToList();
+        [.. harness.Dns.AuthZoneManager.GetRecords(ReverseZone, name, DnsResourceRecordType.PTR).Select(static record => ((DnsPTRRecordData)record.RDATA).Domain)];
 }

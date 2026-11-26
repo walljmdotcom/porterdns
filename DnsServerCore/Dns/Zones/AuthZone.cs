@@ -52,14 +52,14 @@ namespace DnsServerCore.Dns.Zones
         private IReadOnlyList<DnsResourceRecord> FilterDisabledRecords(DnsResourceRecordType type, IReadOnlyList<DnsResourceRecord> records)
         {
             if (_disabled)
-                return Array.Empty<DnsResourceRecord>();
+                return [];
 
             if (records.Count == 1)
             {
                 GenericRecordInfo authRecordInfo = records[0].GetAuthGenericRecordInfo();
 
                 if (authRecordInfo.Disabled)
-                    return Array.Empty<DnsResourceRecord>(); //record disabled
+                    return []; //record disabled
 
                 //update last used on
                 authRecordInfo.LastUsedOn = DateTime.UtcNow;
@@ -154,7 +154,7 @@ namespace DnsServerCore.Dns.Zones
             }
             else
             {
-                deletedRecords = Array.Empty<DnsResourceRecord>();
+                deletedRecords = [];
                 return _entries.TryAdd(type, records);
             }
         }
@@ -264,13 +264,13 @@ namespace DnsServerCore.Dns.Zones
 
             _entries.AddOrUpdate(DnsResourceRecordType.RRSIG, delegate (DnsResourceRecordType key)
             {
-                deleted = Array.Empty<DnsResourceRecord>();
+                deleted = [];
                 return newRRSigRecords;
             },
             delegate (DnsResourceRecordType key, IReadOnlyList<DnsResourceRecord> existingRecords)
             {
                 List<DnsResourceRecord> updatedRecords = new List<DnsResourceRecord>(existingRecords.Count + newRRSigRecords.Count);
-                List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+                List<DnsResourceRecord> deletedRecords = [];
 
                 foreach (DnsResourceRecord existingRecord in existingRecords)
                 {
@@ -318,8 +318,8 @@ namespace DnsServerCore.Dns.Zones
                     break;
             }
 
-            List<DnsResourceRecord> added = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> deleted = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> added = [];
+            List<DnsResourceRecord> deleted = [];
 
             addedRecords = added;
             deletedRecords = deleted;
@@ -409,7 +409,7 @@ namespace DnsServerCore.Dns.Zones
 
         internal IReadOnlyList<DnsResourceRecord> RemoveAllDnssecRecords()
         {
-            List<DnsResourceRecord> allRemovedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> allRemovedRecords = [];
 
             foreach (KeyValuePair<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>> entry in _entries)
             {
@@ -537,12 +537,12 @@ namespace DnsServerCore.Dns.Zones
             if (!_entries.TryGetValue(DnsResourceRecordType.RRSIG, out IReadOnlyList<DnsResourceRecord> rrsigRecords))
             {
                 if ((_entries.Count == 1) && _entries.TryGetValue(DnsResourceRecordType.NS, out _))
-                    return Array.Empty<DnsResourceRecord>(); //delegation NS records are not signed
+                    return []; //delegation NS records are not signed
 
                 throw new InvalidOperationException();
             }
 
-            List<DnsResourceRecordType> typesToRefresh = new List<DnsResourceRecordType>();
+            List<DnsResourceRecordType> typesToRefresh = [];
             DateTime utcNow = DateTime.UtcNow;
 
             foreach (DnsResourceRecord rrsigRecord in rrsigRecords)
@@ -592,9 +592,9 @@ namespace DnsServerCore.Dns.Zones
             DnsNSECRecordData newNSecRecord = new DnsNSECRecordData(nextDomainName, types);
 
             if (!_entries.TryGetValue(DnsResourceRecordType.NSEC, out IReadOnlyList<DnsResourceRecord> existingRecords) || (existingRecords[0].TTL != ttl) || !existingRecords[0].RDATA.Equals(newNSecRecord))
-                return new DnsResourceRecord[] { new DnsResourceRecord(_name, DnsResourceRecordType.NSEC, DnsClass.IN, ttl, newNSecRecord) };
+                return [new DnsResourceRecord(_name, DnsResourceRecordType.NSEC, DnsClass.IN, ttl, newNSecRecord)];
 
-            return Array.Empty<DnsResourceRecord>();
+            return [];
         }
 
         internal IReadOnlyList<DnsResourceRecord> GetUpdatedNSec3RRSet(IReadOnlyList<DnsResourceRecord> newNSec3Records)
@@ -602,7 +602,7 @@ namespace DnsServerCore.Dns.Zones
             if (!_entries.TryGetValue(DnsResourceRecordType.NSEC3, out IReadOnlyList<DnsResourceRecord> existingRecords) || (existingRecords[0].TTL != newNSec3Records[0].TTL) || !existingRecords[0].RDATA.Equals(newNSec3Records[0].RDATA))
                 return newNSec3Records;
 
-            return Array.Empty<DnsResourceRecord>();
+            return [];
         }
 
         internal IReadOnlyList<DnsResourceRecord> CreateNSec3RRSet(string hashedOwnerName, byte[] nextHashedOwnerName, uint ttl, ushort iterations, byte[] salt)
@@ -626,7 +626,7 @@ namespace DnsServerCore.Dns.Zones
             types.Sort();
 
             DnsNSEC3RecordData newNSec3 = new DnsNSEC3RecordData(DnssecNSEC3HashAlgorithm.SHA1, DnssecNSEC3Flags.None, iterations, salt, nextHashedOwnerName, types);
-            return new DnsResourceRecord[] { new DnsResourceRecord(hashedOwnerName, DnsResourceRecordType.NSEC3, DnsClass.IN, ttl, newNSec3) };
+            return [new DnsResourceRecord(hashedOwnerName, DnsResourceRecordType.NSEC3, DnsClass.IN, ttl, newNSec3)];
         }
 
         internal DnsResourceRecord GetPartialNSec3Record(string zoneName, uint ttl, ushort iterations, byte[] salt)
@@ -655,7 +655,7 @@ namespace DnsServerCore.Dns.Zones
 
             types.Sort();
 
-            DnsNSEC3RecordData newNSec3Record = new DnsNSEC3RecordData(DnssecNSEC3HashAlgorithm.SHA1, DnssecNSEC3Flags.None, iterations, salt, Array.Empty<byte>(), types);
+            DnsNSEC3RecordData newNSec3Record = new DnsNSEC3RecordData(DnssecNSEC3HashAlgorithm.SHA1, DnssecNSEC3Flags.None, iterations, salt, [], types);
             return new DnsResourceRecord(newNSec3Record.ComputeHashedOwnerName(_name) + (zoneName.Length > 0 ? "." + zoneName : ""), DnsResourceRecordType.NSEC3, DnsClass.IN, ttl, newNSec3Record);
         }
 
@@ -961,7 +961,7 @@ namespace DnsServerCore.Dns.Zones
                     break;
             }
 
-            return Array.Empty<DnsResourceRecord>();
+            return [];
         }
 
         public IReadOnlyList<DnsResourceRecord> QueryRecordsWildcard(DnsResourceRecordType type, bool dnssecOk, string queryDomain)
@@ -987,7 +987,7 @@ namespace DnsServerCore.Dns.Zones
             if (_entries.TryGetValue(type, out IReadOnlyList<DnsResourceRecord> records))
                 return records;
 
-            return Array.Empty<DnsResourceRecord>();
+            return [];
         }
 
         public override bool ContainsNameServerRecords()

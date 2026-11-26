@@ -99,7 +99,7 @@ internal static class ApiNameServer
     {
         server = null;
         string trimmed = text.Trim();
-        if ((trimmed.Length == 0) || (trimmed.Length > MaxChars))
+        if (trimmed.Length is 0 or > MaxChars)
             return false;
 
         try

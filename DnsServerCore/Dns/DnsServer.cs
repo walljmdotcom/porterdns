@@ -119,7 +119,7 @@ namespace DnsServerCore.Dns
         static readonly IPEndPoint IPENDPOINT_ANY_0 = new IPEndPoint(IPAddress.Any, 0);
         static readonly IReadOnlyCollection<DnsARecordData> _aRecords = [new DnsARecordData(IPAddress.Any)];
         static readonly IReadOnlyCollection<DnsAAAARecordData> _aaaaRecords = [new DnsAAAARecordData(IPAddress.IPv6Any)];
-        static readonly List<SslApplicationProtocol> _doqApplicationProtocols = new List<SslApplicationProtocol>() { new SslApplicationProtocol("doq") };
+        static readonly List<SslApplicationProtocol> _doqApplicationProtocols = [new SslApplicationProtocol("doq")];
 
         string _serverDomain;
         readonly string _configFolder;
@@ -132,12 +132,12 @@ namespace DnsServerCore.Dns
 
         NameServerAddress _thisServer;
 
-        readonly List<Socket> _udpListeners = new List<Socket>();
-        readonly List<Socket> _udpProxyListeners = new List<Socket>();
-        readonly List<Socket> _tcpListeners = new List<Socket>();
-        readonly List<Socket> _tcpProxyListeners = new List<Socket>();
-        readonly List<Socket> _tlsListeners = new List<Socket>();
-        readonly List<QuicListener> _quicListeners = new List<QuicListener>();
+        readonly List<Socket> _udpListeners = [];
+        readonly List<Socket> _udpProxyListeners = [];
+        readonly List<Socket> _tcpListeners = [];
+        readonly List<Socket> _tcpProxyListeners = [];
+        readonly List<Socket> _tlsListeners = [];
+        readonly List<QuicListener> _quicListeners = [];
 
         WebApplication _dohWebService;
 
@@ -527,7 +527,7 @@ namespace DnsServerCore.Dns
             BinaryReader bR = new BinaryReader(s);
 
             int version = bR.ReadByte();
-            if ((version < 1) || (version > 7))
+            if (version is < 1 or > 7)
                 throw new InvalidDataException("DNS Server config version not supported.");
 
             //general
@@ -801,8 +801,8 @@ namespace DnsServerCore.Dns
 
             if (version < 6)
             {
-                int cachePrefetchSampleIntervalMinutes = bR.ReadInt32();
-                int cachePrefetchSampleEligibilityHitsPerHour = bR.ReadInt32();
+                _ = bR.ReadInt32(); //cache prefetch sample interval minutes
+                _ = bR.ReadInt32(); //cache prefetch sample eligibility hits per hour
             }
 
             //blocking
@@ -815,8 +815,8 @@ namespace DnsServerCore.Dns
 
             {
                 //read custom blocking addresses
-                List<DnsARecordData> dnsARecords = new List<DnsARecordData>();
-                List<DnsAAAARecordData> dnsAAAARecords = new List<DnsAAAARecordData>();
+                List<DnsARecordData> dnsARecords = [];
+                List<DnsAAAARecordData> dnsAAAARecords = [];
 
                 int count = bR.ReadByte();
                 if (count > 0)
@@ -1210,9 +1210,7 @@ namespace DnsServerCore.Dns
 
         private void StartTlsCertificateUpdateTimer()
         {
-            if (_tlsCertificateUpdateTimer is null)
-            {
-                _tlsCertificateUpdateTimer = new Timer(delegate (object state)
+            _tlsCertificateUpdateTimer ??= new Timer(delegate (object state)
                 {
                     if (!string.IsNullOrEmpty(_dnsTlsCertificatePath))
                     {
@@ -1238,16 +1236,12 @@ namespace DnsServerCore.Dns
                     }
 
                 }, null, TLS_CERTIFICATE_UPDATE_TIMER_INITIAL_INTERVAL, TLS_CERTIFICATE_UPDATE_TIMER_INTERVAL);
-            }
         }
 
         private void StopTlsCertificateUpdateTimer()
         {
-            if (_tlsCertificateUpdateTimer is not null)
-            {
-                _tlsCertificateUpdateTimer.Dispose();
-                _tlsCertificateUpdateTimer = null;
-            }
+            _tlsCertificateUpdateTimer?.Dispose();
+            _tlsCertificateUpdateTimer = null;
         }
 
         /// <param name="source">Where the certificate came from, for the log.</param>
@@ -1268,7 +1262,7 @@ namespace DnsServerCore.Dns
                 ServerCertificateContext = certificateContext
             };
 
-            List<SslApplicationProtocol> applicationProtocols = new List<SslApplicationProtocol>();
+            List<SslApplicationProtocol> applicationProtocols = [];
 
             if (_enableDnsOverHttp3)
                 applicationProtocols.Add(new SslApplicationProtocol("h3"));
@@ -1412,7 +1406,7 @@ namespace DnsServerCore.Dns
                 const uint IOC_VENDOR = 0x18000000;
                 const uint SIO_UDP_CONNRESET = IOC_IN | IOC_VENDOR | 12;
 
-                udpListener.IOControl((IOControlCode)SIO_UDP_CONNRESET, new byte[] { Convert.ToByte(false) }, null);
+                udpListener.IOControl((IOControlCode)SIO_UDP_CONNRESET, [Convert.ToByte(false)], null);
             }
 
             #endregion
@@ -1626,22 +1620,12 @@ namespace DnsServerCore.Dns
 
                                 try
                                 {
-                                    List<Socket> listeners;
-
-                                    switch (protocol)
+                                    List<Socket> listeners = protocol switch
                                     {
-                                        case DnsTransportProtocol.Udp:
-                                            listeners = _udpListeners;
-                                            break;
-
-                                        case DnsTransportProtocol.UdpProxy:
-                                            listeners = _udpProxyListeners;
-                                            break;
-
-                                        default:
-                                            throw new InvalidOperationException();
-                                    }
-
+                                        DnsTransportProtocol.Udp => _udpListeners,
+                                        DnsTransportProtocol.UdpProxy => _udpProxyListeners,
+                                        _ => throw new InvalidOperationException(),
+                                    };
                                     lock (listeners)
                                     {
                                         //check if socket already exists for source EP
@@ -1722,7 +1706,7 @@ namespace DnsServerCore.Dns
                         break; //server stopping
 
                     default:
-                        if ((_state == ServiceState.Stopping) || (_state == ServiceState.Stopped))
+                        if (_state is ServiceState.Stopping or ServiceState.Stopped)
                             return; //server stopping
 
                         _log.Write(ex);
@@ -1731,7 +1715,7 @@ namespace DnsServerCore.Dns
             }
             catch (Exception ex)
             {
-                if ((_state == ServiceState.Stopping) || (_state == ServiceState.Stopped))
+                if (_state is ServiceState.Stopping or ServiceState.Stopped)
                     return; //server stopping
 
                 _log.Write(ex);
@@ -1784,7 +1768,7 @@ namespace DnsServerCore.Dns
                         if (response.IsSigned)
                         {
                             //rfc8945 section 5.3
-                            response = new DnsDatagram(response.Identifier, true, response.OPCODE, response.AuthoritativeAnswer, true, response.RecursionDesired, response.RecursionAvailable, response.AuthenticData, response.CheckingDisabled, DnsResponseCode.NoError, response.Question, null, null, new DnsResourceRecord[] { response.Additional[response.Additional.Count - 1] }, request.EDNS is null ? ushort.MinValue : _udpPayloadSize) { Tag = DnsServerResponseType.Authoritative };
+                            response = new DnsDatagram(response.Identifier, true, response.OPCODE, response.AuthoritativeAnswer, true, response.RecursionDesired, response.RecursionAvailable, response.AuthenticData, response.CheckingDisabled, DnsResponseCode.NoError, response.Question, null, null, [response.Additional[response.Additional.Count - 1]], request.EDNS is null ? ushort.MinValue : _udpPayloadSize) { Tag = DnsServerResponseType.Authoritative };
                         }
                         else
                         {
@@ -1811,7 +1795,7 @@ namespace DnsServerCore.Dns
                                     break;
 
                                 case DnsResourceRecordType.IXFR:
-                                    response = new DnsDatagram(response.Identifier, true, response.OPCODE, response.AuthoritativeAnswer, false, response.RecursionDesired, response.RecursionAvailable, response.AuthenticData, response.CheckingDisabled, response.RCODE, response.Question, new DnsResourceRecord[] { response.Answer[0] }, null, null, request.EDNS is null ? ushort.MinValue : _udpPayloadSize) { Tag = DnsServerResponseType.Authoritative }; //truncate response
+                                    response = new DnsDatagram(response.Identifier, true, response.OPCODE, response.AuthoritativeAnswer, false, response.RecursionDesired, response.RecursionAvailable, response.AuthenticData, response.CheckingDisabled, response.RCODE, response.Question, [response.Answer[0]], null, null, request.EDNS is null ? ushort.MinValue : _udpPayloadSize) { Tag = DnsServerResponseType.Authoritative }; //truncate response
                                     break;
 
                                 default:
@@ -1837,7 +1821,7 @@ namespace DnsServerCore.Dns
             }
             catch (Exception ex)
             {
-                if ((_state == ServiceState.Stopping) || (_state == ServiceState.Stopped))
+                if (_state is ServiceState.Stopping or ServiceState.Stopped)
                     return; //server stopping
 
                 _queryLog?.Write(remoteEP, protocol, request, null);
@@ -1880,7 +1864,7 @@ namespace DnsServerCore.Dns
             }
             catch (Exception ex)
             {
-                if ((_state == ServiceState.Stopping) || (_state == ServiceState.Stopped))
+                if (_state is ServiceState.Stopping or ServiceState.Stopped)
                     return; //server stopping
 
                 _log.Write(localEP, protocol, ex);
@@ -2136,7 +2120,7 @@ namespace DnsServerCore.Dns
             }
             catch (Exception ex)
             {
-                if ((_state == ServiceState.Stopping) || (_state == ServiceState.Stopped))
+                if (_state is ServiceState.Stopping or ServiceState.Stopped)
                     return; //server stopping
 
                 _log.Write(quicListener.LocalEndPoint, DnsTransportProtocol.Quic, ex);
@@ -2292,8 +2276,7 @@ namespace DnsServerCore.Dns
                             remoteEP = new IPEndPoint(address, 0);
                     }
 
-                    if (remoteEP is null)
-                        remoteEP = IPENDPOINT_ANY_0;
+                    remoteEP ??= IPENDPOINT_ANY_0;
                 }
                 else
                 {
@@ -2440,10 +2423,8 @@ namespace DnsServerCore.Dns
                     {
                         await TechnitiumLibrary.TaskExtensions.TimeoutAsync(async delegate (CancellationToken cancellationToken1)
                         {
-                            await using (Stream s = response.Body)
-                            {
-                                await mS.CopyToAsync(s, 512, cancellationToken1);
-                            }
+                            await using Stream s = response.Body;
+                            await mS.CopyToAsync(s, 512, cancellationToken1);
                         }, _tcpSendTimeout, cancellationToken);
                     }
                     catch (OperationCanceledException)
@@ -2471,28 +2452,17 @@ namespace DnsServerCore.Dns
 
         private bool IsRecursionAllowed(IPAddress remoteIP)
         {
-            switch (_recursion)
+            return _recursion switch
             {
-                case DnsServerRecursion.Allow:
-                    return true;
-
-                case DnsServerRecursion.AllowOnlyForPrivateNetworks:
-                    switch (remoteIP.AddressFamily)
-                    {
-                        case AddressFamily.InterNetwork:
-                        case AddressFamily.InterNetworkV6:
-                            return NetUtilities.IsPrivateIP(remoteIP);
-
-                        default:
-                            return false;
-                    }
-
-                case DnsServerRecursion.UseSpecifiedNetworkACL:
-                    return NetworkAccessControl.IsAddressAllowed(remoteIP, _recursionNetworkACL, true);
-
-                default:
-                    return false;
-            }
+                DnsServerRecursion.Allow => true,
+                DnsServerRecursion.AllowOnlyForPrivateNetworks => remoteIP.AddressFamily switch
+                {
+                    AddressFamily.InterNetwork or AddressFamily.InterNetworkV6 => NetUtilities.IsPrivateIP(remoteIP),
+                    _ => false,
+                },
+                DnsServerRecursion.UseSpecifiedNetworkACL => NetworkAccessControl.IsAddressAllowed(remoteIP, _recursionNetworkACL, true),
+                _ => false,
+            };
         }
 
         private async Task<DnsDatagram> ProcessRequestAsync(DnsDatagram request, IPEndPoint remoteEP, DnsTransportProtocol protocol, bool isRecursionAllowed)
@@ -2762,32 +2732,14 @@ namespace DnsServerCore.Dns
 
             async Task<bool> IsUpdatePermittedAsync()
             {
-                bool isUpdateAllowed;
-
-                switch (zoneInfo.Update)
+                var isUpdateAllowed = zoneInfo.Update switch
                 {
-                    case AuthZoneUpdate.Allow:
-                        isUpdateAllowed = true;
-                        break;
-
-                    case AuthZoneUpdate.AllowOnlyZoneNameServers:
-                        isUpdateAllowed = await IsZoneNameServerAllowedAsync();
-                        break;
-
-                    case AuthZoneUpdate.UseSpecifiedNetworkACL:
-                        isUpdateAllowed = NetworkAccessControl.IsAddressAllowed(remoteEP.Address, zoneInfo.UpdateNetworkACL);
-                        break;
-
-                    case AuthZoneUpdate.AllowZoneNameServersAndUseSpecifiedNetworkACL:
-                        isUpdateAllowed = NetworkAccessControl.IsAddressAllowed(remoteEP.Address, zoneInfo.UpdateNetworkACL) || await IsZoneNameServerAllowedAsync();
-                        break;
-
-                    case AuthZoneUpdate.Deny:
-                    default:
-                        isUpdateAllowed = false;
-                        break;
-                }
-
+                    AuthZoneUpdate.Allow => true,
+                    AuthZoneUpdate.AllowOnlyZoneNameServers => await IsZoneNameServerAllowedAsync(),
+                    AuthZoneUpdate.UseSpecifiedNetworkACL => NetworkAccessControl.IsAddressAllowed(remoteEP.Address, zoneInfo.UpdateNetworkACL),
+                    AuthZoneUpdate.AllowZoneNameServersAndUseSpecifiedNetworkACL => NetworkAccessControl.IsAddressAllowed(remoteEP.Address, zoneInfo.UpdateNetworkACL) || await IsZoneNameServerAllowedAsync(),
+                    _ => false,
+                };
                 if (!isUpdateAllowed)
                 {
                     _log.Write(remoteEP, protocol, "DNS Server refused a zone UPDATE request since the request IP address is not allowed by the zone: " + zoneInfo.DisplayName);
@@ -2814,7 +2766,7 @@ namespace DnsServerCore.Dns
                         {
                             if (
                                   uRecord.Name.Equals(policy.Key, StringComparison.OrdinalIgnoreCase) ||
-                                  (policy.Key.StartsWith("*.", StringComparison.Ordinal) && uRecord.Name.EndsWith(policy.Key.Substring(1), StringComparison.OrdinalIgnoreCase))
+                                  (policy.Key.StartsWith("*.", StringComparison.Ordinal) && uRecord.Name.EndsWith(policy.Key[1..], StringComparison.OrdinalIgnoreCase))
                                )
                             {
                                 foreach (DnsResourceRecordType allowedType in policy.Value)
@@ -2851,7 +2803,7 @@ namespace DnsServerCore.Dns
                     {
                         //process prerequisite section
                         {
-                            Dictionary<string, Dictionary<DnsResourceRecordType, List<DnsResourceRecord>>> temp = new Dictionary<string, Dictionary<DnsResourceRecordType, List<DnsResourceRecord>>>();
+                            Dictionary<string, Dictionary<DnsResourceRecordType, List<DnsResourceRecord>>> temp = [];
 
                             foreach (DnsResourceRecord prRecord in request.Answer)
                             {
@@ -2908,13 +2860,13 @@ namespace DnsServerCore.Dns
 
                                     if (!temp.TryGetValue(recordName, out Dictionary<DnsResourceRecordType, List<DnsResourceRecord>> rrsetEntry))
                                     {
-                                        rrsetEntry = new Dictionary<DnsResourceRecordType, List<DnsResourceRecord>>();
+                                        rrsetEntry = [];
                                         temp.Add(recordName, rrsetEntry);
                                     }
 
                                     if (!rrsetEntry.TryGetValue(prRecord.Type, out List<DnsResourceRecord> rrset))
                                     {
-                                        rrset = new List<DnsResourceRecord>();
+                                        rrset = [];
                                         rrsetEntry.Add(prRecord.Type, rrset);
                                     }
 
@@ -3031,13 +2983,13 @@ namespace DnsServerCore.Dns
                             }
 
                             //update
-                            Dictionary<string, Dictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>>> originalRRSets = new Dictionary<string, Dictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>>>();
+                            Dictionary<string, Dictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>>> originalRRSets = [];
 
                             void AddToOriginalRRSets(string domain, DnsResourceRecordType type, IReadOnlyList<DnsResourceRecord> existingRRSet)
                             {
                                 if (!originalRRSets.TryGetValue(domain, out Dictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>> originalRRSetEntries))
                                 {
-                                    originalRRSetEntries = new Dictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>>();
+                                    originalRRSetEntries = [];
                                     originalRRSets.Add(domain, originalRRSetEntries);
                                 }
 
@@ -3353,24 +3305,14 @@ namespace DnsServerCore.Dns
 
             async Task<bool> IsZoneTransferAllowed(ApexZone apexZone)
             {
-                switch (apexZone.ZoneTransfer)
+                return apexZone.ZoneTransfer switch
                 {
-                    case AuthZoneTransfer.Allow:
-                        return true;
-
-                    case AuthZoneTransfer.AllowOnlyZoneNameServers:
-                        return await IsZoneNameServerAllowedAsync(apexZone);
-
-                    case AuthZoneTransfer.UseSpecifiedNetworkACL:
-                        return NetworkAccessControl.IsAddressAllowed(remoteEP.Address, apexZone.ZoneTransferNetworkACL);
-
-                    case AuthZoneTransfer.AllowZoneNameServersAndUseSpecifiedNetworkACL:
-                        return NetworkAccessControl.IsAddressAllowed(remoteEP.Address, apexZone.ZoneTransferNetworkACL) || await IsZoneNameServerAllowedAsync(apexZone);
-
-                    case AuthZoneTransfer.Deny:
-                    default:
-                        return false;
-                }
+                    AuthZoneTransfer.Allow => true,
+                    AuthZoneTransfer.AllowOnlyZoneNameServers => await IsZoneNameServerAllowedAsync(apexZone),
+                    AuthZoneTransfer.UseSpecifiedNetworkACL => NetworkAccessControl.IsAddressAllowed(remoteEP.Address, apexZone.ZoneTransferNetworkACL),
+                    AuthZoneTransfer.AllowZoneNameServersAndUseSpecifiedNetworkACL => NetworkAccessControl.IsAddressAllowed(remoteEP.Address, apexZone.ZoneTransferNetworkACL) || await IsZoneNameServerAllowedAsync(apexZone),
+                    _ => false,
+                };
             }
 
             bool IsTsigAuthenticated(ApexZone apexZone)
@@ -3440,7 +3382,7 @@ namespace DnsServerCore.Dns
             if (request.EDNS is not null)
             {
                 //RFC 7314 EDNS EXPIRE option support
-                if ((zoneInfo.ApexZone is PrimaryZone) || (zoneInfo.ApexZone is SecondaryZone) || (zoneInfo.ApexZone is ForwarderZone))
+                if (zoneInfo.ApexZone is PrimaryZone or SecondaryZone or ForwarderZone)
                 {
                     foreach (EDnsOption option in request.EDNS.Options)
                     {
@@ -3566,8 +3508,7 @@ namespace DnsServerCore.Dns
                                 return response;
 
                             case DnsResourceRecordType.APP:
-                                if (context is null)
-                                    context = new DnsClient.ResolverContext();
+                                context ??= new DnsClient.ResolverContext();
 
                                 response = await ProcessAPPAsync(request, response, remoteEP, protocol, isRecursionAllowed, _clientTimeout, context);
                                 if (response is null)
@@ -3654,8 +3595,7 @@ namespace DnsServerCore.Dns
         private DnsDatagram ForwardingRulesQuery(DnsDatagram request, IPEndPoint remoteEP)
         {
             DnsDatagram response = ForwardingRules?.Answer(request, remoteEP ?? IPENDPOINT_ANY_0);
-            if (response is not null)
-                response.Tag = DnsServerResponseType.Authoritative;
+            response?.Tag = DnsServerResponseType.Authoritative;
 
             return response;
         }
@@ -3804,7 +3744,7 @@ namespace DnsServerCore.Dns
                     break;
                 }
 
-                DnsDatagram newRequest = new DnsDatagram(0, false, DnsOpcode.StandardQuery, false, false, request.RecursionDesired, false, false, request.CheckingDisabled, DnsResponseCode.NoError, new DnsQuestionRecord[] { new DnsQuestionRecord(cnameDomain, request.Question[0].Type, request.Question[0].Class) }, null, null, null, _udpPayloadSize, _dnssecValidation && request.DnssecOk ? EDnsHeaderFlags.DNSSEC_OK : EDnsHeaderFlags.None, eDnsClientSubnetOption);
+                DnsDatagram newRequest = new DnsDatagram(0, false, DnsOpcode.StandardQuery, false, false, request.RecursionDesired, false, false, request.CheckingDisabled, DnsResponseCode.NoError, [new DnsQuestionRecord(cnameDomain, request.Question[0].Type, request.Question[0].Class)], null, null, null, _udpPayloadSize, _dnssecValidation && request.DnssecOk ? EDnsHeaderFlags.DNSSEC_OK : EDnsHeaderFlags.None, eDnsClientSubnetOption);
 
                 //query authoritative zone first
                 newResponse = await AuthoritativeQueryAsync(newRequest, isRecursionAllowed, remoteEP);
@@ -3887,7 +3827,7 @@ namespace DnsServerCore.Dns
 
                 foreach (DnsResourceRecord newResponseAnswerRecord in newResponse.Answer)
                 {
-                    if ((newResponseAnswerRecord.Type == DnsResourceRecordType.CNAME) || (newResponseAnswerRecord.Type == DnsResourceRecordType.DNAME))
+                    if (newResponseAnswerRecord.Type is DnsResourceRecordType.CNAME or DnsResourceRecordType.DNAME)
                     {
                         foreach (DnsResourceRecord answerRecord in newAnswer)
                         {
@@ -3988,7 +3928,7 @@ namespace DnsServerCore.Dns
                     }
                     else
                     {
-                        List<DnsResourceRecord> newAdditional = new List<DnsResourceRecord>();
+                        List<DnsResourceRecord> newAdditional = [];
 
                         foreach (DnsResourceRecord additionalRecord in newResponse.Additional)
                         {
@@ -4034,7 +3974,7 @@ namespace DnsServerCore.Dns
 
                 do
                 {
-                    DnsDatagram newRequest = new DnsDatagram(0, false, DnsOpcode.StandardQuery, false, false, request.RecursionDesired, false, false, request.CheckingDisabled, DnsResponseCode.NoError, new DnsQuestionRecord[] { new DnsQuestionRecord(lastDomain, request.Question[0].Type, request.Question[0].Class) }, null, null, null, _udpPayloadSize, _dnssecValidation && request.DnssecOk ? EDnsHeaderFlags.DNSSEC_OK : EDnsHeaderFlags.None, eDnsClientSubnetOption);
+                    DnsDatagram newRequest = new DnsDatagram(0, false, DnsOpcode.StandardQuery, false, false, request.RecursionDesired, false, false, request.CheckingDisabled, DnsResponseCode.NoError, [new DnsQuestionRecord(lastDomain, request.Question[0].Type, request.Question[0].Class)], null, null, null, _udpPayloadSize, _dnssecValidation && request.DnssecOk ? EDnsHeaderFlags.DNSSEC_OK : EDnsHeaderFlags.None, eDnsClientSubnetOption);
 
                     //query authoritative zone first
                     DnsDatagram newResponse = await AuthoritativeQueryAsync(newRequest, isRecursionAllowed, remoteEP);
@@ -4081,14 +4021,14 @@ namespace DnsServerCore.Dns
                         return null; //cannot proceed to resolve further
 
                     if (newResponse.Answer.Count == 0)
-                        return Array.Empty<DnsResourceRecord>(); //NO DATA
+                        return []; //NO DATA
 
                     DnsResourceRecordType questionType = request.Question[0].Type;
                     DnsResourceRecord lastRR = newResponse.GetLastAnswerRecord();
                     if (lastRR.Type == questionType)
                     {
                         //found final answer
-                        List<DnsResourceRecord> answers = new List<DnsResourceRecord>();
+                        List<DnsResourceRecord> answers = [];
 
                         foreach (DnsResourceRecord answer in newResponse.Answer)
                         {
@@ -4120,7 +4060,7 @@ namespace DnsServerCore.Dns
                                 foreach (DnsResourceRecord newAnswer in newResponse.Answer)
                                     resolveQueue.Enqueue(ResolveANAMEAsync(newAnswer, queryCount));
 
-                                return Array.Empty<DnsResourceRecord>();
+                                return [];
                             }
                             break;
 
@@ -4130,7 +4070,7 @@ namespace DnsServerCore.Dns
 
                         default:
                             //aname/cname was resolved, but no answer found
-                            return Array.Empty<DnsResourceRecord>();
+                            return [];
                     }
                 }
                 while (++queryCount < MAX_CNAME_HOPS);
@@ -4139,7 +4079,7 @@ namespace DnsServerCore.Dns
                 return null;
             }
 
-            List<DnsResourceRecord> responseAnswer = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> responseAnswer = [];
 
             foreach (DnsResourceRecord answer in response.Answer)
             {
@@ -4323,7 +4263,7 @@ namespace DnsServerCore.Dns
                         }
                     }
                 }
-                else if ((requestECS.Family != EDnsClientSubnetAddressFamily.IPv4) && (requestECS.Family != EDnsClientSubnetAddressFamily.IPv6))
+                else if (requestECS.Family is not EDnsClientSubnetAddressFamily.IPv4 and not EDnsClientSubnetAddressFamily.IPv6)
                 {
                     return new DnsDatagram(request.Identifier, true, DnsOpcode.StandardQuery, false, false, request.RecursionDesired, true, false, request.CheckingDisabled, DnsResponseCode.FormatError, request.Question) { Tag = DnsServerResponseType.Authoritative };
                 }
@@ -4996,65 +4936,63 @@ namespace DnsServerCore.Dns
                     return await ConcurrentConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, conditionalForwardersEntry.Value, context);
             }
 
-            List<byte> priorities = new List<byte>(conditionalForwarderGroups.Keys);
+            List<byte> priorities = [.. conditionalForwarderGroups.Keys];
             priorities.Sort();
 
-            using (CancellationTokenSource cancellationTokenSource = new CancellationTokenSource())
+            using CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
+            CancellationToken currentCancellationToken = cancellationTokenSource.Token;
+
+            DnsDatagram lastResponse = null;
+            Exception lastException = null;
+
+            foreach (byte priority in priorities)
             {
-                CancellationToken currentCancellationToken = cancellationTokenSource.Token;
+                if (!conditionalForwarderGroups.TryGetValue(priority, out List<DnsResourceRecord> conditionalForwardersEntry))
+                    continue;
 
-                DnsDatagram lastResponse = null;
-                Exception lastException = null;
+                Task<DnsDatagram> priorityTask = ConcurrentConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, conditionalForwardersEntry, context, currentCancellationToken);
 
-                foreach (byte priority in priorities)
+                try
                 {
-                    if (!conditionalForwarderGroups.TryGetValue(priority, out List<DnsResourceRecord> conditionalForwardersEntry))
-                        continue;
+                    DnsDatagram priorityTaskResponse = await priorityTask; //await to get response
 
-                    Task<DnsDatagram> priorityTask = ConcurrentConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, conditionalForwardersEntry, context, currentCancellationToken);
-
-                    try
+                    switch (priorityTaskResponse.RCODE)
                     {
-                        DnsDatagram priorityTaskResponse = await priorityTask; //await to get response
+                        case DnsResponseCode.NoError:
+                        case DnsResponseCode.NxDomain:
+                        case DnsResponseCode.YXDomain:
+                            cancellationTokenSource.Cancel(); //to stop other priority resolver tasks
+                            return priorityTaskResponse;
 
-                        switch (priorityTaskResponse.RCODE)
-                        {
-                            case DnsResponseCode.NoError:
-                            case DnsResponseCode.NxDomain:
-                            case DnsResponseCode.YXDomain:
-                                cancellationTokenSource.Cancel(); //to stop other priority resolver tasks
-                                return priorityTaskResponse;
-
-                            default:
-                                //keep response
-                                lastResponse = priorityTaskResponse;
-                                break;
-                        }
+                        default:
+                            //keep response
+                            lastResponse = priorityTaskResponse;
+                            break;
                     }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        lastException = ex;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    lastException = ex;
 
-                        if (lastException is AggregateException)
-                            lastException = lastException.InnerException;
-                    }
-
-                    if (dnsCache is not ResolverPrefetchDnsCache)
-                        dnsCache = new ResolverPrefetchDnsCache(this, question); //to prevent low priority tasks to read failure response from cache
+                    if (lastException is AggregateException)
+                        lastException = lastException.InnerException;
                 }
 
-                if (lastResponse is not null)
-                    return lastResponse;
-
-                if (lastException is not null)
-                    ExceptionDispatchInfo.Capture(lastException).Throw();
-
-                throw new InvalidOperationException();
+                if (dnsCache is not ResolverPrefetchDnsCache)
+                    dnsCache = new ResolverPrefetchDnsCache(this, question); //to prevent low priority tasks to read failure response from cache
             }
+
+            if (lastResponse is not null)
+                return lastResponse;
+
+            if (lastException is not null)
+                ExceptionDispatchInfo.Capture(lastException).Throw();
+
+            throw new InvalidOperationException();
         }
 
         private async Task<DnsDatagram> ConcurrentConditionalForwarderResolveAsync(DnsQuestionRecord question, NetworkAddress eDnsClientSubnet, bool advancedForwardingClientSubnet, IDnsCache dnsCache, List<DnsResourceRecord> conditionalForwarders, DnsClient.ResolverContext context, CancellationToken cancellationToken = default)
@@ -5065,80 +5003,78 @@ namespace DnsServerCore.Dns
                 return await ConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, conditionalForwarder.RDATA as DnsForwarderRecordData, conditionalForwarder.Name, context, cancellationToken);
             }
 
-            using (CancellationTokenSource cancellationTokenSource = new CancellationTokenSource())
+            using CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
+            using CancellationTokenRegistration r = cancellationToken.Register(cancellationTokenSource.Cancel);
+
+            CancellationToken currentCancellationToken = cancellationTokenSource.Token;
+            List<Task<DnsDatagram>> tasks = new List<Task<DnsDatagram>>(conditionalForwarders.Count);
+
+            //start worker tasks
+            foreach (DnsResourceRecord conditionalForwarder in conditionalForwarders)
             {
-                using CancellationTokenRegistration r = cancellationToken.Register(cancellationTokenSource.Cancel);
+                if (conditionalForwarder.Type != DnsResourceRecordType.FWD)
+                    continue;
 
-                CancellationToken currentCancellationToken = cancellationTokenSource.Token;
-                List<Task<DnsDatagram>> tasks = new List<Task<DnsDatagram>>(conditionalForwarders.Count);
+                DnsForwarderRecordData forwarder = conditionalForwarder.RDATA as DnsForwarderRecordData;
 
-                //start worker tasks
-                foreach (DnsResourceRecord conditionalForwarder in conditionalForwarders)
+                tasks.Add(Task.Factory.StartNew(delegate ()
                 {
-                    if (conditionalForwarder.Type != DnsResourceRecordType.FWD)
-                        continue;
-
-                    DnsForwarderRecordData forwarder = conditionalForwarder.RDATA as DnsForwarderRecordData;
-
-                    tasks.Add(Task.Factory.StartNew(delegate ()
-                    {
-                        return ConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, forwarder, conditionalForwarder.Name, context, currentCancellationToken);
-                    }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Current).Unwrap());
-                }
-
-                //wait for first positive response, or for all tasks to fault
-                DnsDatagram lastResponse = null;
-                Exception lastException = null;
-
-                while (tasks.Count > 0)
-                {
-                    Task<DnsDatagram> completedTask = await Task.WhenAny(tasks);
-
-                    try
-                    {
-                        DnsDatagram taskResponse = await completedTask; //await to get response
-
-                        switch (taskResponse.RCODE)
-                        {
-                            case DnsResponseCode.NoError:
-                            case DnsResponseCode.NxDomain:
-                            case DnsResponseCode.YXDomain:
-                                cancellationTokenSource.Cancel(); //to stop other resolver tasks
-                                return taskResponse;
-
-                            default:
-                                //copy EDE from last response
-                                if (lastResponse is not null)
-                                    taskResponse = taskResponse.CloneAndAddDnsClientExtendedErrorsFrom(lastResponse);
-
-                                //keep response
-                                lastResponse = taskResponse;
-                                break;
-                        }
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        lastException = ex;
-
-                        if (lastException is AggregateException)
-                            lastException = lastException.InnerException;
-                    }
-
-                    tasks.Remove(completedTask);
-                }
-
-                if (lastResponse is not null)
-                    return lastResponse;
-
-                if (lastException is not null)
-                    ExceptionDispatchInfo.Capture(lastException).Throw();
-
-                throw new InvalidOperationException();
+                    return ConditionalForwarderResolveAsync(question, eDnsClientSubnet, advancedForwardingClientSubnet, dnsCache, forwarder, conditionalForwarder.Name, context, currentCancellationToken);
+                }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Current).Unwrap());
             }
+
+            //wait for first positive response, or for all tasks to fault
+            DnsDatagram lastResponse = null;
+            Exception lastException = null;
+
+            while (tasks.Count > 0)
+            {
+                Task<DnsDatagram> completedTask = await Task.WhenAny(tasks);
+
+                try
+                {
+                    DnsDatagram taskResponse = await completedTask; //await to get response
+
+                    switch (taskResponse.RCODE)
+                    {
+                        case DnsResponseCode.NoError:
+                        case DnsResponseCode.NxDomain:
+                        case DnsResponseCode.YXDomain:
+                            cancellationTokenSource.Cancel(); //to stop other resolver tasks
+                            return taskResponse;
+
+                        default:
+                            //copy EDE from last response
+                            if (lastResponse is not null)
+                                taskResponse = taskResponse.CloneAndAddDnsClientExtendedErrorsFrom(lastResponse);
+
+                            //keep response
+                            lastResponse = taskResponse;
+                            break;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    lastException = ex;
+
+                    if (lastException is AggregateException)
+                        lastException = lastException.InnerException;
+                }
+
+                tasks.Remove(completedTask);
+            }
+
+            if (lastResponse is not null)
+                return lastResponse;
+
+            if (lastException is not null)
+                ExceptionDispatchInfo.Capture(lastException).Throw();
+
+            throw new InvalidOperationException();
         }
 
         private Task<DnsDatagram> ConditionalForwarderResolveAsync(DnsQuestionRecord question, NetworkAddress eDnsClientSubnet, bool advancedForwardingClientSubnet, IDnsCache dnsCache, DnsForwarderRecordData forwarder, string conditionalForwardingZoneCut, DnsClient.ResolverContext context, CancellationToken cancellationToken = default)
@@ -5180,22 +5116,11 @@ namespace DnsServerCore.Dns
                 response = resolveResponse.CheckingDisabledResponse;
             else
                 response = resolveResponse.Response;
-
-            DnsResponseCode rCode;
-
-            switch (response.RCODE)
+            var rCode = response.RCODE switch
             {
-                case DnsResponseCode.NoError:
-                case DnsResponseCode.NxDomain:
-                case DnsResponseCode.YXDomain:
-                    rCode = response.RCODE;
-                    break;
-
-                default:
-                    rCode = DnsResponseCode.ServerFailure;
-                    break;
-            }
-
+                DnsResponseCode.NoError or DnsResponseCode.NxDomain or DnsResponseCode.YXDomain => response.RCODE,
+                _ => DnsResponseCode.ServerFailure,
+            };
             bool dnssecOk = _dnssecValidation && request.DnssecOk;
             IReadOnlyList<DnsResourceRecord> answer;
             IReadOnlyList<DnsResourceRecord> authority;
@@ -5887,32 +5812,22 @@ namespace DnsServerCore.Dns
             if (_enableDnsOverHttp3)
                 return true;
 
-            switch (Environment.OSVersion.Platform)
+            return Environment.OSVersion.Platform switch
             {
-                case PlatformID.Win32NT:
-                    return Environment.OSVersion.Version.Major >= 10; //http/2 supported on Windows Server 2016, Windows 10, or later
-
-                case PlatformID.Unix:
-                    return true; //http/2 supported on Linux with OpenSSL 1.0.2 or later (for example, Ubuntu 16.04, or later)
-
-                default:
-                    return false;
-            }
+                PlatformID.Win32NT => Environment.OSVersion.Version.Major >= 10,//http/2 supported on Windows Server 2016, Windows 10, or later
+                PlatformID.Unix => true,//http/2 supported on Linux with OpenSSL 1.0.2 or later (for example, Ubuntu 16.04, or later)
+                _ => false,
+            };
         }
 
         internal static bool IsUnixDomainSocketSupported()
         {
-            switch (Environment.OSVersion.Platform)
+            return Environment.OSVersion.Platform switch
             {
-                case PlatformID.Unix:
-                    return true;
-
-                case PlatformID.Win32NT:
-                    return Environment.OSVersion.Version.Major >= 10; //unix sockets are supported on Windows Server 2019 (oct update 1809), Windows 10 (Insider Build 17063), or later
-
-                default:
-                    return false;
-            }
+                PlatformID.Unix => true,
+                PlatformID.Win32NT => Environment.OSVersion.Version.Major >= 10,//unix sockets are supported on Windows Server 2019 (oct update 1809), Windows 10 (Insider Build 17063), or later
+                _ => false,
+            };
         }
 
         #endregion
@@ -6248,11 +6163,8 @@ namespace DnsServerCore.Dns
 
             lock (_qpmLimitSamplingTimerLock)
             {
-                if (_qpmLimitSamplingTimer is not null)
-                {
-                    _qpmLimitSamplingTimer.Dispose();
-                    _qpmLimitSamplingTimer = null;
-                }
+                _qpmLimitSamplingTimer?.Dispose();
+                _qpmLimitSamplingTimer = null;
             }
 
             foreach (Socket udpListener in _udpListeners)
@@ -6436,8 +6348,7 @@ namespace DnsServerCore.Dns
                 if (_defaultResponsiblePerson is not null)
                     return _defaultResponsiblePerson;
 
-                if (_fallbackResponsiblePerson is null)
-                    _fallbackResponsiblePerson = new MailAddress("hostadmin@" + _serverDomain);
+                _fallbackResponsiblePerson ??= new MailAddress("hostadmin@" + _serverDomain);
 
                 return _fallbackResponsiblePerson;
             }
@@ -6548,7 +6459,7 @@ namespace DnsServerCore.Dns
             get { return _udpPayloadSize; }
             set
             {
-                if ((value < 512) || (value > 4096))
+                if (value is < 512 or > 4096)
                     throw new ArgumentOutOfRangeException(nameof(UdpPayloadSize), "Invalid EDNS UDP payload size: valid range is 512-4096 bytes.");
 
                 _udpPayloadSize = value;
@@ -6664,7 +6575,7 @@ namespace DnsServerCore.Dns
             {
                 if (value is null)
                 {
-                    _qpmPrefixLimitsIPv4 = new Dictionary<int, (int, int)>();
+                    _qpmPrefixLimitsIPv4 = [];
                 }
                 else if (value.Count > byte.MaxValue)
                 {
@@ -6674,7 +6585,7 @@ namespace DnsServerCore.Dns
                 {
                     foreach (KeyValuePair<int, (int, int)> qpmPrefixLimit in value)
                     {
-                        if ((qpmPrefixLimit.Key < 0) || (qpmPrefixLimit.Key > 32))
+                        if (qpmPrefixLimit.Key is < 0 or > 32)
                             throw new ArgumentOutOfRangeException(nameof(QpmPrefixLimitsIPv4), "QPM limit IPv4 prefix valid range is between 0 and 32.");
 
                         if ((qpmPrefixLimit.Value.Item1 < 0) || (qpmPrefixLimit.Value.Item2 < 0))
@@ -6695,7 +6606,7 @@ namespace DnsServerCore.Dns
             {
                 if (value is null)
                 {
-                    _qpmPrefixLimitsIPv6 = new Dictionary<int, (int, int)>();
+                    _qpmPrefixLimitsIPv6 = [];
                 }
                 else if (value.Count > byte.MaxValue)
                 {
@@ -6705,7 +6616,7 @@ namespace DnsServerCore.Dns
                 {
                     foreach (KeyValuePair<int, (int, int)> qpmPrefixLimit in value)
                     {
-                        if ((qpmPrefixLimit.Key < 0) || (qpmPrefixLimit.Key > 128))
+                        if (qpmPrefixLimit.Key is < 0 or > 128)
                             throw new ArgumentOutOfRangeException(nameof(QpmPrefixLimitsIPv6), "QPM limit IPv6 prefix valid range is between 0 and 128.");
 
                         if ((qpmPrefixLimit.Value.Item1 < 0) || (qpmPrefixLimit.Value.Item2 < 0))
@@ -6724,7 +6635,7 @@ namespace DnsServerCore.Dns
             get { return _qpmLimitSampleMinutes; }
             set
             {
-                if ((value < 1) || (value > 60))
+                if (value is < 1 or > 60)
                     throw new ArgumentOutOfRangeException(nameof(QpmLimitSampleMinutes), "Valid range is between 1 and 60 minutes.");
 
                 _qpmLimitSampleMinutes = value;
@@ -6736,7 +6647,7 @@ namespace DnsServerCore.Dns
             get { return _qpmLimitUdpTruncationPercentage; }
             set
             {
-                if ((value < 0) || (value > 100))
+                if (value is < 0 or > 100)
                     throw new ArgumentOutOfRangeException(nameof(QpmLimitUdpTruncationPercentage), "Percentage value valid range is between 0 and 100.");
 
                 _qpmLimitUdpTruncationPercentage = value;
@@ -6762,7 +6673,7 @@ namespace DnsServerCore.Dns
             get { return _clientTimeout; }
             set
             {
-                if ((value < 1000) || (value > 10000))
+                if (value is < 1000 or > 10000)
                     throw new ArgumentOutOfRangeException(nameof(ClientTimeout), "Valid range is from 1000 to 10000.");
 
                 _clientTimeout = value;
@@ -6774,7 +6685,7 @@ namespace DnsServerCore.Dns
             get { return _tcpSendTimeout; }
             set
             {
-                if ((value < 1000) || (value > 90000))
+                if (value is < 1000 or > 90000)
                     throw new ArgumentOutOfRangeException(nameof(TcpSendTimeout), "Valid range is from 1000 to 90000.");
 
                 _tcpSendTimeout = value;
@@ -6786,7 +6697,7 @@ namespace DnsServerCore.Dns
             get { return _tcpReceiveTimeout; }
             set
             {
-                if ((value < 1000) || (value > 90000))
+                if (value is < 1000 or > 90000)
                     throw new ArgumentOutOfRangeException(nameof(TcpReceiveTimeout), "Valid range is from 1000 to 90000.");
 
                 _tcpReceiveTimeout = value;
@@ -6798,7 +6709,7 @@ namespace DnsServerCore.Dns
             get { return _quicIdleTimeout; }
             set
             {
-                if ((value < 1000) || (value > 90000))
+                if (value is < 1000 or > 90000)
                     throw new ArgumentOutOfRangeException(nameof(QuicIdleTimeout), "Valid range is from 1000 to 90000.");
 
                 _quicIdleTimeout = value;
@@ -6810,7 +6721,7 @@ namespace DnsServerCore.Dns
             get { return _quicMaxInboundStreams; }
             set
             {
-                if ((value < 0) || (value > 1000))
+                if (value is < 0 or > 1000)
                     throw new ArgumentOutOfRangeException(nameof(QuicMaxInboundStreams), "Valid range is from 1 to 1000.");
 
                 _quicMaxInboundStreams = value;
@@ -6828,7 +6739,7 @@ namespace DnsServerCore.Dns
             get { return _udpSendBufferSizeKB; }
             set
             {
-                if ((value < 8) || (value > 65536))
+                if (value is < 8 or > 65536)
                     throw new ArgumentOutOfRangeException(nameof(UdpSendBufferSizeKB), "Valid range is from 8 KB to 65536 KB.");
 
                 _udpSendBufferSizeKB = value;
@@ -6840,7 +6751,7 @@ namespace DnsServerCore.Dns
             get { return _udpReceiveBufferSizeKB; }
             set
             {
-                if ((value < 8) || (value > 65536))
+                if (value is < 8 or > 65536)
                     throw new ArgumentOutOfRangeException(nameof(UdpReceiveBufferSizeKB), "Valid range is from 8 KB to 65536 KB.");
 
                 _udpReceiveBufferSizeKB = value;
@@ -6961,7 +6872,7 @@ namespace DnsServerCore.Dns
             get { return _dnsOverUdpProxyPort; }
             set
             {
-                if ((value < ushort.MinValue) || (value > ushort.MaxValue))
+                if (value is < ushort.MinValue or > ushort.MaxValue)
                     throw new ArgumentOutOfRangeException(nameof(DnsOverUdpProxyPort), "Port number valid range is from 0 to 65535.");
 
                 _dnsOverUdpProxyPort = value;
@@ -6973,7 +6884,7 @@ namespace DnsServerCore.Dns
             get { return _dnsOverTcpProxyPort; }
             set
             {
-                if ((value < ushort.MinValue) || (value > ushort.MaxValue))
+                if (value is < ushort.MinValue or > ushort.MaxValue)
                     throw new ArgumentOutOfRangeException(nameof(DnsOverTcpProxyPort), "Port number valid range is from 0 to 65535.");
 
                 _dnsOverTcpProxyPort = value;
@@ -6985,7 +6896,7 @@ namespace DnsServerCore.Dns
             get { return _dnsOverHttpPort; }
             set
             {
-                if ((value < ushort.MinValue) || (value > ushort.MaxValue))
+                if (value is < ushort.MinValue or > ushort.MaxValue)
                     throw new ArgumentOutOfRangeException(nameof(DnsOverHttpPort), "Port number valid range is from 0 to 65535.");
 
                 if (value == 53)
@@ -7027,7 +6938,7 @@ namespace DnsServerCore.Dns
             get { return _dnsOverTlsPort; }
             set
             {
-                if ((value < ushort.MinValue) || (value > ushort.MaxValue))
+                if (value is < ushort.MinValue or > ushort.MaxValue)
                     throw new ArgumentOutOfRangeException(nameof(DnsOverTlsPort), "Port number valid range is from 0 to 65535.");
 
                 if (value == 53)
@@ -7042,7 +6953,7 @@ namespace DnsServerCore.Dns
             get { return _dnsOverHttpsPort; }
             set
             {
-                if ((value < ushort.MinValue) || (value > ushort.MaxValue))
+                if (value is < ushort.MinValue or > ushort.MaxValue)
                     throw new ArgumentOutOfRangeException(nameof(DnsOverHttpsPort), "Port number valid range is from 0 to 65535.");
 
                 if (value == 53)
@@ -7060,7 +6971,7 @@ namespace DnsServerCore.Dns
             get { return _dnsOverQuicPort; }
             set
             {
-                if ((value < ushort.MinValue) || (value > ushort.MaxValue))
+                if (value is < ushort.MinValue or > ushort.MaxValue)
                     throw new ArgumentOutOfRangeException(nameof(DnsOverQuicPort), "Port number valid range is from 0 to 65535.");
 
                 if (value == 53)
@@ -7167,7 +7078,7 @@ namespace DnsServerCore.Dns
             get { return _resolverRetries; }
             set
             {
-                if ((value < 1) || (value > 10))
+                if (value is < 1 or > 10)
                     throw new ArgumentOutOfRangeException(nameof(ResolverRetries), "Valid range is from 1 to 10.");
 
                 _resolverRetries = value;
@@ -7179,7 +7090,7 @@ namespace DnsServerCore.Dns
             get { return _resolverTimeout; }
             set
             {
-                if ((value < 1000) || (value > 10000))
+                if (value is < 1000 or > 10000)
                     throw new ArgumentOutOfRangeException(nameof(ResolverTimeout), "Valid range is from 1000 to 10000.");
 
                 _resolverTimeout = value;
@@ -7191,7 +7102,7 @@ namespace DnsServerCore.Dns
             get { return _resolverConcurrency; }
             set
             {
-                if ((value < 1) || (value > 4))
+                if (value is < 1 or > 4)
                     throw new ArgumentOutOfRangeException(nameof(ResolverConcurrency), "Valid range is from 1 to 4.");
 
                 _resolverConcurrency = value;
@@ -7203,7 +7114,7 @@ namespace DnsServerCore.Dns
             get { return _resolverMaxStackCount; }
             set
             {
-                if ((value < 10) || (value > 30))
+                if (value is < 10 or > 30)
                     throw new ArgumentOutOfRangeException(nameof(ResolverMaxStackCount), "Valid range is from 10 to 30.");
 
                 _resolverMaxStackCount = value;
@@ -7242,7 +7153,7 @@ namespace DnsServerCore.Dns
             get { return _serveStaleMaxWaitTime; }
             set
             {
-                if ((value < 0) || (value > 1800))
+                if (value is < 0 or > 1800)
                     throw new ArgumentOutOfRangeException(nameof(ServeStaleMaxWaitTime), "Serve stale max wait time valid range is 0 to 1800 milliseconds. Default value is 1800 milliseconds.");
 
                 _serveStaleMaxWaitTime = value;
@@ -7340,8 +7251,7 @@ namespace DnsServerCore.Dns
             get { return _customBlockingARecords; }
             set
             {
-                if (value is null)
-                    value = [];
+                value ??= [];
 
                 _customBlockingARecords = value;
             }
@@ -7352,8 +7262,7 @@ namespace DnsServerCore.Dns
             get { return _customBlockingAAAARecords; }
             set
             {
-                if (value is null)
-                    value = [];
+                value ??= [];
 
                 _customBlockingAAAARecords = value;
             }
@@ -7388,7 +7297,7 @@ namespace DnsServerCore.Dns
             get { return _forwarderRetries; }
             set
             {
-                if ((value < 1) || (value > 10))
+                if (value is < 1 or > 10)
                     throw new ArgumentOutOfRangeException(nameof(ForwarderRetries), "Valid range is from 1 to 10.");
 
                 _forwarderRetries = value;
@@ -7400,7 +7309,7 @@ namespace DnsServerCore.Dns
             get { return _forwarderTimeout; }
             set
             {
-                if ((value < 1000) || (value > 10000))
+                if (value is < 1000 or > 10000)
                     throw new ArgumentOutOfRangeException(nameof(ForwarderTimeout), "Valid range is from 1000 to 10000.");
 
                 _forwarderTimeout = value;
@@ -7412,7 +7321,7 @@ namespace DnsServerCore.Dns
             get { return _forwarderConcurrency; }
             set
             {
-                if ((value < 1) || (value > 10))
+                if (value is < 1 or > 10)
                     throw new ArgumentOutOfRangeException(nameof(ForwarderConcurrency), "Valid range is from 1 to 10.");
 
                 _forwarderConcurrency = value;

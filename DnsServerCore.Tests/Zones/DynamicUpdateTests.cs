@@ -376,10 +376,9 @@ public sealed class DynamicUpdateTests : IClassFixture<DynamicUpdateTests.Runnin
     }
 
     private string[] Addresses(string zone, string name) =>
-        Zones.GetRecords(zone, name, DnsResourceRecordType.A)
+        [.. Zones.GetRecords(zone, name, DnsResourceRecordType.A)
             .Select(static record => ((DnsARecordData)record.RDATA).Address.ToString())
-            .Order()
-            .ToArray();
+            .Order()];
 
     private Task<DnsDatagram> UpdateAsync(
         string zone,

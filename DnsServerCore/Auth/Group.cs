@@ -108,18 +108,11 @@ namespace DnsServerCore.Auth
                 if (value.Length > 255)
                     throw new ArgumentException("Group name length cannot exceed 255 characters.", nameof(Name));
 
-                switch (_name?.ToLowerInvariant())
+                _name = (_name?.ToLowerInvariant()) switch
                 {
-                    case "everyone":
-                    case "administrators":
-                    case "dns administrators":
-                    case "dhcp administrators":
-                        throw new InvalidOperationException("Access was denied.");
-
-                    default:
-                        _name = value;
-                        break;
-                }
+                    "everyone" or "administrators" or "dns administrators" or "dhcp administrators" => throw new InvalidOperationException("Access was denied."),
+                    _ => value,
+                };
             }
         }
 

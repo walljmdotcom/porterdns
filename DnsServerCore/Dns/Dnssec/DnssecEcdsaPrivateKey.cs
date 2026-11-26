@@ -70,28 +70,18 @@ namespace DnsServerCore.Dns.Dnssec
 
         protected override byte[] SignHash(byte[] hash)
         {
-            using (ECDsa ecdsa = ECDsa.Create(_ecdsaPrivateKey))
-            {
-                return ecdsa.SignHash(hash, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-            }
+            using ECDsa ecdsa = ECDsa.Create(_ecdsaPrivateKey);
+            return ecdsa.SignHash(hash, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
 
         protected override void ReadPrivateKeyFrom(BinaryReader bR)
         {
-            switch (Algorithm)
+            _ecdsaPrivateKey.Curve = Algorithm switch
             {
-                case DnssecAlgorithm.ECDSAP256SHA256:
-                    _ecdsaPrivateKey.Curve = ECCurve.NamedCurves.nistP256;
-                    break;
-
-                case DnssecAlgorithm.ECDSAP384SHA384:
-                    _ecdsaPrivateKey.Curve = ECCurve.NamedCurves.nistP384;
-                    break;
-
-                default:
-                    throw new InvalidDataException();
-            }
-
+                DnssecAlgorithm.ECDSAP256SHA256 => ECCurve.NamedCurves.nistP256,
+                DnssecAlgorithm.ECDSAP384SHA384 => ECCurve.NamedCurves.nistP384,
+                _ => throw new InvalidDataException(),
+            };
             _ecdsaPrivateKey.D = bR.ReadBuffer();
             _ecdsaPrivateKey.Q.X = bR.ReadBuffer();
             _ecdsaPrivateKey.Q.Y = bR.ReadBuffer();

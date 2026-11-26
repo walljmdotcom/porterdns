@@ -131,7 +131,7 @@ internal sealed class WebServiceHarness : IAsyncDisposable
             int httpPort = LoopbackPorts.Free();
             await WriteConfigAsync(folder, httpPort, LoopbackPorts.Free(), configureAuth);
 
-            Func<DnsWebService> create = () =>
+            DnsWebService create() =>
                 new DnsWebService(false, folder.Path)
                 {
                     ConfigureApiV1 = configureApi,

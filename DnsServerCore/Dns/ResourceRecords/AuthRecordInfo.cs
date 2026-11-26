@@ -48,21 +48,13 @@ namespace DnsServerCore.Dns.ResourceRecords
 
         public static GenericRecordInfo ReadGenericRecordInfoFrom(BinaryReader bR, DnsResourceRecordType type)
         {
-            switch (type)
+            return type switch
             {
-                case DnsResourceRecordType.NS:
-                    return new NSRecordInfo(bR);
-
-                case DnsResourceRecordType.SOA:
-                    return new SOARecordInfo(bR);
-
-                case DnsResourceRecordType.SVCB:
-                case DnsResourceRecordType.HTTPS:
-                    return new SVCBRecordInfo(bR);
-
-                default:
-                    return new GenericRecordInfo(bR);
-            }
+                DnsResourceRecordType.NS => new NSRecordInfo(bR),
+                DnsResourceRecordType.SOA => new SOARecordInfo(bR),
+                DnsResourceRecordType.SVCB or DnsResourceRecordType.HTTPS => new SVCBRecordInfo(bR),
+                _ => new GenericRecordInfo(bR),
+            };
         }
 
         #endregion

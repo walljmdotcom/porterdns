@@ -185,7 +185,7 @@ namespace DnsServerCore.Dns.Dnssec
                 case DnssecAlgorithm.RSASHA1_NSEC3_SHA1:
                 case DnssecAlgorithm.RSASHA256:
                 case DnssecAlgorithm.RSASHA512:
-                    if ((keySize < 1024) || (keySize > 4096))
+                    if (keySize is < 1024 or > 4096)
                         throw new ArgumentOutOfRangeException(nameof(keySize), $"Valid RSA ({(keyType == DnssecPrivateKeyType.KeySigningKey ? "KSK" : "ZSK")}) private key size range is between 1024-4096 bits.");
 
                     using (RSA rsa = RSA.Create(keySize))
@@ -229,7 +229,7 @@ namespace DnsServerCore.Dns.Dnssec
                     {
                         rsa.ImportFromPem(pemPrivateKey);
 
-                        if ((rsa.KeySize < 1024) || (rsa.KeySize > 4096))
+                        if (rsa.KeySize is < 1024 or > 4096)
                             throw new ArgumentOutOfRangeException(nameof(pemPrivateKey), $"Valid RSA ({(keyType == DnssecPrivateKeyType.KeySigningKey ? "KSK" : "ZSK")}) private key size range is between 1024-4096 bits.");
 
                         return new DnssecRsaPrivateKey(algorithm, keyType, rsa.KeySize, rsa.ExportParameters(true));
@@ -291,27 +291,13 @@ namespace DnsServerCore.Dns.Dnssec
                 case 1:
                 case 2:
                     DnssecAlgorithm algorithm = (DnssecAlgorithm)bR.ReadByte();
-                    switch (algorithm)
+                    return algorithm switch
                     {
-                        case DnssecAlgorithm.RSAMD5:
-                        case DnssecAlgorithm.RSASHA1:
-                        case DnssecAlgorithm.RSASHA1_NSEC3_SHA1:
-                        case DnssecAlgorithm.RSASHA256:
-                        case DnssecAlgorithm.RSASHA512:
-                            return new DnssecRsaPrivateKey(algorithm, bR, version);
-
-                        case DnssecAlgorithm.ECDSAP256SHA256:
-                        case DnssecAlgorithm.ECDSAP384SHA384:
-                            return new DnssecEcdsaPrivateKey(algorithm, bR, version);
-
-                        case DnssecAlgorithm.ED25519:
-                        case DnssecAlgorithm.ED448:
-                            return new DnssecEddsaPrivateKey(algorithm, bR, version);
-
-                        default:
-                            throw new NotSupportedException("DNSSEC algorithm is not supported: " + algorithm.ToString());
-                    }
-
+                        DnssecAlgorithm.RSAMD5 or DnssecAlgorithm.RSASHA1 or DnssecAlgorithm.RSASHA1_NSEC3_SHA1 or DnssecAlgorithm.RSASHA256 or DnssecAlgorithm.RSASHA512 => new DnssecRsaPrivateKey(algorithm, bR, version),
+                        DnssecAlgorithm.ECDSAP256SHA256 or DnssecAlgorithm.ECDSAP384SHA384 => new DnssecEcdsaPrivateKey(algorithm, bR, version),
+                        DnssecAlgorithm.ED25519 or DnssecAlgorithm.ED448 => new DnssecEddsaPrivateKey(algorithm, bR, version),
+                        _ => throw new NotSupportedException("DNSSEC algorithm is not supported: " + algorithm.ToString()),
+                    };
                 default:
                     throw new InvalidDataException("DNSSEC private key version not supported: " + version);
             }

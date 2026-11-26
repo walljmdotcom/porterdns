@@ -242,13 +242,13 @@ namespace DnsServerCore.Auth
 
             foreach (char c in username)
             {
-                if ((c >= 97) && (c <= 122)) //[a-z]
+                if (c is >= (char)97 and <= (char)122) //[a-z]
                     continue;
 
-                if ((c >= 65) && (c <= 90)) //[A-Z]
+                if (c is >= (char)65 and <= (char)90) //[A-Z]
                     continue;
 
-                if ((c >= 48) && (c <= 57)) //[0-9]
+                if (c is >= (char)48 and <= (char)57) //[0-9]
                     continue;
 
                 if (c == '@')
@@ -325,7 +325,7 @@ namespace DnsServerCore.Auth
                     throw new InvalidOperationException("Cannot change password for LDAP users.");
             }
 
-            if ((iterations < MIN_ITERATIONS) || (iterations > MAX_ITERATIONS))
+            if (iterations is < MIN_ITERATIONS or > MAX_ITERATIONS)
                 throw new ArgumentOutOfRangeException(nameof(iterations), $"The valid range for 'iterations' is {MIN_ITERATIONS}-{MAX_ITERATIONS}.");
 
             _passwordHashType = UserPasswordHashType.PBKDF2_SHA256;
@@ -545,10 +545,10 @@ namespace DnsServerCore.Auth
             get { return _sessionTimeoutSeconds; }
             set
             {
-                if ((value < 0) || (value > 604800))
+                if (value is < 0 or > 604800)
                     throw new ArgumentOutOfRangeException(nameof(SessionTimeoutSeconds), "Session timeout value must be between 0-604800 seconds.");
 
-                if ((value > 0) && (value < 60))
+                if (value is > 0 and < 60)
                     value = 60; //to prevent issues with too low timeout set by mistake
 
                 _sessionTimeoutSeconds = value;

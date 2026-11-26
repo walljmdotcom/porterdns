@@ -123,9 +123,9 @@ namespace DnsServerCore.Dns.Zones
             _zoneTransferTsigKeyNames = zoneInfo.ZoneTransferTsigKeyNames;
 
             if (zoneInfo.ZoneHistory is null)
-                _zoneHistory = new List<DnsResourceRecord>();
+                _zoneHistory = [];
             else
-                _zoneHistory = new List<DnsResourceRecord>(zoneInfo.ZoneHistory);
+                _zoneHistory = [.. zoneInfo.ZoneHistory];
 
             _notify = zoneInfo.Notify;
             _notifyNameServers = zoneInfo.NotifyNameServers;
@@ -143,7 +143,7 @@ namespace DnsServerCore.Dns.Zones
             _dnsServer = dnsServer;
 
             _queryAccess = AuthZoneQueryAccess.Allow;
-            _zoneHistory = new List<DnsResourceRecord>();
+            _zoneHistory = [];
 
             _lastModified = DateTime.UtcNow;
         }
@@ -165,11 +165,8 @@ namespace DnsServerCore.Dns.Zones
 
                 lock (_recordExpiryTimerLock)
                 {
-                    if (_recordExpiryTimer is not null)
-                    {
-                        _recordExpiryTimer.Dispose();
-                        _recordExpiryTimer = null;
-                    }
+                    _recordExpiryTimer?.Dispose();
+                    _recordExpiryTimer = null;
                 }
             }
 
@@ -188,14 +185,13 @@ namespace DnsServerCore.Dns.Zones
         protected void InitNotify()
         {
             _notifyTimer = new Timer(NotifyTimerCallback, null, Timeout.Infinite, Timeout.Infinite);
-            _notifyList = new List<string>();
-            _notifyFailed = new List<string>();
+            _notifyList = [];
+            _notifyFailed = [];
         }
 
         protected void DisableNotifyTimer()
         {
-            if (_notifyTimer is not null)
-                _notifyTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            _notifyTimer?.Change(Timeout.Infinite, Timeout.Infinite);
         }
 
         private void NotifyTimerCallback(object state)
@@ -205,7 +201,7 @@ namespace DnsServerCore.Dns.Zones
 
             ApexZone apexZone = this;
 
-            List<string> notifiedNameServers = new List<string>();
+            List<string> notifiedNameServers = [];
 
             async Task NotifyZoneNameServersAsync()
             {
@@ -213,7 +209,7 @@ namespace DnsServerCore.Dns.Zones
                 IReadOnlyList<DnsResourceRecord> nsRecords = GetRecords(DnsResourceRecordType.NS); //stub zone has no authority so cant use QueryRecords
 
                 //notify all secondary name servers
-                List<Task> tasks = new List<Task>();
+                List<Task> tasks = [];
 
                 foreach (DnsResourceRecord nsRecord in nsRecords)
                 {
@@ -269,7 +265,7 @@ namespace DnsServerCore.Dns.Zones
 
             async Task NotifyNameServersAsync(IReadOnlyCollection<IPAddress> nameServerIpAddresses)
             {
-                List<Task> tasks = new List<Task>();
+                List<Task> tasks = [];
 
                 foreach (IPAddress nameServerIpAddress in nameServerIpAddresses)
                 {
@@ -320,7 +316,7 @@ namespace DnsServerCore.Dns.Zones
                         {
                             if (_notifyFailed.Count > 0)
                             {
-                                List<string> toRemove = new List<string>();
+                                List<string> toRemove = [];
 
                                 foreach (string failedNameServer in _notifyFailed)
                                 {
@@ -375,7 +371,7 @@ namespace DnsServerCore.Dns.Zones
                 client.Timeout = NOTIFY_TIMEOUT;
                 client.Retries = NOTIFY_RETRIES;
 
-                DnsDatagram notifyRequest = new DnsDatagram(0, false, DnsOpcode.Notify, true, false, false, false, false, false, DnsResponseCode.NoError, new DnsQuestionRecord[] { new DnsQuestionRecord(_name, DnsResourceRecordType.SOA, DnsClass.IN) }, _entries[DnsResourceRecordType.SOA]);
+                DnsDatagram notifyRequest = new DnsDatagram(0, false, DnsOpcode.Notify, true, false, false, false, false, false, DnsResponseCode.NoError, [new DnsQuestionRecord(_name, DnsResourceRecordType.SOA, DnsClass.IN)], _entries[DnsResourceRecordType.SOA]);
                 DnsDatagram response = await client.RawResolveAsync(notifyRequest);
 
                 switch (response.RCODE)
@@ -719,8 +715,8 @@ namespace DnsServerCore.Dns.Zones
                 if (strOldSerial.Length == 10)
                 {
                     //parse old serial
-                    strOldSerialDate = strOldSerial.Substring(0, 8);
-                    counter = byte.Parse(strOldSerial.Substring(8));
+                    strOldSerialDate = strOldSerial[..8];
+                    counter = byte.Parse(strOldSerial[8..]);
                 }
 
                 string strSerialDate = DateTime.UtcNow.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
@@ -793,7 +789,7 @@ namespace DnsServerCore.Dns.Zones
         {
             lock (_zoneHistory)
             {
-                return _zoneHistory.ToArray();
+                return [.. _zoneHistory];
             }
         }
 
@@ -1190,14 +1186,14 @@ namespace DnsServerCore.Dns.Zones
             get
             {
                 if (_notifyFailed is null)
-                    return Array.Empty<string>();
+                    return [];
 
                 lock (_notifyFailed)
                 {
                     if (_notifyFailed.Count > 0)
-                        return _notifyFailed.ToArray();
+                        return [.. _notifyFailed];
 
-                    return Array.Empty<string>();
+                    return [];
                 }
             }
         }

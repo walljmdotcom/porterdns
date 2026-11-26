@@ -75,10 +75,8 @@ namespace DnsServerCore.Dns.Dnssec
 
         protected override byte[] SignHash(byte[] hash)
         {
-            using (RSA rsa = RSA.Create(_rsaPrivateKey))
-            {
-                return rsa.SignHash(hash, _hashAlgorithm, RSASignaturePadding.Pkcs1);
-            }
+            using RSA rsa = RSA.Create(_rsaPrivateKey);
+            return rsa.SignHash(hash, _hashAlgorithm, RSASignaturePadding.Pkcs1);
         }
 
         protected override void ReadPrivateKeyFrom(BinaryReader bR)

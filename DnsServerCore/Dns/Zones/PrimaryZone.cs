@@ -194,8 +194,7 @@ namespace DnsServerCore.Dns.Zones
                                     if (DateTime.UtcNow > privateKey.StateTransitionBy)
                                     {
                                         //long enough time for old RRsets to expire from caches
-                                        if (kskToReady is null)
-                                            kskToReady = new List<DnssecPrivateKey>();
+                                        kskToReady ??= [];
 
                                         kskToReady.Add(privateKey);
                                     }
@@ -204,15 +203,13 @@ namespace DnsServerCore.Dns.Zones
                                 case DnssecPrivateKeyState.Ready:
                                     if (privateKey.IsRetiring)
                                     {
-                                        if (kskToRetire is null)
-                                            kskToRetire = new List<DnssecPrivateKey>();
+                                        kskToRetire ??= [];
 
                                         kskToRetire.Add(privateKey);
                                     }
                                     else
                                     {
-                                        if (kskToActivate is null)
-                                            kskToActivate = new List<DnssecPrivateKey>();
+                                        kskToActivate ??= [];
 
                                         kskToActivate.Add(privateKey);
                                     }
@@ -221,8 +218,7 @@ namespace DnsServerCore.Dns.Zones
                                 case DnssecPrivateKeyState.Active:
                                     if (privateKey.IsRetiring)
                                     {
-                                        if (kskToRetire is null)
-                                            kskToRetire = new List<DnssecPrivateKey>();
+                                        kskToRetire ??= [];
 
                                         kskToRetire.Add(privateKey);
                                     }
@@ -233,8 +229,7 @@ namespace DnsServerCore.Dns.Zones
                                     if (DateTime.UtcNow > privateKey.StateTransitionBy)
                                     {
                                         //key has been retired for sufficient time
-                                        if (kskToRevoke is null)
-                                            kskToRevoke = new List<DnssecPrivateKey>();
+                                        kskToRevoke ??= [];
 
                                         kskToRevoke.Add(privateKey);
                                     }
@@ -244,8 +239,7 @@ namespace DnsServerCore.Dns.Zones
                                     if (DateTime.UtcNow > privateKey.StateTransitionBy)
                                     {
                                         //key has been revoked for sufficient time
-                                        if (keysToUnpublish is null)
-                                            keysToUnpublish = new List<DnssecPrivateKey>();
+                                        keysToUnpublish ??= [];
 
                                         keysToUnpublish.Add(privateKey);
                                     }
@@ -263,16 +257,14 @@ namespace DnsServerCore.Dns.Zones
                                         //long enough time old RRset to expire from caches
                                         privateKey.SetState(DnssecPrivateKeyState.Ready);
 
-                                        if (zskToActivate is null)
-                                            zskToActivate = new List<DnssecPrivateKey>();
+                                        zskToActivate ??= [];
 
                                         zskToActivate.Add(privateKey);
                                     }
                                     break;
 
                                 case DnssecPrivateKeyState.Ready:
-                                    if (zskToActivate is null)
-                                        zskToActivate = new List<DnssecPrivateKey>();
+                                    zskToActivate ??= [];
 
                                     zskToActivate.Add(privateKey);
                                     break;
@@ -280,8 +272,7 @@ namespace DnsServerCore.Dns.Zones
                                 case DnssecPrivateKeyState.Active:
                                     if (privateKey.IsRetiring)
                                     {
-                                        if (zskToRetire is null)
-                                            zskToRetire = new List<DnssecPrivateKey>();
+                                        zskToRetire ??= [];
 
                                         zskToRetire.Add(privateKey);
                                     }
@@ -289,8 +280,7 @@ namespace DnsServerCore.Dns.Zones
                                     {
                                         if (privateKey.IsRolloverNeeded())
                                         {
-                                            if (zskToRollover is null)
-                                                zskToRollover = new List<DnssecPrivateKey>();
+                                            zskToRollover ??= [];
 
                                             zskToRollover.Add(privateKey);
                                         }
@@ -301,8 +291,7 @@ namespace DnsServerCore.Dns.Zones
                                     if (DateTime.UtcNow > privateKey.StateTransitionBy)
                                     {
                                         //key has been retired for sufficient time
-                                        if (keysToUnpublish is null)
-                                            keysToUnpublish = new List<DnssecPrivateKey>();
+                                        keysToUnpublish ??= [];
 
                                         keysToUnpublish.Add(privateKey);
                                     }
@@ -322,8 +311,7 @@ namespace DnsServerCore.Dns.Zones
                     {
                         kskPrivateKey.SetState(DnssecPrivateKeyState.Ready);
 
-                        if (kskToActivate is null)
-                            kskToActivate = new List<DnssecPrivateKey>();
+                        kskToActivate ??= [];
 
                         kskToActivate.Add(kskPrivateKey);
 
@@ -516,8 +504,8 @@ namespace DnsServerCore.Dns.Zones
                 _dnssecPrivateKeys.Add(dnssecPrivateKey.KeyTag, dnssecPrivateKey);
 
             //start zone signing
-            List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> addedRecords = [];
+            List<DnsResourceRecord> deletedRecords = [];
 
             try
             {
@@ -659,7 +647,7 @@ namespace DnsServerCore.Dns.Zones
             if (_dnssecStatus == AuthZoneDnssecStatus.Unsigned)
                 throw new DnsServerException("Cannot unsign zone: the is zone not signed.");
 
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> deletedRecords = [];
             IReadOnlyList<AuthZone> zones = _dnsServer.AuthZoneManager.GetApexZoneWithSubDomainZones(_name);
 
             foreach (AuthZone zone in zones)
@@ -812,8 +800,8 @@ namespace DnsServerCore.Dns.Zones
 
         private void EnableNSec(IReadOnlyList<AuthZone> zones)
         {
-            List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> addedRecords = [];
+            List<DnsResourceRecord> deletedRecords = [];
 
             uint ttl = GetZoneSoaMinimum();
 
@@ -852,7 +840,7 @@ namespace DnsServerCore.Dns.Zones
 
         private void DisableNSec(IReadOnlyList<AuthZone> zones)
         {
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> deletedRecords = [];
 
             foreach (AuthZone zone in zones)
                 deletedRecords.AddRange(zone.RemoveNSecRecordsWithRRSig());
@@ -879,8 +867,8 @@ namespace DnsServerCore.Dns.Zones
 
         private void EnableNSec3(IReadOnlyList<AuthZone> zones, ushort iterations, byte[] salt)
         {
-            List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> addedRecords = [];
+            List<DnsResourceRecord> deletedRecords = [];
 
             List<DnsResourceRecord> partialNSec3Records = new List<DnsResourceRecord>(zones.Count);
             int apexLabelCount = DnsRRSIGRecordData.GetLabelCount(_name);
@@ -951,7 +939,7 @@ namespace DnsServerCore.Dns.Zones
                         uniqueTypes.Sort();
 
                         //update the next nsec3 record and continue
-                        DnsNSEC3RecordData mergedPartialNSec3 = new DnsNSEC3RecordData(DnssecNSEC3HashAlgorithm.SHA1, DnssecNSEC3Flags.None, iterations, salt, Array.Empty<byte>(), uniqueTypes);
+                        DnsNSEC3RecordData mergedPartialNSec3 = new DnsNSEC3RecordData(DnssecNSEC3HashAlgorithm.SHA1, DnssecNSEC3Flags.None, iterations, salt, [], uniqueTypes);
                         partialNSec3Records[i + 1] = new DnsResourceRecord(partialNSec3Record.Name, DnsResourceRecordType.NSEC3, DnsClass.IN, ttl, mergedPartialNSec3);
                         continue;
                     }
@@ -977,7 +965,7 @@ namespace DnsServerCore.Dns.Zones
             {
                 AuthZone zone = _dnsServer.AuthZoneManager.GetOrAddSubDomainZone(_name, uniqueNSec3Record.Name);
 
-                DnsResourceRecord[] newNSec3Records = new DnsResourceRecord[] { uniqueNSec3Record };
+                DnsResourceRecord[] newNSec3Records = [uniqueNSec3Record];
 
                 if (!zone.TrySetRecords(DnsResourceRecordType.NSEC3, newNSec3Records, out IReadOnlyList<DnsResourceRecord> deletedNSec3Records))
                     throw new InvalidOperationException();
@@ -998,7 +986,7 @@ namespace DnsServerCore.Dns.Zones
             //insert and sign NSEC3PARAM record
             {
                 DnsNSEC3PARAMRecordData newNSec3Param = new DnsNSEC3PARAMRecordData(DnssecNSEC3HashAlgorithm.SHA1, DnssecNSEC3Flags.None, iterations, salt);
-                DnsResourceRecord[] newNSec3ParamRecords = new DnsResourceRecord[] { new DnsResourceRecord(_name, DnsResourceRecordType.NSEC3PARAM, DnsClass.IN, ttl, newNSec3Param) };
+                DnsResourceRecord[] newNSec3ParamRecords = [new DnsResourceRecord(_name, DnsResourceRecordType.NSEC3PARAM, DnsClass.IN, ttl, newNSec3Param)];
 
                 if (!TrySetRecords(DnsResourceRecordType.NSEC3PARAM, newNSec3ParamRecords, out IReadOnlyList<DnsResourceRecord> deletedNSec3ParamRecords))
                     throw new InvalidOperationException();
@@ -1021,7 +1009,7 @@ namespace DnsServerCore.Dns.Zones
 
         private void DisableNSec3(IReadOnlyList<AuthZone> zones)
         {
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> deletedRecords = [];
 
             foreach (AuthZone zone in zones)
             {
@@ -1107,8 +1095,8 @@ namespace DnsServerCore.Dns.Zones
             if (_dnssecStatus == AuthZoneDnssecStatus.Unsigned)
                 throw new DnsServerException("The zone must be signed.");
 
-            List<DnssecPrivateKey> generatedPrivateKeys = new List<DnssecPrivateKey>();
-            List<DnsResourceRecord> newDnsKeyRecords = new List<DnsResourceRecord>();
+            List<DnssecPrivateKey> generatedPrivateKeys = [];
+            List<DnsResourceRecord> newDnsKeyRecords = [];
 
             uint dnsKeyTtl = GetDnsKeyTtl();
 
@@ -1144,10 +1132,7 @@ namespace DnsServerCore.Dns.Zones
                     }
                 }
 
-                List<DnsResourceRecord> dnsKeyRecords = new List<DnsResourceRecord>(existingRecords.Count + newDnsKeyRecords.Count);
-
-                dnsKeyRecords.AddRange(existingRecords);
-                dnsKeyRecords.AddRange(newDnsKeyRecords);
+                List<DnsResourceRecord> dnsKeyRecords = [.. existingRecords, .. newDnsKeyRecords];
 
                 return dnsKeyRecords;
             });
@@ -1158,8 +1143,8 @@ namespace DnsServerCore.Dns.Zones
             foreach (DnssecPrivateKey privateKey in generatedPrivateKeys)
                 privateKey.SetState(DnssecPrivateKeyState.Published, dnsKeyTtl + propagationDelay);
 
-            List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> addedRecords = [];
+            List<DnsResourceRecord> deletedRecords = [];
 
             addedRecords.AddRange(newDnsKeyRecords);
 
@@ -1178,8 +1163,8 @@ namespace DnsServerCore.Dns.Zones
 
         private void ActivateZskDnsKeys(IReadOnlyList<DnssecPrivateKey> zskPrivateKeys)
         {
-            List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> addedRecords = [];
+            List<DnsResourceRecord> deletedRecords = [];
 
             //re-sign all records with new private keys
             IReadOnlyList<AuthZone> zones = _dnsServer.AuthZoneManager.GetApexZoneWithSubDomainZones(_name);
@@ -1495,8 +1480,7 @@ namespace DnsServerCore.Dns.Zones
 
                     zskPrivateKey.SetState(DnssecPrivateKeyState.Retired, maxRRSigTtl + propagationDelay);
 
-                    if (zskToDeactivate is null)
-                        zskToDeactivate = new List<DnssecPrivateKey>();
+                    zskToDeactivate ??= [];
 
                     zskToDeactivate.Add(zskPrivateKey);
 
@@ -1523,14 +1507,14 @@ namespace DnsServerCore.Dns.Zones
         private void DeactivateZskDnsKeys(IReadOnlyList<DnssecPrivateKey> zskPrivateKeys)
         {
             //remove all RRSIGs for the DNSKEYs
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> deletedRecords = [];
 
             IReadOnlyList<AuthZone> zones = _dnsServer.AuthZoneManager.GetApexZoneWithSubDomainZones(_name);
 
             foreach (AuthZone zone in zones)
             {
                 IReadOnlyList<DnsResourceRecord> rrsigRecords = zone.GetRecords(DnsResourceRecordType.RRSIG);
-                List<DnsResourceRecord> rrsigsToRemove = new List<DnsResourceRecord>();
+                List<DnsResourceRecord> rrsigsToRemove = [];
 
                 foreach (DnsResourceRecord rrsigRecord in rrsigRecords)
                 {
@@ -1571,10 +1555,10 @@ namespace DnsServerCore.Dns.Zones
             if (!_entries.TryGetValue(DnsResourceRecordType.DNSKEY, out IReadOnlyList<DnsResourceRecord> existingDnsKeyRecords))
                 throw new InvalidOperationException();
 
-            List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> addedRecords = [];
+            List<DnsResourceRecord> deletedRecords = [];
 
-            List<DnsResourceRecord> dnsKeyRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> dnsKeyRecords = [];
 
             foreach (DnsResourceRecord existingDnsKeyRecord in existingDnsKeyRecords)
             {
@@ -1627,7 +1611,7 @@ namespace DnsServerCore.Dns.Zones
             //remove RRSIG for removed keys
             {
                 IReadOnlyList<DnsResourceRecord> rrsigRecords = GetRecords(DnsResourceRecordType.RRSIG);
-                List<DnsResourceRecord> rrsigsToRemove = new List<DnsResourceRecord>();
+                List<DnsResourceRecord> rrsigsToRemove = [];
 
                 foreach (DnsResourceRecord rrsigRecord in rrsigRecords)
                 {
@@ -1682,10 +1666,10 @@ namespace DnsServerCore.Dns.Zones
             if (!_entries.TryGetValue(DnsResourceRecordType.DNSKEY, out IReadOnlyList<DnsResourceRecord> existingDnsKeyRecords))
                 throw new InvalidOperationException();
 
-            List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> addedRecords = [];
+            List<DnsResourceRecord> deletedRecords = [];
 
-            List<DnsResourceRecord> dnsKeyRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> dnsKeyRecords = [];
 
             foreach (DnsResourceRecord existingDnsKeyRecord in existingDnsKeyRecords)
             {
@@ -1725,7 +1709,7 @@ namespace DnsServerCore.Dns.Zones
             //remove RRSig for revoked keys
             {
                 IReadOnlyList<DnsResourceRecord> rrsigRecords = GetRecords(DnsResourceRecordType.RRSIG);
-                List<DnsResourceRecord> rrsigsToRemove = new List<DnsResourceRecord>();
+                List<DnsResourceRecord> rrsigsToRemove = [];
 
                 foreach (DnsResourceRecord rrsigRecord in rrsigRecords)
                 {
@@ -1813,8 +1797,8 @@ namespace DnsServerCore.Dns.Zones
 
         private bool TryRefreshAllSignatures()
         {
-            List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> addedRecords = [];
+            List<DnsResourceRecord> deletedRecords = [];
 
             IReadOnlyList<AuthZone> zones = _dnsServer.AuthZoneManager.GetApexZoneWithSubDomainZones(_name);
 
@@ -1845,7 +1829,7 @@ namespace DnsServerCore.Dns.Zones
         {
             DnsResourceRecordType rrsetType = records[0].Type;
 
-            List<DnsResourceRecord> rrsigRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> rrsigRecords = [];
             uint signatureValidityPeriod = GetSignatureValidityPeriod();
 
             switch (rrsetType)
@@ -1881,7 +1865,7 @@ namespace DnsServerCore.Dns.Zones
 
                 default:
                     if ((rrsetType == DnsResourceRecordType.NS) && (records[0].Name.Length > _name.Length))
-                        return Array.Empty<DnsResourceRecord>(); //referrer NS records are not signed
+                        return []; //referrer NS records are not signed
 
                     foreach (DnsResourceRecord record in records)
                     {
@@ -1940,7 +1924,7 @@ namespace DnsServerCore.Dns.Zones
                     IReadOnlyList<DnsResourceRecord> existingRRSigRecords = zone.GetRecords(DnsResourceRecordType.RRSIG);
                     if (existingRRSigRecords.Count > 0)
                     {
-                        List<DnsResourceRecord> recordsToDelete = new List<DnsResourceRecord>();
+                        List<DnsResourceRecord> recordsToDelete = [];
 
                         foreach (DnsResourceRecord existingRRSigRecord in existingRRSigRecords)
                         {
@@ -1979,10 +1963,7 @@ namespace DnsServerCore.Dns.Zones
                                 break;
 
                             //update NSEC3 rrset for current owner name
-                            AuthZone entZone = _dnsServer.AuthZoneManager.GetAuthZone(_name, currentOwnerName);
-                            if (entZone is null)
-                                entZone = new PrimarySubDomainZone(null, currentOwnerName); //dummy empty non-terminal (ENT) sub domain object
-
+                            AuthZone entZone = _dnsServer.AuthZoneManager.GetAuthZone(_name, currentOwnerName) ?? new PrimarySubDomainZone(null, currentOwnerName);
                             UpdateNSec3RRSetFor(entZone);
                         }
                     }
@@ -2011,8 +1992,8 @@ namespace DnsServerCore.Dns.Zones
                 }
                 else
                 {
-                    List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-                    List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+                    List<DnsResourceRecord> addedRecords = [];
+                    List<DnsResourceRecord> deletedRecords = [];
 
                     if (!zone.TrySetRecords(DnsResourceRecordType.NSEC, newNSecRecords, out IReadOnlyList<DnsResourceRecord> deletedNSecRecords))
                         throw new DnsServerException("Failed to set DNSSEC records. Please try again.");
@@ -2051,10 +2032,7 @@ namespace DnsServerCore.Dns.Zones
             {
                 DnsResourceRecord newNSec3Record = newNSec3Records[0];
 
-                AuthZone nsec3Zone = _dnsServer.AuthZoneManager.GetOrAddSubDomainZone(_name, newNSec3Record.Name);
-                if (nsec3Zone is null)
-                    throw new InvalidOperationException();
-
+                AuthZone nsec3Zone = _dnsServer.AuthZoneManager.GetOrAddSubDomainZone(_name, newNSec3Record.Name) ?? throw new InvalidOperationException();
                 if (noSubDomainExistsForEmptyZone)
                 {
                     //no records exists in real zone and no sub domain exists, so remove NSEC3
@@ -2085,8 +2063,8 @@ namespace DnsServerCore.Dns.Zones
                 }
                 else
                 {
-                    List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-                    List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+                    List<DnsResourceRecord> addedRecords = [];
+                    List<DnsResourceRecord> deletedRecords = [];
 
                     if (!nsec3Zone.TrySetRecords(DnsResourceRecordType.NSEC3, newNSec3Records, out IReadOnlyList<DnsResourceRecord> deletedNSec3Records))
                         throw new DnsServerException("Failed to set DNSSEC records. Please try again.");
@@ -2117,10 +2095,7 @@ namespace DnsServerCore.Dns.Zones
 
         private IReadOnlyList<DnsResourceRecord> GetUpdatedNSecRRSetFor(AuthZone zone, uint ttl)
         {
-            AuthZone nextZone = _dnsServer.AuthZoneManager.FindNextSubDomainZone(_name, zone.Name);
-            if (nextZone is null)
-                nextZone = this;
-
+            AuthZone nextZone = _dnsServer.AuthZoneManager.FindNextSubDomainZone(_name, zone.Name) ?? this;
             return zone.GetUpdatedNSecRRSet(nextZone.Name, ttl);
         }
 
@@ -2176,8 +2151,7 @@ namespace DnsServerCore.Dns.Zones
                     nextHashedOwnerName = DnsNSEC3RecordData.GetHashedOwnerNameFrom(previousNSec3Record.Name);
             }
 
-            if (nextHashedOwnerName is null)
-                nextHashedOwnerName = DnsNSEC3RecordData.GetHashedOwnerNameFrom(hashedOwnerName); //only 1 NSEC3 record in zone
+            nextHashedOwnerName ??= DnsNSEC3RecordData.GetHashedOwnerNameFrom(hashedOwnerName); //only 1 NSEC3 record in zone
 
             IReadOnlyList<DnsResourceRecord> newNSec3Records = zone.CreateNSec3RRSet(hashedOwnerName, nextHashedOwnerName, ttl, nsec3Param.Iterations, nsec3Param.Salt);
 
@@ -2209,8 +2183,8 @@ namespace DnsServerCore.Dns.Zones
                 if (!previousNsecZone.TrySetRecords(DnsResourceRecordType.NSEC, newPreviousNSecRecords, out IReadOnlyList<DnsResourceRecord> deletedNSecRecords))
                     throw new DnsServerException("Failed to set DNSSEC records. Please try again.");
 
-                List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-                List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+                List<DnsResourceRecord> addedRecords = [];
+                List<DnsResourceRecord> deletedRecords = [];
 
                 addedRecords.AddRange(newPreviousNSecRecords);
                 deletedRecords.AddRange(deletedNSecRecords);
@@ -2298,13 +2272,13 @@ namespace DnsServerCore.Dns.Zones
             else
                 newPreviousNSec3 = new DnsNSEC3RecordData(DnssecNSEC3HashAlgorithm.SHA1, DnssecNSEC3Flags.None, previousNSec3.Iterations, previousNSec3.Salt, DnsNSEC3RecordData.GetHashedOwnerNameFrom(currentNSec3Record.Name), previousNSec3.Types);
 
-            DnsResourceRecord[] newPreviousNSec3Records = new DnsResourceRecord[] { new DnsResourceRecord(previousNSec3Record.Name, DnsResourceRecordType.NSEC3, DnsClass.IN, ttl, newPreviousNSec3) };
+            DnsResourceRecord[] newPreviousNSec3Records = [new DnsResourceRecord(previousNSec3Record.Name, DnsResourceRecordType.NSEC3, DnsClass.IN, ttl, newPreviousNSec3)];
 
             if (!previousNSec3Zone.TrySetRecords(DnsResourceRecordType.NSEC3, newPreviousNSec3Records, out IReadOnlyList<DnsResourceRecord> deletedNSec3Records))
                 throw new DnsServerException("Failed to set DNSSEC records. Please try again.");
 
-            List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> addedRecords = [];
+            List<DnsResourceRecord> deletedRecords = [];
 
             addedRecords.AddRange(newPreviousNSec3Records);
             deletedRecords.AddRange(deletedNSec3Records);
@@ -2340,10 +2314,7 @@ namespace DnsServerCore.Dns.Zones
 
             try
             {
-                string parent = AuthZoneManager.GetParentZone(_name);
-                if (parent is null)
-                    parent = "";
-
+                string parent = AuthZoneManager.GetParentZone(_name) ?? "";
                 DnsDatagram soaResponse = await _dnsServer.DirectQueryAsync(new DnsQuestionRecord(parent, DnsResourceRecordType.SOA, DnsClass.IN), 10000, cancellationToken: cancellationToken);
                 if (soaResponse.RCODE == DnsResponseCode.NoError)
                 {
@@ -2474,8 +2445,8 @@ namespace DnsServerCore.Dns.Zones
                 newDnsKeyRecords[i] = new DnsResourceRecord(dnsKeyRecord.Name, DnsResourceRecordType.DNSKEY, DnsClass.IN, dnsKeyTtl, dnsKeyRecord.RDATA);
             }
 
-            List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> addedRecords = [];
+            List<DnsResourceRecord> deletedRecords = [];
 
             if (!TrySetRecords(DnsResourceRecordType.DNSKEY, newDnsKeyRecords, out IReadOnlyList<DnsResourceRecord> deletedDnsKeyRecords))
                 throw new DnsServerException("Failed to update DNSKEY TTL. Please try again.");
@@ -2766,9 +2737,7 @@ namespace DnsServerCore.Dns.Zones
 
                     AddRecord(newRecord, out IReadOnlyList<DnsResourceRecord> addedRecords, out IReadOnlyList<DnsResourceRecord> deletedRecords);
 
-                    List<DnsResourceRecord> allDeletedRecords = new List<DnsResourceRecord>(deletedRecords.Count + 1);
-                    allDeletedRecords.Add(deletedRecord);
-                    allDeletedRecords.AddRange(deletedRecords);
+                    List<DnsResourceRecord> allDeletedRecords = [deletedRecord, .. deletedRecords];
 
                     CommitAndIncrementSerial(allDeletedRecords, addedRecords);
 

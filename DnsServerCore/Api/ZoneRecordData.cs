@@ -459,98 +459,56 @@ internal sealed class RecordDataReader
 
     public ParsedRecordData? Read(DnsResourceRecordType type, JsonElement data)
     {
-        switch (type)
+        return type switch
         {
-            case DnsResourceRecordType.A:
-            case DnsResourceRecordType.AAAA:
-                return Fields<AddressRecordData>(data) is AddressRecordData address ? ReadAddress(type, address) : null;
-
-            case DnsResourceRecordType.NS:
-                return Fields<NsRecordData>(data) is NsRecordData ns ? ReadNameServer(ns) : null;
-
-            case DnsResourceRecordType.CNAME:
-            case DnsResourceRecordType.DNAME:
-            case DnsResourceRecordType.ANAME:
-            case DnsResourceRecordType.PTR:
-                return Fields<TargetRecordData>(data) is TargetRecordData target ? ReadTarget(type, target) : null;
-
-            case DnsResourceRecordType.MX:
-                return Fields<MxRecordData>(data) is MxRecordData mx
-                    ? Plain(new DnsMXRecordData(
-                        UInt16(mx.Preference, "preference"),
-                        Name(mx.Exchange, "exchange", true)
-                    ))
-                    : null;
-
-            case DnsResourceRecordType.TXT:
-                return Fields<TxtRecordData>(data) is TxtRecordData txt ? ReadText(txt) : null;
-
-            case DnsResourceRecordType.RP:
-                return Fields<RpRecordData>(data) is RpRecordData rp
-                    ? Plain(new DnsRPRecordData(
-                        Mailbox(rp.Mailbox, "mailbox", true),
-                        Name(rp.TxtDomain, "txtDomain", true)
-                    ))
-                    : null;
-
-            case DnsResourceRecordType.SRV:
-                return Fields<SrvRecordData>(data) is SrvRecordData srv
-                    ? Plain(new DnsSRVRecordData(
-                        UInt16(srv.Priority, "priority"),
-                        UInt16(srv.Weight, "weight"),
-                        UInt16(srv.Port, "port"),
-                        Name(srv.Target, "target", true)
-                    ))
-                    : null;
-
-            case DnsResourceRecordType.NAPTR:
-                return Fields<NaptrRecordData>(data) is NaptrRecordData naptr
-                    ? Plain(new DnsNAPTRRecordData(
-                        UInt16(naptr.Order, "order"),
-                        UInt16(naptr.Preference, "preference"),
-                        Text(naptr.Flags, "flags"),
-                        Text(naptr.Services, "services"),
-                        Text(naptr.Regexp, "regexp"),
-                        Name(naptr.Replacement, "replacement", true)
-                    ))
-                    : null;
-
-            case DnsResourceRecordType.DS:
-                return Fields<DsRecordData>(data) is DsRecordData ds ? ReadDelegationSigner(ds) : null;
-
-            case DnsResourceRecordType.SSHFP:
-                return Fields<SshfpRecordData>(data) is SshfpRecordData sshfp ? ReadSshFingerprint(sshfp) : null;
-
-            case DnsResourceRecordType.TLSA:
-                return Fields<TlsaRecordData>(data) is TlsaRecordData tlsa ? ReadTlsa(tlsa) : null;
-
-            case DnsResourceRecordType.SVCB:
-            case DnsResourceRecordType.HTTPS:
-                return Fields<SvcbRecordData>(data) is SvcbRecordData svcb ? ReadService(svcb) : null;
-
-            case DnsResourceRecordType.URI:
-                return Fields<UriRecordData>(data) is UriRecordData uri ? ReadUri(uri) : null;
-
-            case DnsResourceRecordType.CAA:
-                return Fields<CaaRecordData>(data) is CaaRecordData caa ? ReadCaa(caa) : null;
-
-            case DnsResourceRecordType.HINFO:
-                return Fields<HinfoRecordData>(data) is HinfoRecordData hinfo
-                    ? Plain(new DnsHINFORecordData(Text(hinfo.Cpu, "cpu"), Text(hinfo.Os, "os")))
-                    : null;
-
-            case DnsResourceRecordType.SOA:
-                return Fields<SoaRecordData>(data) is SoaRecordData soa ? ReadSoa(soa) : null;
-
-            case DnsResourceRecordType.FWD:
-                return Fields<FwdRecordData>(data) is FwdRecordData fwd ? ReadForwarder(fwd) : null;
-
-            case DnsResourceRecordType.APP:
-                return Fields<AppRecordData>(data) is AppRecordData app ? ReadApp(app) : null;
-
-            default:
-                return Fields<RdataHexRecordData>(data) is RdataHexRecordData hex ? ReadHex(type, hex) : null;
-        }
+            DnsResourceRecordType.A or DnsResourceRecordType.AAAA => Fields<AddressRecordData>(data) is AddressRecordData address ? ReadAddress(type, address) : null,
+            DnsResourceRecordType.NS => Fields<NsRecordData>(data) is NsRecordData ns ? ReadNameServer(ns) : null,
+            DnsResourceRecordType.CNAME or DnsResourceRecordType.DNAME or DnsResourceRecordType.ANAME or DnsResourceRecordType.PTR => Fields<TargetRecordData>(data) is TargetRecordData target ? ReadTarget(type, target) : null,
+            DnsResourceRecordType.MX => Fields<MxRecordData>(data) is MxRecordData mx
+                                ? Plain(new DnsMXRecordData(
+                                    UInt16(mx.Preference, "preference"),
+                                    Name(mx.Exchange, "exchange", true)
+                                ))
+                                : null,
+            DnsResourceRecordType.TXT => Fields<TxtRecordData>(data) is TxtRecordData txt ? ReadText(txt) : null,
+            DnsResourceRecordType.RP => Fields<RpRecordData>(data) is RpRecordData rp
+                                ? Plain(new DnsRPRecordData(
+                                    Mailbox(rp.Mailbox, "mailbox", true),
+                                    Name(rp.TxtDomain, "txtDomain", true)
+                                ))
+                                : null,
+            DnsResourceRecordType.SRV => Fields<SrvRecordData>(data) is SrvRecordData srv
+                                ? Plain(new DnsSRVRecordData(
+                                    UInt16(srv.Priority, "priority"),
+                                    UInt16(srv.Weight, "weight"),
+                                    UInt16(srv.Port, "port"),
+                                    Name(srv.Target, "target", true)
+                                ))
+                                : null,
+            DnsResourceRecordType.NAPTR => Fields<NaptrRecordData>(data) is NaptrRecordData naptr
+                                ? Plain(new DnsNAPTRRecordData(
+                                    UInt16(naptr.Order, "order"),
+                                    UInt16(naptr.Preference, "preference"),
+                                    Text(naptr.Flags, "flags"),
+                                    Text(naptr.Services, "services"),
+                                    Text(naptr.Regexp, "regexp"),
+                                    Name(naptr.Replacement, "replacement", true)
+                                ))
+                                : null,
+            DnsResourceRecordType.DS => Fields<DsRecordData>(data) is DsRecordData ds ? ReadDelegationSigner(ds) : null,
+            DnsResourceRecordType.SSHFP => Fields<SshfpRecordData>(data) is SshfpRecordData sshfp ? ReadSshFingerprint(sshfp) : null,
+            DnsResourceRecordType.TLSA => Fields<TlsaRecordData>(data) is TlsaRecordData tlsa ? ReadTlsa(tlsa) : null,
+            DnsResourceRecordType.SVCB or DnsResourceRecordType.HTTPS => Fields<SvcbRecordData>(data) is SvcbRecordData svcb ? ReadService(svcb) : null,
+            DnsResourceRecordType.URI => Fields<UriRecordData>(data) is UriRecordData uri ? ReadUri(uri) : null,
+            DnsResourceRecordType.CAA => Fields<CaaRecordData>(data) is CaaRecordData caa ? ReadCaa(caa) : null,
+            DnsResourceRecordType.HINFO => Fields<HinfoRecordData>(data) is HinfoRecordData hinfo
+                                ? Plain(new DnsHINFORecordData(Text(hinfo.Cpu, "cpu"), Text(hinfo.Os, "os")))
+                                : null,
+            DnsResourceRecordType.SOA => Fields<SoaRecordData>(data) is SoaRecordData soa ? ReadSoa(soa) : null,
+            DnsResourceRecordType.FWD => Fields<FwdRecordData>(data) is FwdRecordData fwd ? ReadForwarder(fwd) : null,
+            DnsResourceRecordType.APP => Fields<AppRecordData>(data) is AppRecordData app ? ReadApp(app) : null,
+            _ => Fields<RdataHexRecordData>(data) is RdataHexRecordData hex ? ReadHex(type, hex) : null,
+        };
     }
 
     private ParsedRecordData? ReadAddress(DnsResourceRecordType type, AddressRecordData data)

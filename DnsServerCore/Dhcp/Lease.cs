@@ -38,7 +38,7 @@ namespace DnsServerCore.Dhcp
     {
         #region variables
 
-        static readonly char[] _hyphenColonSeparator = new char[] { '-', ':' };
+        static readonly char[] _hyphenColonSeparator = ['-', ':'];
 
         LeaseType _type;
         readonly ClientIdentifierOption _clientIdentifier;

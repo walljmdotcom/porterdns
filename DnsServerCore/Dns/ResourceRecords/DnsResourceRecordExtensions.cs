@@ -88,7 +88,7 @@ namespace DnsServerCore.Dns.ResourceRecords
 
             bool updated = false;
 
-            List<DnsResourceRecord> updatedGlueRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> updatedGlueRecords = [];
             IReadOnlyList<DnsResourceRecord> existingGlueRecords = record.GetAuthNSRecordInfo().GlueRecords;
             if (existingGlueRecords is not null)
             {
@@ -126,28 +126,13 @@ namespace DnsServerCore.Dns.ResourceRecords
         {
             if (record.Tag is null)
             {
-                GenericRecordInfo rrInfo;
-
-                switch (record.Type)
+                GenericRecordInfo rrInfo = record.Type switch
                 {
-                    case DnsResourceRecordType.NS:
-                        rrInfo = new NSRecordInfo();
-                        break;
-
-                    case DnsResourceRecordType.SOA:
-                        rrInfo = new SOARecordInfo();
-                        break;
-
-                    case DnsResourceRecordType.SVCB:
-                    case DnsResourceRecordType.HTTPS:
-                        rrInfo = new SVCBRecordInfo();
-                        break;
-
-                    default:
-                        rrInfo = new GenericRecordInfo();
-                        break;
-                }
-
+                    DnsResourceRecordType.NS => new NSRecordInfo(),
+                    DnsResourceRecordType.SOA => new SOARecordInfo(),
+                    DnsResourceRecordType.SVCB or DnsResourceRecordType.HTTPS => new SVCBRecordInfo(),
+                    _ => new GenericRecordInfo(),
+                };
                 record.Tag = rrInfo;
 
                 return rrInfo;

@@ -174,88 +174,35 @@ namespace DnsServerCore.Dhcp
 
             DhcpOptionCode optionCode = (DhcpOptionCode)code;
 
-            switch (optionCode)
+            return optionCode switch
             {
-                case DhcpOptionCode.SubnetMask:
-                    return new SubnetMaskOption(s);
-
-                case DhcpOptionCode.Router:
-                    return new RouterOption(s);
-
-                case DhcpOptionCode.DomainNameServer:
-                    return new DomainNameServerOption(s);
-
-                case DhcpOptionCode.HostName:
-                    return new HostNameOption(s);
-
-                case DhcpOptionCode.DomainName:
-                    return new DomainNameOption(s);
-
-                case DhcpOptionCode.BroadcastAddress:
-                    return new BroadcastAddressOption(s);
-
-                case DhcpOptionCode.VendorSpecificInformation:
-                    return new VendorSpecificInformationOption(s);
-
-                case DhcpOptionCode.NetBiosOverTcpIpNameServer:
-                    return new NetBiosNameServerOption(s);
-
-                case DhcpOptionCode.RequestedIpAddress:
-                    return new RequestedIpAddressOption(s);
-
-                case DhcpOptionCode.IpAddressLeaseTime:
-                    return new IpAddressLeaseTimeOption(s);
-
-                case DhcpOptionCode.OptionOverload:
-                    return new OptionOverloadOption(s);
-
-                case DhcpOptionCode.DhcpMessageType:
-                    return new DhcpMessageTypeOption(s);
-
-                case DhcpOptionCode.ServerIdentifier:
-                    return new ServerIdentifierOption(s);
-
-                case DhcpOptionCode.ParameterRequestList:
-                    return new ParameterRequestListOption(s);
-
-                case DhcpOptionCode.MaximumDhcpMessageSize:
-                    return new MaximumDhcpMessageSizeOption(s);
-
-                case DhcpOptionCode.RenewalTimeValue:
-                    return new RenewalTimeValueOption(s);
-
-                case DhcpOptionCode.RebindingTimeValue:
-                    return new RebindingTimeValueOption(s);
-
-                case DhcpOptionCode.VendorClassIdentifier:
-                    return new VendorClassIdentifierOption(s);
-
-                case DhcpOptionCode.ClientIdentifier:
-                    return new ClientIdentifierOption(s);
-
-                case DhcpOptionCode.ClientFullyQualifiedDomainName:
-                    return new ClientFullyQualifiedDomainNameOption(s);
-
-                case DhcpOptionCode.DomainSearch:
-                    return new DomainSearchOption(s);
-
-                case DhcpOptionCode.ClasslessStaticRoute:
-                    return new ClasslessStaticRouteOption(s);
-
-                case DhcpOptionCode.CAPWAPAccessControllerAddresses:
-                    return new CAPWAPAccessControllerOption(s);
-
-                case DhcpOptionCode.TftpServerAddress:
-                    return new TftpServerAddressOption(s);
-
-                case DhcpOptionCode.Pad:
-                case DhcpOptionCode.End:
-                    return new DhcpOption(optionCode);
-
-                default:
-                    //unknown option
-                    return new DhcpOption(optionCode, s);
-            }
+                DhcpOptionCode.SubnetMask => new SubnetMaskOption(s),
+                DhcpOptionCode.Router => new RouterOption(s),
+                DhcpOptionCode.DomainNameServer => new DomainNameServerOption(s),
+                DhcpOptionCode.HostName => new HostNameOption(s),
+                DhcpOptionCode.DomainName => new DomainNameOption(s),
+                DhcpOptionCode.BroadcastAddress => new BroadcastAddressOption(s),
+                DhcpOptionCode.VendorSpecificInformation => new VendorSpecificInformationOption(s),
+                DhcpOptionCode.NetBiosOverTcpIpNameServer => new NetBiosNameServerOption(s),
+                DhcpOptionCode.RequestedIpAddress => new RequestedIpAddressOption(s),
+                DhcpOptionCode.IpAddressLeaseTime => new IpAddressLeaseTimeOption(s),
+                DhcpOptionCode.OptionOverload => new OptionOverloadOption(s),
+                DhcpOptionCode.DhcpMessageType => new DhcpMessageTypeOption(s),
+                DhcpOptionCode.ServerIdentifier => new ServerIdentifierOption(s),
+                DhcpOptionCode.ParameterRequestList => new ParameterRequestListOption(s),
+                DhcpOptionCode.MaximumDhcpMessageSize => new MaximumDhcpMessageSizeOption(s),
+                DhcpOptionCode.RenewalTimeValue => new RenewalTimeValueOption(s),
+                DhcpOptionCode.RebindingTimeValue => new RebindingTimeValueOption(s),
+                DhcpOptionCode.VendorClassIdentifier => new VendorClassIdentifierOption(s),
+                DhcpOptionCode.ClientIdentifier => new ClientIdentifierOption(s),
+                DhcpOptionCode.ClientFullyQualifiedDomainName => new ClientFullyQualifiedDomainNameOption(s),
+                DhcpOptionCode.DomainSearch => new DomainSearchOption(s),
+                DhcpOptionCode.ClasslessStaticRoute => new ClasslessStaticRouteOption(s),
+                DhcpOptionCode.CAPWAPAccessControllerAddresses => new CAPWAPAccessControllerOption(s),
+                DhcpOptionCode.TftpServerAddress => new TftpServerAddressOption(s),
+                DhcpOptionCode.Pad or DhcpOptionCode.End => new DhcpOption(optionCode),
+                _ => new DhcpOption(optionCode, s),//unknown option
+            };
         }
 
         #endregion
@@ -276,10 +223,8 @@ namespace DnsServerCore.Dhcp
         {
             if (_value != null)
             {
-                using (MemoryStream mS = new MemoryStream(_value))
-                {
-                    ParseOptionValue(mS);
-                }
+                using MemoryStream mS = new MemoryStream(_value);
+                ParseOptionValue(mS);
             }
         }
 

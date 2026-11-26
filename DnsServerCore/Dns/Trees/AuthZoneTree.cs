@@ -30,7 +30,7 @@ namespace DnsServerCore.Dns.Trees
     {
         #region variables
 
-        static readonly char[] _starPeriodTrimChars = new char[] { '*', '.' };
+        static readonly char[] _starPeriodTrimChars = ['*', '.'];
 
         #endregion
 
@@ -543,7 +543,7 @@ namespace DnsServerCore.Dns.Trees
 
         public IReadOnlyList<AuthZone> GetApexZoneWithSubDomainZones(string zoneName)
         {
-            List<AuthZone> zones = new List<AuthZone>();
+            List<AuthZone> zones = [];
 
             byte[] key = ConvertToByteKey(zoneName);
 
@@ -889,10 +889,7 @@ namespace DnsServerCore.Dns.Trees
                 //add closest encloser proof
                 string hashedClosestEncloser = nsec3Param.ComputeHashedOwnerNameBase32HexString(closestEncloser) + (closestAuthority.Name.Length > 0 ? "." + closestAuthority.Name : "");
 
-                AuthZone nsec3Zone = GetAuthZone(closestAuthority.Name, hashedClosestEncloser);
-                if (nsec3Zone is null)
-                    throw new InvalidOperationException();
-
+                AuthZone nsec3Zone = GetAuthZone(closestAuthority.Name, hashedClosestEncloser) ?? throw new InvalidOperationException();
                 IReadOnlyList<DnsResourceRecord> closestEncloserProofRecords = nsec3Zone.QueryRecords(DnsResourceRecordType.NSEC3, true);
                 if (closestEncloserProofRecords.Count == 0)
                     throw new InvalidOperationException();
@@ -957,10 +954,7 @@ namespace DnsServerCore.Dns.Trees
             if (zone.Name.StartsWith("*.", StringComparison.Ordinal) || zone.Name.Equals('*'))
             {
                 //for wildcard case, we need to add the closest encloser and add proof of cover since validator wont be able to match qname hashed owner name to the NO DATA NSEC3 record
-                string closestEncloser = AuthZoneManager.GetParentZone(zone.Name);
-                if (closestEncloser is null)
-                    closestEncloser = "";
-
+                string closestEncloser = AuthZoneManager.GetParentZone(zone.Name) ?? "";
                 string closestEncloserHashedOwnerName = nsec3Param.ComputeHashedOwnerNameBase32HexString(closestEncloser) + (apexZone.Name.Length > 0 ? "." + apexZone.Name : "");
 
                 AuthZone nsec3ZoneClosestEncloser = GetAuthZone(apexZone.Name, closestEncloserHashedOwnerName);
@@ -1003,7 +997,7 @@ namespace DnsServerCore.Dns.Trees
             if (nsec3Records.Count > 0)
                 return nsec3Records;
 
-            return Array.Empty<DnsResourceRecord>();
+            return [];
         }
 
         private void NSecAddProofOfCoverFor(string domain, List<DnsResourceRecord> nsecRecords)
@@ -1050,17 +1044,8 @@ namespace DnsServerCore.Dns.Trees
             }
 
             //find previous NSEC3 for the hashed owner name
-            IReadOnlyList<DnsResourceRecord> proofOfCoverRecords = TryFindPreviousNSec3Records(hashedOwnerName);
-
-            if (proofOfCoverRecords is null)
-            {
-                //didnt find previous NSEC3; find the last NSEC3 which will give the proof of cover
-                proofOfCoverRecords = TryFindPreviousNSec3Records("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz0" + (zoneName.Length > 0 ? "." + zoneName : ""));
-            }
-
-            if (proofOfCoverRecords is null)
-                throw new InvalidOperationException();
-
+            //didnt find previous NSEC3; find the last NSEC3 which will give the proof of cover
+            IReadOnlyList<DnsResourceRecord> proofOfCoverRecords = (TryFindPreviousNSec3Records(hashedOwnerName) ?? TryFindPreviousNSec3Records("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz0" + (zoneName.Length > 0 ? "." + zoneName : ""))) ?? throw new InvalidOperationException();
             foreach (DnsResourceRecord proofOfCoverRecord in proofOfCoverRecords)
             {
                 if (!nsec3Records.Contains(proofOfCoverRecord))

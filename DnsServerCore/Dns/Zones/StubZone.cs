@@ -161,11 +161,8 @@ namespace DnsServerCore.Dns.Zones
                 {
                     lock (_refreshTimerLock)
                     {
-                        if (_refreshTimer != null)
-                        {
-                            _refreshTimer.Dispose();
-                            _refreshTimer = null;
-                        }
+                        _refreshTimer?.Dispose();
+                        _refreshTimer = null;
                     }
                 }
 
@@ -301,7 +298,7 @@ namespace DnsServerCore.Dns.Zones
                 }
 
                 //update available; do zone sync with TCP transport
-                List<NameServerAddress> tcpNameServers = new List<NameServerAddress>();
+                List<NameServerAddress> tcpNameServers = [];
 
                 foreach (NameServerAddress nameServer in nameServers)
                     tcpNameServers.Add(nameServer.Clone(DnsTransportProtocol.Tcp));
@@ -314,7 +311,7 @@ namespace DnsServerCore.Dns.Zones
                 client.Retries = REFRESH_RETRIES;
                 client.Concurrency = 1;
 
-                DnsDatagram nsRequest = new DnsDatagram(0, false, DnsOpcode.StandardQuery, false, false, false, false, false, false, DnsResponseCode.NoError, new DnsQuestionRecord[] { new DnsQuestionRecord(_name, DnsResourceRecordType.NS, DnsClass.IN) });
+                DnsDatagram nsRequest = new DnsDatagram(0, false, DnsOpcode.StandardQuery, false, false, false, false, false, false, DnsResponseCode.NoError, [new DnsQuestionRecord(_name, DnsResourceRecordType.NS, DnsClass.IN)]);
                 DnsDatagram nsResponse = await client.RawResolveAsync(nsRequest);
 
                 if (nsResponse.RCODE != DnsResponseCode.NoError)

@@ -225,7 +225,7 @@ public sealed class ZoneTransferTests : IClassFixture<ZoneTransferTests.Running>
     }
 
     private static List<string> NamesOfA(IEnumerable<DnsResourceRecord> records) =>
-        records.Where(static record => record.Type == DnsResourceRecordType.A).Select(static record => record.Name).ToList();
+        [.. records.Where(static record => record.Type == DnsResourceRecordType.A).Select(static record => record.Name)];
 
     private AuthZoneInfo CreateZone(string zone, AuthZoneTransfer setting)
     {

@@ -238,7 +238,7 @@ internal sealed partial class WebSettingsEndpoints
         List<IPAddress> addresses = errors.List<IPAddress>(
             values,
             Field,
-            static (string text, [NotNullWhen(true)] out IPAddress? address) => IPAddress.TryParse(text, out address),
+            static (text, [NotNullWhen(true)] out address) => IPAddress.TryParse(text, out address),
             "isn't an IP address, such as 0.0.0.0, ::, or 192.168.1.2."
         );
 

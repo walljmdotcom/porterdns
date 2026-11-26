@@ -254,9 +254,7 @@ namespace DnsServerCore.Dns.Zones
 
                     AddRecord(newRecord, out IReadOnlyList<DnsResourceRecord> addedRecords, out IReadOnlyList<DnsResourceRecord> deletedRecords);
 
-                    List<DnsResourceRecord> allDeletedRecords = new List<DnsResourceRecord>(deletedRecords.Count + 1);
-                    allDeletedRecords.Add(deletedRecord);
-                    allDeletedRecords.AddRange(deletedRecords);
+                    List<DnsResourceRecord> allDeletedRecords = [deletedRecord, .. deletedRecords];
 
                     CommitAndIncrementSerial(allDeletedRecords, addedRecords);
 

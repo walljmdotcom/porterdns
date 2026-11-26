@@ -150,19 +150,12 @@ namespace DnsServerCore.Dns.Zones
                                         {
                                             IPAddress address = IPAddressExtensions.ReadFrom(bR);
 
-                                            switch (address.AddressFamily)
+                                            networks[i] = address.AddressFamily switch
                                             {
-                                                case AddressFamily.InterNetwork:
-                                                    networks[i] = new NetworkAddress(address, 32);
-                                                    break;
-
-                                                case AddressFamily.InterNetworkV6:
-                                                    networks[i] = new NetworkAddress(address, 128);
-                                                    break;
-
-                                                default:
-                                                    throw new InvalidOperationException();
-                                            }
+                                                AddressFamily.InterNetwork => new NetworkAddress(address, 32),
+                                                AddressFamily.InterNetworkV6 => new NetworkAddress(address, 128),
+                                                _ => throw new InvalidOperationException(),
+                                            };
                                         }
                                     }
 
@@ -205,19 +198,12 @@ namespace DnsServerCore.Dns.Zones
                                         {
                                             IPAddress address = IPAddressExtensions.ReadFrom(bR);
 
-                                            switch (address.AddressFamily)
+                                            networks[i] = address.AddressFamily switch
                                             {
-                                                case AddressFamily.InterNetwork:
-                                                    networks[i] = new NetworkAddress(address, 32);
-                                                    break;
-
-                                                case AddressFamily.InterNetworkV6:
-                                                    networks[i] = new NetworkAddress(address, 128);
-                                                    break;
-
-                                                default:
-                                                    throw new InvalidOperationException();
-                                            }
+                                                AddressFamily.InterNetwork => new NetworkAddress(address, 32),
+                                                AddressFamily.InterNetworkV6 => new NetworkAddress(address, 128),
+                                                _ => throw new InvalidOperationException(),
+                                            };
                                         }
                                     }
 
@@ -313,7 +299,7 @@ namespace DnsServerCore.Dns.Zones
 
                                                 if (!policyMap.TryGetValue(domain, out IReadOnlyList<DnsResourceRecordType> types))
                                                 {
-                                                    types = new List<DnsResourceRecordType>();
+                                                    types = [];
                                                     (policyMap as Dictionary<string, IReadOnlyList<DnsResourceRecordType>>).Add(domain, types);
                                                 }
 
@@ -331,9 +317,11 @@ namespace DnsServerCore.Dns.Zones
                                         int count = bR.ReadByte();
                                         Dictionary<string, IReadOnlyDictionary<string, IReadOnlyList<DnsResourceRecordType>>> updateSecurityPolicies = new Dictionary<string, IReadOnlyDictionary<string, IReadOnlyList<DnsResourceRecordType>>>(count);
 
-                                        Dictionary<string, IReadOnlyList<DnsResourceRecordType>> defaultAllowPolicy = new Dictionary<string, IReadOnlyList<DnsResourceRecordType>>(1);
-                                        defaultAllowPolicy.Add(_name, new List<DnsResourceRecordType>() { DnsResourceRecordType.ANY });
-                                        defaultAllowPolicy.Add("*." + _name, new List<DnsResourceRecordType>() { DnsResourceRecordType.ANY });
+                                        Dictionary<string, IReadOnlyList<DnsResourceRecordType>> defaultAllowPolicy = new Dictionary<string, IReadOnlyList<DnsResourceRecordType>>(1)
+                                        {
+                                            { _name, new List<DnsResourceRecordType>() { DnsResourceRecordType.ANY } },
+                                            { "*." + _name, new List<DnsResourceRecordType>() { DnsResourceRecordType.ANY } }
+                                        };
 
                                         for (int i = 0; i < count; i++)
                                             updateSecurityPolicies.Add(bR.BaseStream.ReadShortString().ToLowerInvariant(), defaultAllowPolicy);
@@ -442,7 +430,7 @@ namespace DnsServerCore.Dns.Zones
 
                                                 if (!policyMap.TryGetValue(domain, out IReadOnlyList<DnsResourceRecordType> types))
                                                 {
-                                                    types = new List<DnsResourceRecordType>();
+                                                    types = [];
                                                     (policyMap as Dictionary<string, IReadOnlyList<DnsResourceRecordType>>).Add(domain, types);
                                                 }
 
@@ -844,7 +832,7 @@ namespace DnsServerCore.Dns.Zones
 
         internal static List<NetworkAccessControl> ConvertDenyAllowToACL(NetworkAddress[] deniedNetworks, NetworkAddress[] allowedNetworks)
         {
-            List<NetworkAccessControl> acl = new List<NetworkAccessControl>();
+            List<NetworkAccessControl> acl = [];
 
             if (deniedNetworks is not null)
             {
@@ -956,7 +944,7 @@ namespace DnsServerCore.Dns.Zones
 
                     if (!policyMap.TryGetValue(domain, out IReadOnlyList<DnsResourceRecordType> types))
                     {
-                        types = new List<DnsResourceRecordType>();
+                        types = [];
                         (policyMap as Dictionary<string, IReadOnlyList<DnsResourceRecordType>>).Add(domain, types);
                     }
 
@@ -1335,17 +1323,11 @@ namespace DnsServerCore.Dns.Zones
                 if (_apexZone is null)
                     throw new InvalidOperationException();
 
-                switch (_type)
+                _apexZone.ZoneTransferTsigKeyNames = _type switch
                 {
-                    case AuthZoneType.Primary:
-                    case AuthZoneType.Secondary:
-                    case AuthZoneType.Forwarder:
-                        _apexZone.ZoneTransferTsigKeyNames = value;
-                        break;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Primary or AuthZoneType.Secondary or AuthZoneType.Forwarder => value,
+                    _ => throw new InvalidOperationException(),
+                };
             }
         }
 
@@ -1446,16 +1428,11 @@ namespace DnsServerCore.Dns.Zones
                 if (_apexZone is null)
                     throw new InvalidOperationException();
 
-                switch (_type)
+                _apexZone.UpdateSecurityPolicies = _type switch
                 {
-                    case AuthZoneType.Primary:
-                    case AuthZoneType.Forwarder:
-                        _apexZone.UpdateSecurityPolicies = value;
-                        break;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Primary or AuthZoneType.Forwarder => value,
+                    _ => throw new InvalidOperationException(),
+                };
             }
         }
 
@@ -1466,17 +1443,12 @@ namespace DnsServerCore.Dns.Zones
                 if (_apexZone is null)
                     return _dnssecPrivateKeys;
 
-                switch (_type)
+                return _type switch
                 {
-                    case AuthZoneType.Primary:
-                        return (_apexZone as PrimaryZone).DnssecPrivateKeys;
-
-                    case AuthZoneType.Secondary:
-                        return null;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Primary => (_apexZone as PrimaryZone).DnssecPrivateKeys,
+                    AuthZoneType.Secondary => null,
+                    _ => throw new InvalidOperationException(),
+                };
             }
         }
 
@@ -1487,17 +1459,12 @@ namespace DnsServerCore.Dns.Zones
                 if (_apexZone is null)
                     return _primaryNameServerAddresses;
 
-                switch (_type)
+                return _type switch
                 {
-                    case AuthZoneType.Secondary:
-                        return (_apexZone as SecondaryZone).PrimaryNameServerAddresses;
-
-                    case AuthZoneType.Stub:
-                        return (_apexZone as StubZone).PrimaryNameServerAddresses;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Secondary => (_apexZone as SecondaryZone).PrimaryNameServerAddresses,
+                    AuthZoneType.Stub => (_apexZone as StubZone).PrimaryNameServerAddresses,
+                    _ => throw new InvalidOperationException(),
+                };
             }
             set
             {
@@ -1527,29 +1494,22 @@ namespace DnsServerCore.Dns.Zones
                 if (_apexZone is null)
                     return _primaryZoneTransferProtocol;
 
-                switch (_type)
+                return _type switch
                 {
-                    case AuthZoneType.Secondary:
-                        return (_apexZone as SecondaryZone).PrimaryZoneTransferProtocol;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Secondary => (_apexZone as SecondaryZone).PrimaryZoneTransferProtocol,
+                    _ => throw new InvalidOperationException(),
+                };
             }
             set
             {
                 if (_apexZone is null)
                     throw new InvalidOperationException();
 
-                switch (_type)
+                (_apexZone as SecondaryZone).PrimaryZoneTransferProtocol = _type switch
                 {
-                    case AuthZoneType.Secondary:
-                        (_apexZone as SecondaryZone).PrimaryZoneTransferProtocol = value;
-                        break;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Secondary => value,
+                    _ => throw new InvalidOperationException(),
+                };
             }
         }
 
@@ -1560,29 +1520,22 @@ namespace DnsServerCore.Dns.Zones
                 if (_apexZone is null)
                     return _primaryZoneTransferTsigKeyName;
 
-                switch (_type)
+                return _type switch
                 {
-                    case AuthZoneType.Secondary:
-                        return (_apexZone as SecondaryZone).PrimaryZoneTransferTsigKeyName;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Secondary => (_apexZone as SecondaryZone).PrimaryZoneTransferTsigKeyName,
+                    _ => throw new InvalidOperationException(),
+                };
             }
             set
             {
                 if (_apexZone is null)
                     throw new InvalidOperationException();
 
-                switch (_type)
+                (_apexZone as SecondaryZone).PrimaryZoneTransferTsigKeyName = _type switch
                 {
-                    case AuthZoneType.Secondary:
-                        (_apexZone as SecondaryZone).PrimaryZoneTransferTsigKeyName = value;
-                        break;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Secondary => value,
+                    _ => throw new InvalidOperationException(),
+                };
             }
         }
 
@@ -1593,17 +1546,12 @@ namespace DnsServerCore.Dns.Zones
                 if (_apexZone is null)
                     return _expiry;
 
-                switch (_type)
+                return _type switch
                 {
-                    case AuthZoneType.Secondary:
-                        return (_apexZone as SecondaryZone).Expiry;
-
-                    case AuthZoneType.Stub:
-                        return (_apexZone as StubZone).Expiry;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Secondary => (_apexZone as SecondaryZone).Expiry,
+                    AuthZoneType.Stub => (_apexZone as StubZone).Expiry,
+                    _ => throw new InvalidOperationException(),
+                };
             }
         }
 
@@ -1614,29 +1562,22 @@ namespace DnsServerCore.Dns.Zones
                 if (_apexZone is null)
                     return _validateZone;
 
-                switch (_type)
+                return _type switch
                 {
-                    case AuthZoneType.Secondary:
-                        return (_apexZone as SecondaryZone).ValidateZone;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Secondary => (_apexZone as SecondaryZone).ValidateZone,
+                    _ => throw new InvalidOperationException(),
+                };
             }
             set
             {
                 if (_apexZone is null)
                     throw new InvalidOperationException();
 
-                switch (_type)
+                (_apexZone as SecondaryZone).ValidateZone = _type switch
                 {
-                    case AuthZoneType.Secondary:
-                        (_apexZone as SecondaryZone).ValidateZone = value;
-                        break;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Secondary => value,
+                    _ => throw new InvalidOperationException(),
+                };
             }
         }
 
@@ -1647,14 +1588,11 @@ namespace DnsServerCore.Dns.Zones
                 if (_apexZone is null)
                     return _validationFailed;
 
-                switch (_type)
+                return _type switch
                 {
-                    case AuthZoneType.Secondary:
-                        return (_apexZone as SecondaryZone).ValidationFailed;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Secondary => (_apexZone as SecondaryZone).ValidationFailed,
+                    _ => throw new InvalidOperationException(),
+                };
             }
         }
 
@@ -1665,14 +1603,11 @@ namespace DnsServerCore.Dns.Zones
                 if (_apexZone is null)
                     throw new InvalidOperationException();
 
-                switch (_type)
+                return _type switch
                 {
-                    case AuthZoneType.Primary:
-                        return (_apexZone as PrimaryZone).GetDnsKeyTtl();
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Primary => (_apexZone as PrimaryZone).GetDnsKeyTtl(),
+                    _ => throw new InvalidOperationException(),
+                };
             }
         }
 
@@ -1683,17 +1618,12 @@ namespace DnsServerCore.Dns.Zones
                 if (_apexZone is null)
                     throw new InvalidOperationException();
 
-                switch (_type)
+                return _type switch
                 {
-                    case AuthZoneType.Secondary:
-                        return (_apexZone as SecondaryZone).IsExpired;
-
-                    case AuthZoneType.Stub:
-                        return (_apexZone as StubZone).IsExpired;
-
-                    default:
-                        return false;
-                }
+                    AuthZoneType.Secondary => (_apexZone as SecondaryZone).IsExpired,
+                    AuthZoneType.Stub => (_apexZone as StubZone).IsExpired,
+                    _ => false,
+                };
             }
         }
 
@@ -1704,16 +1634,11 @@ namespace DnsServerCore.Dns.Zones
                 if (_apexZone is null)
                     throw new InvalidOperationException();
 
-                switch (_type)
+                return _type switch
                 {
-                    case AuthZoneType.Primary:
-                    case AuthZoneType.Secondary:
-                    case AuthZoneType.Forwarder:
-                        return _apexZone.NotifyFailed;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Primary or AuthZoneType.Secondary or AuthZoneType.Forwarder => _apexZone.NotifyFailed,
+                    _ => throw new InvalidOperationException(),
+                };
             }
         }
 
@@ -1724,15 +1649,11 @@ namespace DnsServerCore.Dns.Zones
                 if (_apexZone is null)
                     throw new InvalidOperationException();
 
-                switch (_type)
+                return _type switch
                 {
-                    case AuthZoneType.Secondary:
-                    case AuthZoneType.Stub:
-                        return _apexZone.SyncFailed;
-
-                    default:
-                        throw new InvalidOperationException();
-                }
+                    AuthZoneType.Secondary or AuthZoneType.Stub => _apexZone.SyncFailed,
+                    _ => throw new InvalidOperationException(),
+                };
             }
         }
 

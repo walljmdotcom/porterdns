@@ -17,12 +17,9 @@ public sealed class BlockingEngineTests
     private const long Kids = 2;
 
     public static TheoryData<string, string, bool> HostsLines =>
-        new(
-            // Upstream refused a name outside ASCII. This engine lists it in its ASCII form.
-            HostsFormatCases.All
+        [.. HostsFormatCases.All
                 .Where(static c => !c.Line.Contains('ü'))
-                .Select(static c => (c.Line, c.Domain, c.Listed))
-        );
+                .Select(static c => (c.Line, c.Domain, c.Listed))];
 
     /// <summary>Hosts and plain lines list what upstream's parser listed.</summary>
     [Theory]

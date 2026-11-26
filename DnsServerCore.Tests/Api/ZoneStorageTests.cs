@@ -265,7 +265,7 @@ public sealed class ZoneStorageTests
 
     /// <summary>A body that signs with ECDSA P-256, or with <paramref name="type"/>, adds a key of it.</summary>
     private static object Ecdsa(string? type) =>
-        type is null ? (object)new { algorithm = "ECDSAP256SHA256" } : new { type, algorithm = "ECDSAP256SHA256" };
+        type is null ? (new { algorithm = "ECDSAP256SHA256" }) : new { type, algorithm = "ECDSAP256SHA256" };
 
     private static async Task<JsonElement> AddRecordAsync(WebServiceHarness web, string zone, object body) =>
         (await AsAdminAsync(web, HttpMethod.Post, "zones/" + zone + "/records", body))

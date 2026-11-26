@@ -970,29 +970,22 @@ namespace DnsServerCore.Dns
                     totalStatCounter.Merge(statCounter);
             }
 
-            switch (type)
+            return type switch
             {
-                case DashboardTopStatsType.TopClients:
-                    return new DashboardStats()
-                    {
-                        TopClients = totalStatCounter.GetTopClientStats(limit),
-                    };
-
-                case DashboardTopStatsType.TopDomains:
-                    return new DashboardStats()
-                    {
-                        TopDomains = totalStatCounter.GetTopDomainStats(limit),
-                    };
-
-                case DashboardTopStatsType.TopBlockedDomains:
-                    return new DashboardStats()
-                    {
-                        TopBlockedDomains = totalStatCounter.GetTopBlockedDomainStats(limit)
-                    };
-
-                default:
-                    throw new NotSupportedException();
-            }
+                DashboardTopStatsType.TopClients => new DashboardStats()
+                {
+                    TopClients = totalStatCounter.GetTopClientStats(limit),
+                },
+                DashboardTopStatsType.TopDomains => new DashboardStats()
+                {
+                    TopDomains = totalStatCounter.GetTopDomainStats(limit),
+                },
+                DashboardTopStatsType.TopBlockedDomains => new DashboardStats()
+                {
+                    TopBlockedDomains = totalStatCounter.GetTopBlockedDomainStats(limit)
+                },
+                _ => throw new NotSupportedException(),
+            };
         }
 
         private async Task<DashboardStats> LastYearTopStatsAsync(DashboardTopStatsType type, int limit)
@@ -1021,29 +1014,22 @@ namespace DnsServerCore.Dns
                 totalStatCounter.Merge(monthlyStatCounter, true);
             }
 
-            switch (type)
+            return type switch
             {
-                case DashboardTopStatsType.TopClients:
-                    return new DashboardStats()
-                    {
-                        TopClients = totalStatCounter.GetTopClientStats(limit),
-                    };
-
-                case DashboardTopStatsType.TopDomains:
-                    return new DashboardStats()
-                    {
-                        TopDomains = totalStatCounter.GetTopDomainStats(limit),
-                    };
-
-                case DashboardTopStatsType.TopBlockedDomains:
-                    return new DashboardStats()
-                    {
-                        TopBlockedDomains = totalStatCounter.GetTopBlockedDomainStats(limit)
-                    };
-
-                default:
-                    throw new NotSupportedException();
-            }
+                DashboardTopStatsType.TopClients => new DashboardStats()
+                {
+                    TopClients = totalStatCounter.GetTopClientStats(limit),
+                },
+                DashboardTopStatsType.TopDomains => new DashboardStats()
+                {
+                    TopDomains = totalStatCounter.GetTopDomainStats(limit),
+                },
+                DashboardTopStatsType.TopBlockedDomains => new DashboardStats()
+                {
+                    TopBlockedDomains = totalStatCounter.GetTopBlockedDomainStats(limit)
+                },
+                _ => throw new NotSupportedException(),
+            };
         }
 
         private async Task<DashboardStats> MinuteWiseTopStatsAsync(DateTime startDate, int minutes, DashboardTopStatsType type, int limit)
@@ -1066,29 +1052,22 @@ namespace DnsServerCore.Dns
                 totalStatCounter.Merge(minuteStatCounter);
             }
 
-            switch (type)
+            return type switch
             {
-                case DashboardTopStatsType.TopClients:
-                    return new DashboardStats()
-                    {
-                        TopClients = totalStatCounter.GetTopClientStats(limit),
-                    };
-
-                case DashboardTopStatsType.TopDomains:
-                    return new DashboardStats()
-                    {
-                        TopDomains = totalStatCounter.GetTopDomainStats(limit),
-                    };
-
-                case DashboardTopStatsType.TopBlockedDomains:
-                    return new DashboardStats()
-                    {
-                        TopBlockedDomains = totalStatCounter.GetTopBlockedDomainStats(limit)
-                    };
-
-                default:
-                    throw new NotSupportedException();
-            }
+                DashboardTopStatsType.TopClients => new DashboardStats()
+                {
+                    TopClients = totalStatCounter.GetTopClientStats(limit),
+                },
+                DashboardTopStatsType.TopDomains => new DashboardStats()
+                {
+                    TopDomains = totalStatCounter.GetTopDomainStats(limit),
+                },
+                DashboardTopStatsType.TopBlockedDomains => new DashboardStats()
+                {
+                    TopBlockedDomains = totalStatCounter.GetTopBlockedDomainStats(limit)
+                },
+                _ => throw new NotSupportedException(),
+            };
         }
 
         private async Task<DashboardStats> HourWiseTopStatsAsync(DateTime startDate, int hours, DashboardTopStatsType type, int limit)
@@ -1108,29 +1087,22 @@ namespace DnsServerCore.Dns
                 totalStatCounter.Merge(hourlyStatCounter);
             }
 
-            switch (type)
+            return type switch
             {
-                case DashboardTopStatsType.TopClients:
-                    return new DashboardStats()
-                    {
-                        TopClients = totalStatCounter.GetTopClientStats(limit),
-                    };
-
-                case DashboardTopStatsType.TopDomains:
-                    return new DashboardStats()
-                    {
-                        TopDomains = totalStatCounter.GetTopDomainStats(limit),
-                    };
-
-                case DashboardTopStatsType.TopBlockedDomains:
-                    return new DashboardStats()
-                    {
-                        TopBlockedDomains = totalStatCounter.GetTopBlockedDomainStats(limit)
-                    };
-
-                default:
-                    throw new NotSupportedException();
-            }
+                DashboardTopStatsType.TopClients => new DashboardStats()
+                {
+                    TopClients = totalStatCounter.GetTopClientStats(limit),
+                },
+                DashboardTopStatsType.TopDomains => new DashboardStats()
+                {
+                    TopDomains = totalStatCounter.GetTopDomainStats(limit),
+                },
+                DashboardTopStatsType.TopBlockedDomains => new DashboardStats()
+                {
+                    TopBlockedDomains = totalStatCounter.GetTopBlockedDomainStats(limit)
+                },
+                _ => throw new NotSupportedException(),
+            };
         }
 
         private async Task<DashboardStats> DayWiseTopStatsAsync(DateTime startDate, int days, DashboardTopStatsType type, int limit)
@@ -1146,29 +1118,22 @@ namespace DnsServerCore.Dns
                 totalStatCounter.Merge(dailyStatCounter, true);
             }
 
-            switch (type)
+            return type switch
             {
-                case DashboardTopStatsType.TopClients:
-                    return new DashboardStats()
-                    {
-                        TopClients = totalStatCounter.GetTopClientStats(limit),
-                    };
-
-                case DashboardTopStatsType.TopDomains:
-                    return new DashboardStats()
-                    {
-                        TopDomains = totalStatCounter.GetTopDomainStats(limit),
-                    };
-
-                case DashboardTopStatsType.TopBlockedDomains:
-                    return new DashboardStats()
-                    {
-                        TopBlockedDomains = totalStatCounter.GetTopBlockedDomainStats(limit)
-                    };
-
-                default:
-                    throw new NotSupportedException();
-            }
+                DashboardTopStatsType.TopClients => new DashboardStats()
+                {
+                    TopClients = totalStatCounter.GetTopClientStats(limit),
+                },
+                DashboardTopStatsType.TopDomains => new DashboardStats()
+                {
+                    TopDomains = totalStatCounter.GetTopDomainStats(limit),
+                },
+                DashboardTopStatsType.TopBlockedDomains => new DashboardStats()
+                {
+                    TopBlockedDomains = totalStatCounter.GetTopBlockedDomainStats(limit)
+                },
+                _ => throw new NotSupportedException(),
+            };
         }
 
         internal Dictionary<ClientSubnet, ValueTuple<long, long>> GetLatestClientSubnetStats(
@@ -1273,7 +1238,7 @@ namespace DnsServerCore.Dns
         {
             #region variables
 
-            public readonly static HourlyStats Empty = new HourlyStats();
+            public static readonly HourlyStats Empty = new HourlyStats();
 
             readonly StatCounter _hourStat; //calculated value
             StatCounter[] _minuteStats = new StatCounter[60];
@@ -1405,7 +1370,7 @@ namespace DnsServerCore.Dns
         {
             #region variables
 
-            public readonly static StatCounter Empty = new StatCounter() { _locked = true };
+            public static readonly StatCounter Empty = new StatCounter() { _locked = true };
 
             volatile bool _locked;
 
@@ -1847,7 +1812,7 @@ namespace DnsServerCore.Dns
 
                 if (_queryDomains.Count > limit)
                 {
-                    List<KeyValuePair<string, Counter>> topDomainsList = new List<KeyValuePair<string, Counter>>(_queryDomains);
+                    List<KeyValuePair<string, Counter>> topDomainsList = [.. _queryDomains];
 
                     topDomainsList.Sort(delegate (KeyValuePair<string, Counter> item1, KeyValuePair<string, Counter> item2)
                     {
@@ -1868,7 +1833,7 @@ namespace DnsServerCore.Dns
 
                 if (_queryBlockedDomains.Count > limit)
                 {
-                    List<KeyValuePair<string, Counter>> topBlockedDomainsList = new List<KeyValuePair<string, Counter>>(_queryBlockedDomains);
+                    List<KeyValuePair<string, Counter>> topBlockedDomainsList = [.. _queryBlockedDomains];
 
                     topBlockedDomainsList.Sort(delegate (KeyValuePair<string, Counter> item1, KeyValuePair<string, Counter> item2)
                     {
@@ -1889,7 +1854,7 @@ namespace DnsServerCore.Dns
 
                 if (_queryTypes.Count > limit)
                 {
-                    List<KeyValuePair<DnsResourceRecordType, Counter>> queryTypesList = new List<KeyValuePair<DnsResourceRecordType, Counter>>(_queryTypes);
+                    List<KeyValuePair<DnsResourceRecordType, Counter>> queryTypesList = [.. _queryTypes];
 
                     queryTypesList.Sort(delegate (KeyValuePair<DnsResourceRecordType, Counter> item1, KeyValuePair<DnsResourceRecordType, Counter> item2)
                     {
@@ -1918,7 +1883,7 @@ namespace DnsServerCore.Dns
 
                 if (_clientIpAddressesUdpTcp.Count > limit)
                 {
-                    List<KeyValuePair<IPAddress, (Counter, Counter)>> topClientsList = new List<KeyValuePair<IPAddress, (Counter, Counter)>>(_clientIpAddressesUdpTcp);
+                    List<KeyValuePair<IPAddress, (Counter, Counter)>> topClientsList = [.. _clientIpAddressesUdpTcp];
 
                     topClientsList.Sort(delegate (KeyValuePair<IPAddress, (Counter, Counter)> x, KeyValuePair<IPAddress, (Counter, Counter)> y)
                     {

@@ -56,15 +56,11 @@ namespace DnsServerCore.Dns.ResourceRecords
         protected override void ReadRecordInfoFrom(BinaryReader bR)
         {
             byte version = bR.ReadByte();
-            switch (version)
+            _deletedOn = version switch
             {
-                case 1:
-                    _deletedOn = bR.BaseStream.ReadDateTime();
-                    break;
-
-                default:
-                    throw new InvalidDataException("HistoryRecordInfo format version not supported.");
-            }
+                1 => bR.BaseStream.ReadDateTime(),
+                _ => throw new InvalidDataException("HistoryRecordInfo format version not supported."),
+            };
         }
 
         protected override void WriteRecordInfoTo(BinaryWriter bW)

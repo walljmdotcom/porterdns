@@ -47,8 +47,8 @@ sealed partial class AuthManager
     // Codes from one 30-second step either side of now are accepted, so a clock off by up to a step still works.
     const int TotpStepsAccepted = 1;
 
-    readonly ConditionalWeakTable<User, StrongBox<long>> _lastTotpSteps = new();
-    readonly ConditionalWeakTable<User, AuthenticatorKeyUri> _pendingTotp = new();
+    readonly ConditionalWeakTable<User, StrongBox<long>> _lastTotpSteps = [];
+    readonly ConditionalWeakTable<User, AuthenticatorKeyUri> _pendingTotp = [];
     readonly Lock _totpLock = new();
 
     int _idleTimeoutSeconds = DefaultIdleTimeoutSeconds;
@@ -293,15 +293,6 @@ sealed partial class AuthManager
             MemoryMarshal.AsBytes(expected.AsSpan()),
             MemoryMarshal.AsBytes(actual.AsSpan())
         );
-
-    /// <summary>Writes the sign-in settings in signin.config's format, which a backup holds.</summary>
-    private void WriteSignInConfigTo(Stream s)
-    {
-        using BinaryWriter writer = new(s, Encoding.ASCII, leaveOpen: true);
-        writer.Write("SI"u8);
-        writer.Write((byte)1); // version
-        writer.Write(_idleTimeoutSeconds);
-    }
 
     /// <summary>Reads signin.config's format: a file PorterDNS wrote before porter.db held auth, or a backup.</summary>
     private void ReadSignInConfigFrom(Stream s)

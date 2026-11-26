@@ -52,7 +52,7 @@ namespace DnsServerCore.Dhcp.Options
             if (s.Length < 1)
                 throw new InvalidDataException();
 
-            List<string> searchStrings = new List<string>();
+            List<string> searchStrings = [];
 
             while (s.Position < s.Length)
                 searchStrings.Add(DnsDatagram.DeserializeDomainName(s));

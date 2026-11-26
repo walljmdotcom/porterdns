@@ -347,11 +347,10 @@ public sealed class RecordEditTests
         DnsDatagram? response = server.AuthZoneManager.Query(DnsRequest.For(Name, type), false);
         Assert.NotNull(response);
 
-        return response.Answer
+        return [.. response.Answer
             .Concat(response.Authority)
             .Where(record => record.Type == type && record.Name.Equals(Name, StringComparison.OrdinalIgnoreCase))
-            .Select(static record => record.RDATA)
-            .ToList();
+            .Select(static record => record.RDATA)];
     }
 
     private static (DnsResourceRecordData First, DnsResourceRecordData Second) DataFor(DnsResourceRecordType type) => type switch

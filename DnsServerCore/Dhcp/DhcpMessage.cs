@@ -181,7 +181,7 @@ namespace DnsServerCore.Dhcp
 
             s.ReadExactly(buffer);
             _secs = new byte[2];
-            buffer.Slice(0, 2).CopyTo(_secs);
+            buffer[..2].CopyTo(_secs);
             buffer.Reverse();
             _flags = (DhcpMessageFlags)BitConverter.ToUInt16(buffer);
 
@@ -205,7 +205,7 @@ namespace DnsServerCore.Dhcp
             _file = s.ReadExactly(128);
 
             //read options
-            List<DhcpOption> options = new List<DhcpOption>();
+            List<DhcpOption> options = [];
             _options = options;
 
             s.ReadExactly(buffer);
@@ -217,10 +217,8 @@ namespace DnsServerCore.Dhcp
 
                 if ((_optionOverload != null) && _optionOverload.Value.HasFlag(OptionOverloadValue.FileFieldUsed))
                 {
-                    using (MemoryStream mS = new MemoryStream(_file))
-                    {
-                        ParseOptions(mS, options);
-                    }
+                    using MemoryStream mS = new MemoryStream(_file);
+                    ParseOptions(mS, options);
                 }
                 else
                 {
@@ -239,10 +237,8 @@ namespace DnsServerCore.Dhcp
 
                 if ((_optionOverload != null) && _optionOverload.Value.HasFlag(OptionOverloadValue.SnameFieldUsed))
                 {
-                    using (MemoryStream mS = new MemoryStream(_sname))
-                    {
-                        ParseOptions(mS, options);
-                    }
+                    using MemoryStream mS = new MemoryStream(_sname);
+                    ParseOptions(mS, options);
                 }
                 else
                 {
@@ -399,8 +395,7 @@ namespace DnsServerCore.Dhcp
         {
             if (ignoreClientIdentifierOption || (_clientIdentifier is null))
             {
-                if (_clientHardwareIdentifier is null)
-                    _clientHardwareIdentifier = new ClientIdentifierOption((byte)_htype, _clientHardwareAddress);
+                _clientHardwareIdentifier ??= new ClientIdentifierOption((byte)_htype, _clientHardwareAddress);
 
                 return _clientHardwareIdentifier;
             }

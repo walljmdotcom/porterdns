@@ -54,13 +54,13 @@ namespace DnsServerCore.Dns.ZoneManagers
         uint _minSoaRefresh = 300;
         uint _minSoaRetry = 300;
 
-        readonly AuthZoneTree _root = new AuthZoneTree();
+        readonly AuthZoneTree _root = [];
 
         readonly List<AuthZoneInfo> _zoneIndex = new List<AuthZoneInfo>(10);
         readonly ReaderWriterLockSlim _zoneIndexLock = new ReaderWriterLockSlim();
 
         readonly Lock _saveLock = new Lock();
-        readonly HashSet<string> _pendingSaveZones = new HashSet<string>();
+        readonly HashSet<string> _pendingSaveZones = [];
         readonly Timer _saveTimer;
 
         volatile int _updateServerDomainId;
@@ -403,7 +403,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             zoneInfo.WriteTo(bW);
 
             //write all zone records
-            List<DnsResourceRecord> records = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> records = [];
             ListAllZoneRecords(zoneInfo.Name, records);
 
             bW.Write(records.Count);
@@ -493,7 +493,7 @@ namespace DnsServerCore.Dns.ZoneManagers
         {
             int i = domain.IndexOf('.');
             if (i > -1)
-                return domain.Substring(i + 1);
+                return domain[(i + 1)..];
 
             //dont return root zone
             return null;
@@ -516,30 +516,14 @@ namespace DnsServerCore.Dns.ZoneManagers
 
         private ApexZone CreateEmptyApexZone(AuthZoneInfo zoneInfo)
         {
-            ApexZone apexZone;
-
-            switch (zoneInfo.Type)
+            ApexZone apexZone = zoneInfo.Type switch
             {
-                case AuthZoneType.Primary:
-                    apexZone = new PrimaryZone(_dnsServer, zoneInfo);
-                    break;
-
-                case AuthZoneType.Secondary:
-                    apexZone = new SecondaryZone(_dnsServer, zoneInfo);
-                    break;
-
-                case AuthZoneType.Stub:
-                    apexZone = new StubZone(_dnsServer, zoneInfo);
-                    break;
-
-                case AuthZoneType.Forwarder:
-                    apexZone = new ForwarderZone(_dnsServer, zoneInfo);
-                    break;
-
-                default:
-                    throw new InvalidDataException("DNS zone type not supported.");
-            }
-
+                AuthZoneType.Primary => new PrimaryZone(_dnsServer, zoneInfo),
+                AuthZoneType.Secondary => new SecondaryZone(_dnsServer, zoneInfo),
+                AuthZoneType.Stub => new StubZone(_dnsServer, zoneInfo),
+                AuthZoneType.Forwarder => new ForwarderZone(_dnsServer, zoneInfo),
+                _ => throw new InvalidDataException("DNS zone type not supported."),
+            };
             if (_root.TryAdd(apexZone))
                 return apexZone;
 
@@ -566,7 +550,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                     if (zoneName.Length == 0)
                         subdomain = domain;
                     else
-                        subdomain = domain.Substring(0, domain.Length - zoneName.Length - 1);
+                        subdomain = domain[..(domain.Length - zoneName.Length - 1)];
 
                     if (subdomain.Contains('.', StringComparison.Ordinal))
                         throw new DnsServerException("The domain name '" + domain + "' does not belong to the zone: " + zoneName); //domain name falls into child zone's bailiwick
@@ -936,34 +920,19 @@ namespace DnsServerCore.Dns.ZoneManagers
 
         public AuthZoneInfo CloneZone(string zoneName, string sourceZoneName)
         {
-            AuthZoneInfo sourceZoneInfo = GetAuthZoneInfo(sourceZoneName);
-            if (sourceZoneInfo is null)
-                throw new DnsServerException("No such zone was found: " + (sourceZoneName.Length == 0 ? "." : sourceZoneName));
-
-            AuthZoneInfo zoneInfo;
-
-            switch (sourceZoneInfo.Type)
+            AuthZoneInfo sourceZoneInfo = GetAuthZoneInfo(sourceZoneName) ?? throw new DnsServerException("No such zone was found: " + (sourceZoneName.Length == 0 ? "." : sourceZoneName));
+            AuthZoneInfo zoneInfo = sourceZoneInfo.Type switch
             {
-                case AuthZoneType.Primary:
-                    zoneInfo = CreatePrimaryZone(zoneName);
-                    break;
-
-                case AuthZoneType.Forwarder:
-                    zoneInfo = CreateForwarderZone(zoneName);
-                    break;
-
-                default:
-                    throw new DnsServerException("Cannot clone the zone: source zone must be a Primary or Conditional Forwarder zone.");
-            }
-
-            if (zoneInfo is null)
-                throw new DnsServerException("Failed to clone the zone: zone already exists.");
+                AuthZoneType.Primary => CreatePrimaryZone(zoneName),
+                AuthZoneType.Forwarder => CreateForwarderZone(zoneName),
+                _ => throw new DnsServerException("Cannot clone the zone: source zone must be a Primary or Conditional Forwarder zone."),
+            } ?? throw new DnsServerException("Failed to clone the zone: zone already exists.");
 
             //copy zone options
             CopyZoneOptions(sourceZoneInfo, zoneInfo);
 
             //copy records
-            List<DnsResourceRecord> sourceRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> sourceRecords = [];
             ListAllZoneRecords(sourceZoneName, sourceRecords);
 
             List<DnsResourceRecord> newRecords = new List<DnsResourceRecord>(sourceRecords.Count);
@@ -1059,9 +1028,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
         public AuthZoneInfo ConvertZoneTypeTo(string zoneName, AuthZoneType newType)
         {
-            AuthZoneInfo currentZoneInfo = GetAuthZoneInfo(zoneName);
-            if (currentZoneInfo is null)
-                throw new DnsServerException("No such zone was found: " + (zoneName.Length == 0 ? "." : zoneName));
+            AuthZoneInfo currentZoneInfo = GetAuthZoneInfo(zoneName) ?? throw new DnsServerException("No such zone was found: " + (zoneName.Length == 0 ? "." : zoneName));
 
             //validate conversion type
             if (currentZoneInfo.Type == newType)
@@ -1119,7 +1086,7 @@ namespace DnsServerCore.Dns.ZoneManagers
         private AuthZoneInfo ConvertZoneTypeTo(AuthZoneInfo currentZoneInfo, AuthZoneType newType)
         {
             //read all current records
-            List<DnsResourceRecord> allRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> allRecords = [];
             ListAllZoneRecords(currentZoneInfo.Name, allRecords);
 
             //keep the zone as it is, to put back if the conversion fails
@@ -1541,9 +1508,7 @@ namespace DnsServerCore.Dns.ZoneManagers
         {
             if (type == DnsResourceRecordType.DS)
             {
-                domain = GetParentZone(domain);
-                if (domain is null)
-                    domain = "";
+                domain = GetParentZone(domain) ?? "";
             }
 
             AuthZoneInfo zoneInfo = _dnsServer.AuthZoneManager.FindAuthZoneInfo(domain, false);
@@ -1588,7 +1553,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             _zoneIndexLock.EnterReadLock();
             try
             {
-                return _zoneIndex.ToArray();
+                return [.. _zoneIndex];
             }
             finally
             {
@@ -1601,7 +1566,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             _zoneIndexLock.EnterReadLock();
             try
             {
-                List<AuthZoneInfo> zoneInfoList = new List<AuthZoneInfo>();
+                List<AuthZoneInfo> zoneInfoList = [];
 
                 foreach (AuthZoneInfo zoneInfo in _zoneIndex)
                 {
@@ -1651,7 +1616,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             if (TryGetAuthZone(zoneName, domain, out AuthZone authZone))
                 return authZone.GetRecords(type);
 
-            return Array.Empty<DnsResourceRecord>();
+            return [];
         }
 
         public IReadOnlyDictionary<DnsResourceRecordType, IReadOnlyList<DnsResourceRecord>> GetEntriesFor(string zoneName, string domain)
@@ -1699,7 +1664,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             AuthZone authZone = GetOrAddSubDomainZone(zoneName, record.Name);
 
-            authZone.SetRecords(record.Type, new DnsResourceRecord[] { record });
+            authZone.SetRecords(record.Type, [record]);
 
             if (authZone is SubDomainZone subDomainZone)
                 subDomainZone.AutoUpdateState();
@@ -1743,7 +1708,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                 case DnsResourceRecordType.APP:
                     if (oldRecord.Name.Equals(newRecord.Name, StringComparison.OrdinalIgnoreCase))
                     {
-                        authZone.SetRecords(newRecord.Type, new DnsResourceRecord[] { newRecord });
+                        authZone.SetRecords(newRecord.Type, [newRecord]);
 
                         if (authZone is SubDomainZone subDomainZone)
                             subDomainZone.AutoUpdateState();
@@ -1762,7 +1727,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                         AuthZone newZone = GetOrAddSubDomainZone(zoneName, newRecord.Name);
 
-                        newZone.SetRecords(newRecord.Type, new DnsResourceRecord[] { newRecord });
+                        newZone.SetRecords(newRecord.Type, [newRecord]);
 
                         if (newZone is SubDomainZone subDomainZone1)
                             subDomainZone1.AutoUpdateState();
@@ -1892,9 +1857,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
         public IReadOnlyList<DnsResourceRecord> QueryZoneTransferRecords(string zoneName)
         {
-            AuthZoneInfo zoneInfo = GetAuthZoneInfo(zoneName);
-            if (zoneInfo is null)
-                throw new InvalidOperationException("Zone was not found: " + zoneName);
+            AuthZoneInfo zoneInfo = GetAuthZoneInfo(zoneName) ?? throw new InvalidOperationException("Zone was not found: " + zoneName);
 
             //primary, secondary, and forwarder zones support zone transfer
             IReadOnlyList<DnsResourceRecord> soaRecords = zoneInfo.ApexZone.GetRecords(DnsResourceRecordType.SOA);
@@ -1903,13 +1866,14 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             DnsResourceRecord soaRecord = soaRecords[0];
 
-            List<DnsResourceRecord> records = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> records = [];
             ListAllZoneRecords(zoneName, records);
 
-            List<DnsResourceRecord> xfrRecords = new List<DnsResourceRecord>(records.Count + 1);
-
-            //start message
-            xfrRecords.Add(soaRecord);
+            List<DnsResourceRecord> xfrRecords = new List<DnsResourceRecord>(records.Count + 1)
+            {
+                //start message
+                soaRecord
+            };
 
             foreach (DnsResourceRecord record in records)
             {
@@ -1947,9 +1911,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
         public IReadOnlyList<DnsResourceRecord> QueryIncrementalZoneTransferRecords(string zoneName, DnsResourceRecord clientSoaRecord)
         {
-            AuthZoneInfo authZone = GetAuthZoneInfo(zoneName, true);
-            if (authZone is null)
-                throw new InvalidOperationException("Zone was not found: " + zoneName);
+            AuthZoneInfo authZone = GetAuthZoneInfo(zoneName, true) ?? throw new InvalidOperationException("Zone was not found: " + zoneName);
 
             //primary, secondary, and forwarder zones support zone transfer
             IReadOnlyList<DnsResourceRecord> soaRecords = authZone.ApexZone.GetRecords(DnsResourceRecordType.SOA);
@@ -2000,10 +1962,11 @@ namespace DnsServerCore.Dns.ZoneManagers
                 return QueryZoneTransferRecords(zoneName);
             }
 
-            List<DnsResourceRecord> xfrRecords = new List<DnsResourceRecord>();
-
-            //start incremental message
-            xfrRecords.Add(currentSoaRecord);
+            List<DnsResourceRecord> xfrRecords =
+            [
+                //start incremental message
+                currentSoaRecord,
+            ];
 
             //write history
             for (int i = index; i < zoneHistory.Count; i++)
@@ -2076,7 +2039,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             }
 
             //sync records
-            List<DnsResourceRecord> currentRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> currentRecords = [];
             ListAllZoneRecords(zoneName, currentRecords);
 
             Dictionary<string, Dictionary<DnsResourceRecordType, List<DnsResourceRecord>>> currentRecordsGroupedByDomain = DnsResourceRecord.GroupRecords(currentRecords);
@@ -2117,7 +2080,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             {
                 //received AXFR response
                 SyncZoneTransferRecords(zoneName, xfrRecords);
-                return Array.Empty<DnsResourceRecord>();
+                return [];
             }
 
             if (!_root.TryGet(zoneName, out ApexZone apexZone))
@@ -2133,10 +2096,10 @@ namespace DnsServerCore.Dns.ZoneManagers
 
             List<DnsResourceRecord> condensedXfrRecords = CondenseIncrementalZoneTransferRecords(zoneName, currentSoaRecord, xfrRecords);
 
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> deletedGlueRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> addedGlueRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> deletedRecords = [];
+            List<DnsResourceRecord> deletedGlueRecords = [];
+            List<DnsResourceRecord> addedRecords = [];
+            List<DnsResourceRecord> addedGlueRecords = [];
 
             //read and apply difference sequences
             int index = 1;
@@ -2293,7 +2256,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                     addedSoaRecord.CopyRecordInfoFrom(currentSoaRecord);
 
-                    zone.LoadRecords(DnsResourceRecordType.SOA, new DnsResourceRecord[] { addedSoaRecord });
+                    zone.LoadRecords(DnsResourceRecordType.SOA, [addedSoaRecord]);
                 }
 
                 //check next difference sequence
@@ -2326,10 +2289,10 @@ namespace DnsServerCore.Dns.ZoneManagers
             DnsResourceRecord firstDeletedSoaRecord = null;
             DnsResourceRecord lastAddedSoaRecord = null;
 
-            List<DnsResourceRecord> deletedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> deletedGlueRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> addedRecords = new List<DnsResourceRecord>();
-            List<DnsResourceRecord> addedGlueRecords = new List<DnsResourceRecord>();
+            List<DnsResourceRecord> deletedRecords = [];
+            List<DnsResourceRecord> deletedGlueRecords = [];
+            List<DnsResourceRecord> addedRecords = [];
+            List<DnsResourceRecord> addedGlueRecords = [];
 
             //read and apply difference sequences
             int index = 1;
@@ -2343,8 +2306,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                 if ((deletedSoaRecord.Type != DnsResourceRecordType.SOA) || !deletedSoaRecord.Name.Equals(zoneName, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException();
 
-                if (firstDeletedSoaRecord is null)
-                    firstDeletedSoaRecord = deletedSoaRecord;
+                firstDeletedSoaRecord ??= deletedSoaRecord;
 
                 index++;
 
@@ -2490,19 +2452,17 @@ namespace DnsServerCore.Dns.ZoneManagers
             }
 
             //create condensed records
-            List<DnsResourceRecord> condensedRecords = new List<DnsResourceRecord>(2 + 2 + deletedRecords.Count + deletedGlueRecords.Count + addedRecords.Count + addedGlueRecords.Count);
-
-            condensedRecords.Add(firstSoaRecord);
-
-            condensedRecords.Add(firstDeletedSoaRecord);
-            condensedRecords.AddRange(deletedRecords);
-            condensedRecords.AddRange(deletedGlueRecords);
-
-            condensedRecords.Add(lastAddedSoaRecord);
-            condensedRecords.AddRange(addedRecords);
-            condensedRecords.AddRange(addedGlueRecords);
-
-            condensedRecords.Add(lastSoaRecord);
+            List<DnsResourceRecord> condensedRecords =
+            [
+                firstSoaRecord,
+                firstDeletedSoaRecord,
+                .. deletedRecords,
+                .. deletedGlueRecords,
+                lastAddedSoaRecord,
+                .. addedRecords,
+                .. addedGlueRecords,
+                lastSoaRecord,
+            ];
 
             return condensedRecords;
         }
@@ -2513,7 +2473,7 @@ namespace DnsServerCore.Dns.ZoneManagers
             if ((apexZone is null) || !apexZone.Name.Equals(zoneName, StringComparison.OrdinalIgnoreCase))
                 throw new DnsServerException("No such zone was found: " + zoneName);
 
-            if ((apexZone is not PrimaryZone) && (apexZone is not ForwarderZone))
+            if (apexZone is not PrimaryZone and not ForwarderZone)
                 throw new DnsServerException("Zone must be a primary or forwarder type: " + apexZone.ToString());
 
             if (overwriteZone)
@@ -2758,10 +2718,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                                 if (nsecRecords.Count > 0)
                                 {
-                                    List<DnsResourceRecord> newAuthority = new List<DnsResourceRecord>(authority.Count + nsecRecords.Count);
-
-                                    newAuthority.AddRange(authority);
-                                    newAuthority.AddRange(nsecRecords);
+                                    List<DnsResourceRecord> newAuthority = [.. authority, .. nsecRecords];
 
                                     authority = newAuthority;
                                 }
@@ -2833,10 +2790,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                             if (apexZone.Name.Equals(question.Name, StringComparison.OrdinalIgnoreCase))
                             {
                                 //current auth zone is child side; find parent side auth zone for DS
-                                string parentZone = GetParentZone(question.Name);
-                                if (parentZone is null)
-                                    parentZone = string.Empty;
-
+                                string parentZone = GetParentZone(question.Name) ?? string.Empty;
                                 _ = _root.FindZone(parentZone, out _, out _, out apexZone, out _);
 
                                 if ((apexZone is null) || !apexZone.IsActive)
@@ -2873,10 +2827,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                                 if (nsecRecords.Count > 0)
                                 {
-                                    List<DnsResourceRecord> newAuthority = new List<DnsResourceRecord>(authority.Count + nsecRecords.Count);
-
-                                    newAuthority.AddRange(authority);
-                                    newAuthority.AddRange(nsecRecords);
+                                    List<DnsResourceRecord> newAuthority = [.. authority, .. nsecRecords];
 
                                     authority = newAuthority;
                                 }
@@ -2940,7 +2891,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                                 if (request.EDNS is not null)
                                 {
                                     //RFC 7314 EDNS EXPIRE option support
-                                    if ((zone is PrimaryZone) || (zone is SecondaryZone))
+                                    if (zone is PrimaryZone or SecondaryZone)
                                     {
                                         foreach (EDnsOption option in request.EDNS.Options)
                                         {
@@ -3009,16 +2960,11 @@ namespace DnsServerCore.Dns.ZoneManagers
                     if (IPAddress.IsLoopback(remoteIP) || IPAddress.Any.Equals(remoteIP))
                         return true;
 
-                    switch (remoteIP.AddressFamily)
+                    return remoteIP.AddressFamily switch
                     {
-                        case AddressFamily.InterNetwork:
-                        case AddressFamily.InterNetworkV6:
-                            return NetUtilities.IsPrivateIP(remoteIP);
-
-                        default:
-                            return false;
-                    }
-
+                        AddressFamily.InterNetwork or AddressFamily.InterNetworkV6 => NetUtilities.IsPrivateIP(remoteIP),
+                        _ => false,
+                    };
                 case AuthZoneQueryAccess.AllowOnlyZoneNameServers:
                     if (IPAddress.IsLoopback(remoteIP) || IPAddress.Any.Equals(remoteIP))
                         return true;
@@ -3222,7 +3168,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                 bool hasA = false;
                 bool hasAAAA = false;
 
-                if ((refRecord.Type == DnsResourceRecordType.SRV) || (refRecord.Type == DnsResourceRecordType.SVCB) || (refRecord.Type == DnsResourceRecordType.HTTPS))
+                if (refRecord.Type is DnsResourceRecordType.SRV or DnsResourceRecordType.SVCB or DnsResourceRecordType.HTTPS)
                 {
                     foreach (DnsResourceRecord additionalRecord in additionalRecords)
                     {
@@ -3286,10 +3232,7 @@ namespace DnsServerCore.Dns.ZoneManagers
                     IReadOnlyList<DnsResourceRecord> dsRecords = delegationZone.QueryRecords(DnsResourceRecordType.DS, true);
                     if (dsRecords.Count > 0)
                     {
-                        List<DnsResourceRecord> newAuthority = new List<DnsResourceRecord>(authority.Count + dsRecords.Count);
-
-                        newAuthority.AddRange(authority);
-                        newAuthority.AddRange(dsRecords);
+                        List<DnsResourceRecord> newAuthority = [.. authority, .. dsRecords];
 
                         authority = newAuthority;
                     }
@@ -3305,10 +3248,7 @@ namespace DnsServerCore.Dns.ZoneManagers
 
                         if (nsecRecords.Count > 0)
                         {
-                            List<DnsResourceRecord> newAuthority = new List<DnsResourceRecord>(authority.Count + nsecRecords.Count);
-
-                            newAuthority.AddRange(authority);
-                            newAuthority.AddRange(nsecRecords);
+                            List<DnsResourceRecord> newAuthority = [.. authority, .. nsecRecords];
 
                             authority = newAuthority;
                         }

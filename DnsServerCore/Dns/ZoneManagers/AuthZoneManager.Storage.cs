@@ -338,33 +338,4 @@ public sealed partial class AuthZoneManager
             _zoneIndexLock.ExitWriteLock();
         }
     }
-
-    /// <summary>The name of the zone a zone file holds, read the way <see cref="LoadZoneFrom"/> reads it.</summary>
-    private static string ReadZoneName(byte[] zoneFile)
-    {
-        using MemoryStream mS = new(zoneFile, false);
-        using BinaryReader bR = new(mS);
-
-        if ((bR.ReadByte() != 'D') || (bR.ReadByte() != 'Z'))
-            throw new InvalidDataException("DnsServer zone file format is invalid.");
-
-        switch (bR.ReadByte())
-        {
-            case 2:
-                _ = bR.ReadInt32();
-                return new DnsResourceRecord(mS).Name;
-
-            case 3:
-                _ = bR.ReadBoolean();
-                _ = bR.ReadInt32();
-                return new DnsResourceRecord(mS).Name;
-
-            case 4:
-                _ = bR.ReadByte();
-                return mS.ReadShortString();
-
-            default:
-                throw new InvalidDataException("DNS Zone file version not supported.");
-        }
-    }
 }

@@ -53,7 +53,7 @@ namespace DnsServerCore.Dhcp.Options
             if ((s.Length % 4 != 0) || (s.Length < 4))
                 throw new InvalidDataException();
 
-            List<IPAddress> apIpAddresses = new List<IPAddress>();
+            List<IPAddress> apIpAddresses = [];
 
             while (s.Position < s.Length)
                 apIpAddresses.Add(new IPAddress(s.ReadExactly(4)));

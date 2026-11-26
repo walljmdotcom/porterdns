@@ -725,7 +725,7 @@ internal sealed class DeviceRegistry : IAsyncDisposable
                 (string web, _, _) => (web, DeviceNameSource.Web),
                 (null, string dhcp, _) => (dhcp, DeviceNameSource.Dhcp),
                 (null, null, string reverse) => (reverse, DeviceNameSource.ReverseDns),
-                _ => ((string?)null, DeviceNameSource.None),
+                _ => (null, DeviceNameSource.None),
             };
 
             DeviceLease? lease = null;
