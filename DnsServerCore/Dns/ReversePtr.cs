@@ -4,14 +4,13 @@ using System;
 using System.Net;
 using System.Net.Sockets;
 using DnsServerCore.Auth;
-using DnsServerCore.Dns;
 using DnsServerCore.Dns.ResourceRecords;
 using DnsServerCore.Dns.ZoneManagers;
 using DnsServerCore.Dns.Zones;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
 
-namespace DnsServerCore.Api;
+namespace DnsServerCore.Dns;
 
 /// <summary>
 /// The PTR record an A or AAAA record's reverse option keeps for its address, in the zone that covers the address's
@@ -36,7 +35,7 @@ internal static class ReversePtr
         return zone;
     }
 
-    /// <summary>Whether a reverse zone takes PTR changes: primary and forwarder zones do; others copy theirs.</summary>
+    /// <summary>Whether a zone takes record changes: primary and forwarder zones do; others copy theirs.</summary>
     public static bool TakesChanges(AuthZoneInfo zone) => zone.Type is AuthZoneType.Primary or AuthZoneType.Forwarder;
 
     /// <summary>The name of the zone made for an address no zone covers: its /24 for IPv4, its /64 for IPv6.</summary>
@@ -102,7 +101,6 @@ internal static class ReversePtr
         return false;
     }
 
-    /// <summary>
     /// <summary>Deletes every PTR record at the address's reverse name.</summary>
     public static void DeleteAll(AuthZoneManager zones, AuthZoneInfo reverseZone, IPAddress address) =>
         zones.DeleteRecords(reverseZone.Name, NameOf(address), DnsResourceRecordType.PTR);

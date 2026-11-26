@@ -485,7 +485,7 @@ internal sealed class DhcpEndpoints
 
     /// <summary>
     /// A 403 when the settings start adding lease names to DNS, or move them, and the caller can't write a zone the
-    /// engine would write or make (see <see cref="DhcpZoneWrites"/>). This asks what a record's PTR option asks:
+    /// engine would write or make (see <see cref="LeaseZones"/>). This asks what a record's PTR option asks:
     /// zones: modify in the caller's own permissions, a token's set included, and modify on each zone written,
     /// which for a token is its maker's grant. The forward zone is checked when the domain is new to the scope, and
     /// the reverse zones when the domain or the range or mask is; a scope keeping both needs nothing more.
@@ -501,12 +501,22 @@ internal sealed class DhcpEndpoints
             && current.EndingAddress.Equals(settings.LastAddress) && current.SubnetMask.Equals(settings.SubnetMask);
 
         AuthZoneManager zones = _host.DnsServer.AuthZoneManager;
-        List<AuthZoneInfo?> writes = sameDomain ? [] : DhcpZoneWrites.Forward(zones, domain);
+        List<LeaseZone> writes = [];
+        if (!sameDomain && (LeaseZones.Forward(zones, domain) is LeaseZone forward))
+            writes.Add(forward);
+
         if (!sameDomain || !sameRange)
         {
-            writes.AddRange(
-                DhcpZoneWrites.Reverse(zones, settings.FirstAddress, settings.LastAddress, settings.SubnetMask)
-            );
+            foreach (LeaseZone zone in LeaseZones.ReverseForRange(
+                zones,
+                settings.FirstAddress,
+                settings.LastAddress,
+                settings.SubnetMask
+            ))
+            {
+                if (!writes.Contains(zone))
+                    writes.Add(zone);
+            }
         }
 
         bool section = _host.AuthManager.IsPermitted(
@@ -515,9 +525,9 @@ internal sealed class DhcpEndpoints
             PermissionFlag.Modify
         );
 
-        foreach (AuthZoneInfo? zone in writes)
+        foreach (LeaseZone zone in writes)
         {
-            if (zone is null)
+            if (zone.MustMake)
             {
                 if (!section)
                     return ApiProblem.Forbidden(PermissionSection.Zones, PermissionFlag.Modify);

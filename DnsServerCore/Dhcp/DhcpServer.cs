@@ -808,53 +808,13 @@ namespace DnsServerCore.Dhcp
 
             try
             {
-                string zoneName = null;
-                string reverseDomain = Zone.GetReverseZone(address, 32);
-                string reverseZoneName = null;
-
                 //update forward zone
-                AuthZoneInfo zoneInfo = _dnsServer.AuthZoneManager.FindAuthZoneInfo(scope.DomainName);
-                if (zoneInfo is null)
-                {
-                    //zone does not exists; create new primary zone
-                    zoneInfo = _dnsServer.AuthZoneManager.CreatePrimaryZone(scope.DomainName);
-                    if (zoneInfo is null)
-                    {
-                        _log.Write("DHCP Server failed to create DNS primary zone '" + scope.DomainName + "'.");
-                        return;
-                    }
+                if (LeaseZones.Forward(_dnsServer.AuthZoneManager, scope.DomainName) is not LeaseZone forward)
+                    throw new DhcpServerException("Cannot update DNS zone '" + scope.DomainName + "': not a primary or a forwarder zone.");
 
-                    //set permissions
-                    _authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                    _authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                    _authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _authManager.GetGroup(Group.DHCP_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                    _authManager.SaveSoon();
-
-                    _log.Write("DHCP Server create DNS primary zone '" + zoneInfo.DisplayName + "'.");
-                }
-                else if (zoneInfo.Type is not AuthZoneType.Primary and not AuthZoneType.Forwarder)
-                {
-                    if (zoneInfo.Name.Equals(scope.DomainName, StringComparison.OrdinalIgnoreCase))
-                        throw new DhcpServerException("Cannot update DNS zone '" + zoneInfo.DisplayName + "': not a primary or a forwarder zone.");
-
-                    //create new primary zone
-                    zoneInfo = _dnsServer.AuthZoneManager.CreatePrimaryZone(scope.DomainName);
-                    if (zoneInfo is null)
-                    {
-                        _log.Write("DHCP Server failed to create DNS primary zone '" + scope.DomainName + "'.");
-                        return;
-                    }
-
-                    //set permissions
-                    _authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                    _authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                    _authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _authManager.GetGroup(Group.DHCP_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                    _authManager.SaveSoon();
-
-                    _log.Write("DHCP Server create DNS primary zone '" + zoneInfo.DisplayName + "'.");
-                }
-
-                zoneName = zoneInfo.Name;
+                string zoneName = forward.MustMake ? MakeZone(forward.Name) : forward.Name;
+                if (zoneName is null)
+                    return;
 
                 if (!isReservedLease && !scope.DnsOverwriteForDynamicLease)
                 {
@@ -902,52 +862,14 @@ namespace DnsServerCore.Dhcp
                 }
 
                 //update reverse zone
-                AuthZoneInfo reverseZoneInfo = _dnsServer.AuthZoneManager.FindAuthZoneInfo(reverseDomain);
-                if (reverseZoneInfo is null)
-                {
-                    string reverseZone = Zone.GetReverseZone(address, scope.SubnetMask);
+                if (LeaseZones.Reverse(_dnsServer.AuthZoneManager, address, scope.SubnetMask) is not LeaseZone reverse)
+                    throw new DhcpServerException("Cannot update reverse DNS zone '" + Zone.GetReverseZone(address, scope.SubnetMask) + "': not a primary or a forwarder zone.");
 
-                    //reverse zone does not exists; create new reverse primary zone
-                    reverseZoneInfo = _dnsServer.AuthZoneManager.CreatePrimaryZone(reverseZone);
-                    if (reverseZoneInfo is null)
-                    {
-                        _log.Write("DHCP Server failed to create DNS primary zone '" + reverseZone + "'.");
-                        return;
-                    }
+                string reverseZoneName = reverse.MustMake ? MakeZone(reverse.Name) : reverse.Name;
+                if (reverseZoneName is null)
+                    return;
 
-                    //set permissions
-                    _authManager.SetPermission(PermissionSection.Zones, reverseZoneInfo.Name, _authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                    _authManager.SetPermission(PermissionSection.Zones, reverseZoneInfo.Name, _authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                    _authManager.SetPermission(PermissionSection.Zones, reverseZoneInfo.Name, _authManager.GetGroup(Group.DHCP_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                    _authManager.SaveSoon();
-
-                    _log.Write("DHCP Server create DNS primary zone '" + reverseZoneInfo.DisplayName + "'.");
-                }
-                else if (reverseZoneInfo.Type is not AuthZoneType.Primary and not AuthZoneType.Forwarder)
-                {
-                    string reverseZone = Zone.GetReverseZone(address, scope.SubnetMask);
-
-                    if (reverseZoneInfo.Name.Equals(reverseZone, StringComparison.OrdinalIgnoreCase))
-                        throw new DhcpServerException("Cannot update reverse DNS zone '" + reverseZoneInfo.DisplayName + "': not a primary or a forwarder zone.");
-
-                    //create new reverse primary zone
-                    reverseZoneInfo = _dnsServer.AuthZoneManager.CreatePrimaryZone(reverseZone);
-                    if (reverseZoneInfo is null)
-                    {
-                        _log.Write("DHCP Server failed to create DNS primary zone '" + reverseZone + "'.");
-                        return;
-                    }
-
-                    //set permissions
-                    _authManager.SetPermission(PermissionSection.Zones, reverseZoneInfo.Name, _authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                    _authManager.SetPermission(PermissionSection.Zones, reverseZoneInfo.Name, _authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                    _authManager.SetPermission(PermissionSection.Zones, reverseZoneInfo.Name, _authManager.GetGroup(Group.DHCP_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
-                    _authManager.SaveSoon();
-
-                    _log.Write("DHCP Server create DNS primary zone '" + reverseZoneInfo.DisplayName + "'.");
-                }
-
-                reverseZoneName = reverseZoneInfo.Name;
+                string reverseDomain = ReversePtr.NameOf(address);
 
                 IReadOnlyList<DnsResourceRecord> existingPtrRecords = _dnsServer.AuthZoneManager.GetRecords(reverseZoneName, reverseDomain, DnsResourceRecordType.PTR);
                 if ((existingPtrRecords.Count != 1) || (existingPtrRecords[0].TTL != scope.DnsTtl) || (existingPtrRecords[0].RDATA is not DnsPTRRecordData ptr) || !ptr.Domain.Equals(domain, StringComparison.Ordinal))
@@ -978,6 +900,28 @@ namespace DnsServerCore.Dhcp
             {
                 _log.Write(ex);
             }
+        }
+
+        /// <summary>
+        /// Makes a primary zone for lease records, granted to Administrators, DNS Administrators, and DHCP
+        /// Administrators. Returns its name, or null when the zone manager refuses it.
+        /// </summary>
+        private string MakeZone(string zoneName)
+        {
+            AuthZoneInfo zoneInfo = _dnsServer.AuthZoneManager.CreatePrimaryZone(zoneName);
+            if (zoneInfo is null)
+            {
+                _log.Write("DHCP Server failed to create DNS primary zone '" + zoneName + "'.");
+                return null;
+            }
+
+            _authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _authManager.GetGroup(Group.ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
+            _authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _authManager.GetGroup(Group.DNS_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
+            _authManager.SetPermission(PermissionSection.Zones, zoneInfo.Name, _authManager.GetGroup(Group.DHCP_ADMINISTRATORS), PermissionFlag.ViewModifyDelete);
+            _authManager.SaveSoon();
+
+            _log.Write("DHCP Server create DNS primary zone '" + zoneInfo.DisplayName + "'.");
+            return zoneInfo.Name;
         }
 
         private void RemoveDnsEntries(Scope scope, string domain, IPAddress address)
