@@ -18,6 +18,8 @@ internal sealed class ApiClient : IDisposable
 {
     private static readonly Uri SignInPath = new("/api/v1/auth/local", UriKind.Relative);
     private static readonly Uri LoggingPath = new("/api/v1/settings/logging", UriKind.Relative);
+    private static readonly Uri ListsPath = new("/api/v1/blocking/lists", UriKind.Relative);
+    private static readonly Uri UpdateListsPath = new("/api/v1/blocking/lists/update", UriKind.Relative);
 
     private readonly HttpClient _http;
 
@@ -83,6 +85,32 @@ internal sealed class ApiClient : IDisposable
 
         history["enabled"] = false;
         using HttpResponseMessage put = await SendAsync(_http, HttpMethod.Put, LoggingPath, settings, cancellationToken);
+    }
+
+    /// <summary>When the most recently downloaded block list was downloaded, or null when none has been.</summary>
+    public async Task<DateTime?> ListsUpdatedAtAsync(CancellationToken cancellationToken)
+    {
+        using JsonDocument lists = await GetJsonAsync(ListsPath, cancellationToken);
+        DateTime? newest = null;
+        foreach (JsonElement list in lists.RootElement.GetProperty("items").EnumerateArray())
+        {
+            if (list.GetProperty("lastUpdatedAt") is { ValueKind: JsonValueKind.String } at
+                && (at.GetDateTime() is DateTime updated)
+                && ((newest is null) || (updated > newest)))
+            {
+                newest = updated;
+            }
+        }
+
+        return newest;
+    }
+
+    /// <summary>Asks the server to download every enabled block list again. It answers at once and downloads after.
+    /// </summary>
+    public async Task UpdateListsAsync(CancellationToken cancellationToken)
+    {
+        using HttpResponseMessage response =
+            await SendAsync(_http, HttpMethod.Post, UpdateListsPath, new { }, cancellationToken);
     }
 
     public void Dispose() => _http.Dispose();

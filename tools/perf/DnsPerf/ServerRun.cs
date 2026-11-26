@@ -29,6 +29,7 @@ internal static class ServerRun
 
     private static readonly TimeSpan Settle = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan BlockListLoad = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan RefreshWait = TimeSpan.FromSeconds(120);
 
     public static async Task<int> RunAsync(Options options, CancellationToken cancellationToken)
     {
@@ -40,7 +41,10 @@ internal static class ServerRun
         bool printSamples = options.Flag("samples");
         bool cacheEntries = options.Flag("cache-entries");
         int blockList = options.Int("block-list", 0);
+        double refreshAt = options.Double("refresh-at", 0);
         bool noHistory = options.Flag("no-history");
+        if ((refreshAt > 0) && (blockList == 0))
+            throw new ArgumentException("--refresh-at needs --block-list.");
 
         int dnsPort = LoopbackPorts.Free();
         int webPort = LoopbackPorts.Free();
@@ -127,12 +131,20 @@ internal static class ServerRun
                 entries?.StopAsync().Wait(cancellationToken);
             }
 
+            long loadStart = Stopwatch.GetTimestamp();
+            Task<(long Start, long End)>? refresh = refreshAt > 0
+                ? RefreshDuringLoadAsync(webPort, adminPassword, TimeSpan.FromSeconds(refreshAt), cancellationToken)
+                : null;
+
             LoadResult result = await Task.Run(
                 () => LoadGenerator.Run(load, SendFinished, cancellationToken),
                 cancellationToken
             );
 
             Report.Load(load, result);
+            if (refresh is not null)
+                ReportRefresh(result, loadStart, await refresh);
+
             int cores = Environment.ProcessorCount;
             Report.Line($"server: pid {server.Id}, {cores} cores, {resolutionsPerCore} resolutions per core");
             Report.Line($"  query history {(noHistory ? "off" : "on")}");
@@ -172,6 +184,59 @@ internal static class ServerRun
         finally
         {
             folder.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Signs in, waits, then has the server download its block lists again, and waits until the new download is
+    /// read, which is when the lists' last download time changes.
+    /// </summary>
+    /// <returns>When the download was asked for and when it was read, as <see cref="Stopwatch"/> timestamps.</returns>
+    private static async Task<(long Start, long End)> RefreshDuringLoadAsync(
+        int webPort,
+        string adminPassword,
+        TimeSpan after,
+        CancellationToken cancellationToken
+    )
+    {
+        using ApiClient api = await ApiClient.SignInAsync(webPort, adminPassword, cancellationToken);
+        DateTime? listedAt = await api.ListsUpdatedAtAsync(cancellationToken);
+
+        await Task.Delay(after, cancellationToken);
+        long start = Stopwatch.GetTimestamp();
+        await api.UpdateListsAsync(cancellationToken);
+
+        while (await api.ListsUpdatedAtAsync(cancellationToken) == listedAt)
+        {
+            if (Stopwatch.GetElapsedTime(start) > RefreshWait)
+            {
+                throw new TimeoutException(
+                    $"The block list was not read again within {RefreshWait.TotalSeconds:0} s."
+                );
+            }
+
+            await Task.Delay(100, cancellationToken);
+        }
+
+        return (start, Stopwatch.GetTimestamp());
+    }
+
+    /// <summary>The latency of the queries sent while the lists were downloaded and read, beside the rest.</summary>
+    private static void ReportRefresh(LoadResult result, long loadStart, (long Start, long End) refresh)
+    {
+        double at = Stopwatch.GetElapsedTime(loadStart, refresh.Start).TotalSeconds;
+        double took = Stopwatch.GetElapsedTime(refresh.Start, refresh.End).TotalSeconds;
+        Report.Line($"refresh: asked {at:0.0} s into the load, read {took:0.0} s later");
+
+        (string Label, bool Inside)[] windows = [("during", true), ("rest of load", false)];
+        foreach ((string label, bool inside) in windows)
+        {
+            (double[] sorted, long lost) = result.Window(refresh.Start, refresh.End, inside);
+            long sent = sorted.Length + lost;
+            double p50 = LoadResult.Percentile(sorted, 0.50);
+            double p99 = LoadResult.Percentile(sorted, 0.99);
+            double max = LoadResult.Percentile(sorted, 1);
+            Report.Line($"  {label}: {sent} sent, timed out {lost}, ms p50 {p50:0.00} p99 {p99:0.00} max {max:0.00}");
         }
     }
 

@@ -20,19 +20,48 @@ internal sealed record LoadOptions(
     int Clients
 );
 
+/// <param name="Answers">Each answered query's send time, as a <see cref="Stopwatch"/> timestamp, and latency.</param>
+/// <param name="LostSentAt">The send time of each query that timed out, where it is known.</param>
 internal sealed record LoadResult(
     long Sent,
     long Answered,
     long TimedOut,
     long[] ResponseCodes,
     double[] SortedLatenciesMs,
-    TimeSpan SendTime
+    TimeSpan SendTime,
+    (long SentAt, double LatencyMs)[] Answers,
+    long[] LostSentAt
 )
 {
-    public double Percentile(double fraction) =>
-        SortedLatenciesMs.Length == 0
-            ? double.NaN
-            : SortedLatenciesMs[Math.Min(SortedLatenciesMs.Length - 1, (int)(fraction * SortedLatenciesMs.Length))];
+    public double Percentile(double fraction) => Percentile(SortedLatenciesMs, fraction);
+
+    public static double Percentile(double[] sorted, double fraction) =>
+        sorted.Length == 0 ? double.NaN : sorted[Math.Min(sorted.Length - 1, (int)(fraction * sorted.Length))];
+
+    /// <summary>
+    /// The latencies, sorted, of the queries sent from <paramref name="from"/> to <paramref name="to"/>, and how many
+    /// sent then timed out; or of every other query, when <paramref name="inside"/> is false.
+    /// </summary>
+    public (double[] SortedLatenciesMs, long TimedOut) Window(long from, long to, bool inside)
+    {
+        List<double> latencies = [];
+        foreach ((long sentAt, double ms) in Answers)
+        {
+            if (((sentAt >= from) && (sentAt <= to)) == inside)
+                latencies.Add(ms);
+        }
+
+        long lost = 0;
+        foreach (long sentAt in LostSentAt)
+        {
+            if (((sentAt >= from) && (sentAt <= to)) == inside)
+                lost++;
+        }
+
+        double[] sorted = [.. latencies];
+        Array.Sort(sorted);
+        return (sorted, lost);
+    }
 }
 
 /// <summary>
@@ -179,19 +208,27 @@ internal static class LoadGenerator
         long timedOut = 0;
         long[] codes = new long[16];
         List<double> latencies = [];
+        List<(long SentAt, double LatencyMs)> answers = [];
+        List<long> lost = [];
         long timeoutTicks = (long)(options.Timeout.TotalSeconds * Stopwatch.Frequency);
 
         foreach (Lane lane in lanes)
         {
             timedOut += lane.Unanswered() + lane.Late(timeoutTicks);
-            foreach ((long ticks, int code) in lane.Replies)
+            lane.AddUnansweredSentAt(lost);
+            foreach ((long sentAt, long ticks, int code) in lane.Replies)
             {
                 if (ticks > timeoutTicks)
+                {
+                    lost.Add(sentAt);
                     continue;
+                }
 
                 answered++;
                 codes[code]++;
-                latencies.Add(ticks * 1000.0 / Stopwatch.Frequency);
+                double ms = ticks * 1000.0 / Stopwatch.Frequency;
+                latencies.Add(ms);
+                answers.Add((sentAt, ms));
             }
 
             lane.Dispose();
@@ -199,7 +236,7 @@ internal static class LoadGenerator
 
         double[] sorted = [.. latencies];
         Array.Sort(sorted);
-        return new LoadResult(sent, answered, timedOut, codes, sorted, sendTime);
+        return new LoadResult(sent, answered, timedOut, codes, sorted, sendTime, [.. answers], [.. lost]);
     }
 
     private static string HotName(int index) => $"h{index}.{Zone}";
@@ -293,7 +330,7 @@ internal static class LoadGenerator
             _socket = socket;
         }
 
-        public List<(long Ticks, int Code)> Replies { get; } = [];
+        public List<(long SentAt, long Ticks, int Code)> Replies { get; } = [];
 
         public void Send(Span<byte> buffer, string name, uint? client)
         {
@@ -330,7 +367,7 @@ internal static class LoadGenerator
                 if (sentAt == 0)
                     continue;
 
-                Replies.Add((now - sentAt, buffer[3] & 0x0F));
+                Replies.Add((sentAt, now - sentAt, buffer[3] & 0x0F));
             }
         }
 
@@ -346,10 +383,21 @@ internal static class LoadGenerator
             return count;
         }
 
+        /// <summary>Adds the send time of each query still waiting for its reply; an overwritten one's is gone.
+        /// </summary>
+        public void AddUnansweredSentAt(List<long> sentAts)
+        {
+            foreach (long sentAt in _sentAt)
+            {
+                if (sentAt != 0)
+                    sentAts.Add(sentAt);
+            }
+        }
+
         public long Late(long timeoutTicks)
         {
             long count = 0;
-            foreach ((long ticks, _) in Replies)
+            foreach ((_, long ticks, _) in Replies)
             {
                 if (ticks > timeoutTicks)
                     count++;
