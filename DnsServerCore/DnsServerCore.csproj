@@ -12,20 +12,19 @@
 		<RepositoryType></RepositoryType>
 		<Description></Description>
 		<PackageId>DnsServer</PackageId>
-		<Version>15.6.2</Version>
 		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
 	</PropertyGroup>
 
-	<!-- What GET /api/v1/system reports. Version above is the upstream release the fork started from. Move
+	<!-- What GET /api/v1/system reports. UpstreamVersion is the upstream release the fork started from. Move
 	     UpstreamCheckedThrough with the "Checked through" table in UPSTREAM.md. -->
 	<PropertyGroup>
-		<PorterVersion>0.1</PorterVersion>
+		<UpstreamVersion>15.6.2</UpstreamVersion>
 		<UpstreamCheckedThrough>15.6.2</UpstreamCheckedThrough>
 	</PropertyGroup>
 
 	<ItemGroup>
-		<AssemblyMetadata Include="PorterVersion" Value="$(PorterVersion)" />
-		<AssemblyMetadata Include="UpstreamVersion" Value="$(Version)" />
+		<AssemblyMetadata Include="PorterVersion" Value="$(Version)" />
+		<AssemblyMetadata Include="UpstreamVersion" Value="$(UpstreamVersion)" />
 		<AssemblyMetadata Include="UpstreamCheckedThrough" Value="$(UpstreamCheckedThrough)" />
 	</ItemGroup>
 

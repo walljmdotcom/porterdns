@@ -3,6 +3,8 @@
 	<PropertyGroup>
 		<RepoRoot>$(MSBuildThisFileDirectory)</RepoRoot>
 		<IsVendoredLibrary>$([System.String]::Copy('$(MSBuildProjectDirectory)').StartsWith('$(MSBuildThisFileDirectory)TechnitiumLibrary'))</IsVendoredLibrary>
+		<!-- PorterDNS's version. A project that sets its own, as the vendored library's do, keeps it. -->
+		<Version>0.1.0</Version>
 	</PropertyGroup>
 
 	<!--

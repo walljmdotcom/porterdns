@@ -28,7 +28,7 @@ public sealed class SystemTests : IClassFixture<RunningWebService>
 
         JsonElement body = reply.Expect(HttpStatusCode.OK).Json;
         Assert.Equal("porter-auth", body.GetProperty("serverName").GetString());
-        Assert.Equal("0.1", body.GetProperty("version").GetString());
+        Assert.Equal("0.1.0", body.GetProperty("version").GetString());
         Assert.Equal("15.6.2", body.GetProperty("upstreamVersion").GetString());
         Assert.False(string.IsNullOrEmpty(body.GetProperty("securityCheckedThrough").GetString()));
         Assert.Equal(RuntimeInformation.FrameworkDescription, body.GetProperty("runtime").GetString());
