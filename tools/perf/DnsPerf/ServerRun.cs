@@ -40,6 +40,7 @@ internal static class ServerRun
         bool printSamples = options.Flag("samples");
         bool cacheEntries = options.Flag("cache-entries");
         int blockList = options.Int("block-list", 0);
+        bool noHistory = options.Flag("no-history");
 
         int dnsPort = LoopbackPorts.Free();
         int webPort = LoopbackPorts.Free();
@@ -75,6 +76,12 @@ internal static class ServerRun
             using ServerProcess server =
                 await ServerProcess.StartAsync(app, folder.FullName, webPort, adminPassword, cancellationToken);
             using ResourceSampler sampler = new(server.Id);
+            if (noHistory)
+            {
+                using ApiClient admin = await ApiClient.SignInAsync(webPort, adminPassword, cancellationToken);
+                await admin.TurnOffQueryHistoryAsync(cancellationToken);
+            }
+
             await using CacheEntrySampler? entries = cacheEntries
                 ? await CacheEntrySampler.SignInAsync(webPort, adminPassword, printSamples, cancellationToken)
                 : null;
@@ -128,6 +135,7 @@ internal static class ServerRun
             Report.Load(load, result);
             int cores = Environment.ProcessorCount;
             Report.Line($"server: pid {server.Id}, {cores} cores, {resolutionsPerCore} resolutions per core");
+            Report.Line($"  query history {(noHistory ? "off" : "on")}");
             if (blockList > 0)
                 Report.Line($"  block list of {blockList} domains");
 
@@ -181,6 +189,22 @@ internal static class ServerRun
 
     /// <summary>A name the generated block list holds, outside the zone the load asks for.</summary>
     private static string BlockedName(int index) => $"ad{index}.block.example";
+
+    /// <summary>
+    /// Writes the config folder a run would use into <c>--folder</c> and keeps it, for a server started by hand with
+    /// DNS on 127.0.0.1 at <c>--dns-port</c>, forwarding to 127.0.0.1 at <c>--upstream-port</c>.
+    /// </summary>
+    public static async Task<int> ConfigAsync(Options options)
+    {
+        string folder = Path.GetFullPath(options.Required("folder"));
+        IPEndPoint dns = new(IPAddress.Loopback, options.Int("dns-port", 5353));
+        IPEndPoint upstream = new(IPAddress.Loopback, options.Int("upstream-port", 5399));
+        options.ThrowIfUnread();
+
+        Directory.CreateDirectory(folder);
+        await WriteConfigAsync(folder, dns, upstream, null, null, false);
+        return 0;
+    }
 
     /// <summary>
     /// Writes the config a first start would write, then points it at the fake upstream. DNSSEC

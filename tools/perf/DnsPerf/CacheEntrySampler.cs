@@ -1,8 +1,6 @@
 using System;
 using System.Diagnostics;
-using System.IO;
 using System.Net.Http;
-using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,15 +15,15 @@ internal sealed class CacheEntrySampler : IAsyncDisposable
 {
     private static readonly Uri CachePath = new("/api/v1/cache?limit=1", UriKind.Relative);
 
-    private readonly HttpClient _http;
+    private readonly ApiClient _api;
     private readonly bool _print;
     private readonly CancellationTokenSource _stop = new();
     private Task _loop = Task.CompletedTask;
     private long _max;
 
-    private CacheEntrySampler(HttpClient http, bool print)
+    private CacheEntrySampler(ApiClient api, bool print)
     {
-        _http = http;
+        _api = api;
         _print = print;
     }
 
@@ -37,48 +35,12 @@ internal sealed class CacheEntrySampler : IAsyncDisposable
         string password,
         bool print,
         CancellationToken cancellationToken
-    )
-    {
-        string origin = $"http://127.0.0.1:{webPort}";
-
-        // The client's own cookie container keeps the session cookie the sign-in sets.
-        HttpClient http = new()
-        {
-            BaseAddress = new Uri(origin),
-            Timeout = TimeSpan.FromSeconds(10),
-        };
-        try
-        {
-            using HttpRequestMessage request = new(HttpMethod.Post, "/api/v1/auth/local")
-            {
-                Content = JsonContent.Create(new { username = "admin", password }),
-            };
-
-            // The API refuses a cookie-authenticated write whose Origin isn't the web UI's own.
-            request.Headers.Add("Origin", origin);
-
-            using HttpResponseMessage response = await http.SendAsync(request, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                string reply = await response.Content.ReadAsStringAsync(cancellationToken);
-                throw new InvalidOperationException($"The sign-in was refused ({(int)response.StatusCode}): {reply}");
-            }
-
-            return new CacheEntrySampler(http, print);
-        }
-        catch
-        {
-            http.Dispose();
-            throw;
-        }
-    }
+    ) =>
+        new(await ApiClient.SignInAsync(webPort, password, cancellationToken), print);
 
     public async Task<long> ReadAsync(CancellationToken cancellationToken)
     {
-        using HttpResponseMessage response = await _http.GetAsync(CachePath, cancellationToken);
-        response.EnsureSuccessStatusCode();
-        await using Stream body = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using JsonDocument page = await JsonDocument.ParseAsync(body, cancellationToken: cancellationToken);
+        using JsonDocument page = await _api.GetJsonAsync(CachePath, cancellationToken);
         return page.RootElement.GetProperty("totalEntries").GetInt64();
     }
 
@@ -98,7 +60,7 @@ internal sealed class CacheEntrySampler : IAsyncDisposable
     {
         await StopAsync();
         _stop.Dispose();
-        _http.Dispose();
+        _api.Dispose();
     }
 
     private async Task SampleAsync()

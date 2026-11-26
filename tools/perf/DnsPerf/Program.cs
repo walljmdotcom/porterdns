@@ -45,6 +45,7 @@ internal static class Program
             return args[0] switch
             {
                 "run" => await ServerRun.RunAsync(options, cancel.Token),
+                "config" => await ServerRun.ConfigAsync(options),
                 "load" => Load(options, cancel.Token),
                 "upstream" => await UpstreamAsync(options, cancel.Token),
                 "monitor" => await MonitorAsync(options, cancel.Token),
