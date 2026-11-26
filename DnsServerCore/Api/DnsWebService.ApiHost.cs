@@ -44,8 +44,6 @@ public sealed partial class DnsWebService : IApiHost
 
     ApiEvents IApiHost.Events => _apiEvents;
 
-    StatsManager IApiHost.Stats => _dnsServer.StatsManager;
-
     DnsServer IApiHost.DnsServer => _dnsServer;
 
     bool IApiHost.IsWebServicePort(int port) => IsWebServicePort(port);

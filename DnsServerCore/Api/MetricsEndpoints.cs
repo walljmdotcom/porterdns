@@ -4,7 +4,7 @@ using System;
 using System.Globalization;
 using System.Text;
 using DnsServerCore.Auth;
-using DnsServerCore.Dns;
+using DnsServerCore.History;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -19,7 +19,7 @@ internal static class PrometheusMetrics
 {
     public const string ContentType = "text/plain; version=0.0.4";
 
-    public static string Write(DateTime startedAt, StatsManager stats)
+    public static string Write(DateTime startedAt, QueryTotals totals)
     {
         StringBuilder text = new(512);
 
@@ -31,17 +31,17 @@ internal static class PrometheusMetrics
         text.Append("# TYPE start_time gauge\n");
         Value(text, "start_time", Convert.ToUInt64((startedAt - DateTime.UnixEpoch).TotalMilliseconds));
 
-        Counter(text, "queries_total", stats.TotalQueries);
-        Counter(text, "no_error_total", stats.TotalNoError);
-        Counter(text, "server_failure_total", stats.TotalServerFailure);
-        Counter(text, "nx_domain_total", stats.TotalNxDomain);
-        Counter(text, "refused_total", stats.TotalRefused);
-        Counter(text, "authoritative_total", stats.TotalAuthoritative);
-        Counter(text, "recursive_total", stats.TotalRecursive);
-        Counter(text, "cached_total", stats.TotalCached);
-        Counter(text, "blocked_total", stats.TotalBlocked);
-        Counter(text, "dropped_total", stats.TotalDropped);
-        Counter(text, "clients_total", stats.TotalClients);
+        Counter(text, "queries_total", totals.Queries);
+        Counter(text, "no_error_total", totals.NoError);
+        Counter(text, "server_failure_total", totals.ServerFailure);
+        Counter(text, "nx_domain_total", totals.NxDomain);
+        Counter(text, "refused_total", totals.Refused);
+        Counter(text, "authoritative_total", totals.Authoritative);
+        Counter(text, "recursive_total", totals.Recursive);
+        Counter(text, "cached_total", totals.Cached);
+        Counter(text, "blocked_total", totals.Blocked);
+        Counter(text, "dropped_total", totals.Dropped);
+        Counter(text, "clients_total", totals.Clients);
 
         return text.ToString();
     }
@@ -66,5 +66,5 @@ internal static class MetricsEndpoints
             .RequireSection(PermissionSection.Dashboard);
     }
 
-    private static string Write(IApiHost host) => PrometheusMetrics.Write(host.StartedAt, host.Stats);
+    private static string Write(IApiHost host) => PrometheusMetrics.Write(host.StartedAt, host.History.Totals);
 }

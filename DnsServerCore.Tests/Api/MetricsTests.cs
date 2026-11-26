@@ -1,8 +1,11 @@
 using System;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Threading.Tasks;
+using DnsServerCore.Api;
+using DnsServerCore.History;
 using DnsServerCore.Tests.Auth;
 using Xunit;
 
@@ -39,6 +42,24 @@ public sealed class MetricsTests : IClassFixture<RunningWebService>
         {
             Assert.Contains("# TYPE " + counter + " counter\n" + counter + " ", text, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public void EachCounter_IsWrittenUnderUpstreamsName()
+    {
+        QueryTotals totals = new(11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21);
+
+        string text = PrometheusMetrics.Write(DateTime.UtcNow, totals);
+
+        Assert.Equal(
+            [
+                "queries_total 11", "no_error_total 12", "server_failure_total 13", "nx_domain_total 14",
+                "refused_total 15", "authoritative_total 16", "recursive_total 17", "cached_total 18",
+                "blocked_total 19", "dropped_total 20", "clients_total 21",
+            ],
+            text.Split('\n')
+                .Where(static line => !line.StartsWith('#') && line.Contains("_total ", StringComparison.Ordinal))
+        );
     }
 
     [Fact]

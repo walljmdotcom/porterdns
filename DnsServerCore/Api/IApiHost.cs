@@ -26,9 +26,6 @@ internal interface IApiHost
     /// <summary>The live stream's subscribers, and the notices sent to them.</summary>
     ApiEvents Events { get; }
 
-    /// <summary>The DNS server's statistics.</summary>
-    StatsManager Stats { get; }
-
     /// <summary>The DNS server the web service runs, for lookups and its cache.</summary>
     DnsServer DnsServer { get; }
 

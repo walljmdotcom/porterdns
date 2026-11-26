@@ -46,21 +46,6 @@ namespace DnsServerCore.Dns
         readonly DnsServer _dnsServer;
         readonly string _statsFolder;
 
-        //lifetime counters
-        long _totalQueries;
-        long _totalNoError;
-        long _totalServerFailure;
-        long _totalNxDomain;
-        long _totalRefused;
-
-        long _totalAuthoritative;
-        long _totalRecursive;
-        long _totalCached;
-        long _totalBlocked;
-        long _totalDropped;
-
-        readonly HashSet<IPAddress> _uniqueClients = new HashSet<IPAddress>(1000);
-
         //dashboard stats
         readonly StatCounter[] _lastHourStatCounters = new StatCounter[60];
         readonly StatCounter[] _lastHourStatCountersCopy = new StatCounter[60];
@@ -127,71 +112,6 @@ namespace DnsServerCore.Dns
 
         #region private
 
-        public void UpdateLifetimeCounters(DnsResponseCode responseCode, DnsServerResponseType responseType, IPAddress clientIpAddress)
-        {
-            _totalQueries++;
-
-            if (responseType == DnsServerResponseType.Dropped)
-            {
-                _totalDropped++;
-            }
-            else
-            {
-                switch (responseCode)
-                {
-                    case DnsResponseCode.NoError:
-                        _totalNoError++;
-                        break;
-
-                    case DnsResponseCode.ServerFailure:
-                        _totalServerFailure++;
-                        break;
-
-                    case DnsResponseCode.NxDomain:
-                        _totalNxDomain++;
-                        break;
-
-                    case DnsResponseCode.Refused:
-                        _totalRefused++;
-                        break;
-                }
-
-                switch (responseType)
-                {
-                    case DnsServerResponseType.Authoritative:
-                        _totalAuthoritative++;
-                        break;
-
-                    case DnsServerResponseType.Recursive:
-                        _totalRecursive++;
-                        break;
-
-                    case DnsServerResponseType.Cached:
-                        _totalCached++;
-                        break;
-
-                    case DnsServerResponseType.Blocked:
-                        _totalBlocked++;
-                        break;
-
-                    case DnsServerResponseType.UpstreamBlocked:
-                        _totalRecursive++;
-                        _totalBlocked++;
-                        break;
-
-                    case DnsServerResponseType.UpstreamBlockedCached:
-                        _totalCached++;
-                        _totalBlocked++;
-                        break;
-                }
-
-                if (clientIpAddress.IsIPv4MappedToIPv6)
-                    clientIpAddress = clientIpAddress.MapToIPv4();
-
-                _uniqueClients.Add(clientIpAddress);
-            }
-        }
-
         private void Flush()
         {
             //clear in memory stats
@@ -210,8 +130,6 @@ namespace DnsServerCore.Dns
         internal void Count(AnsweredQuery query, bool rateLimited)
         {
             DnsResponseCode responseCode = query.Response is null ? DnsResponseCode.NoError : query.Response.RCODE;
-
-            UpdateLifetimeCounters(responseCode, query.ResponseType, query.RemoteEP.Address);
 
             StatCounter statCounter = _lastHourStatCounters[query.At.Minute];
             if (statCounter is not null)
@@ -1084,39 +1002,6 @@ namespace DnsServerCore.Dns
         #endregion
 
         #region properties
-
-        public long TotalQueries
-        { get { return _totalQueries; } }
-
-        public long TotalNoError
-        { get { return _totalNoError; } }
-
-        public long TotalServerFailure
-        { get { return _totalServerFailure; } }
-
-        public long TotalNxDomain
-        { get { return _totalNxDomain; } }
-
-        public long TotalRefused
-        { get { return _totalRefused; } }
-
-        public long TotalAuthoritative
-        { get { return _totalAuthoritative; } }
-
-        public long TotalRecursive
-        { get { return _totalRecursive; } }
-
-        public long TotalCached
-        { get { return _totalCached; } }
-
-        public long TotalBlocked
-        { get { return _totalBlocked; } }
-
-        public long TotalDropped
-        { get { return _totalDropped; } }
-
-        public long TotalClients
-        { get { return _uniqueClients.Count; } }
 
         public bool EnableInMemoryStats
         {

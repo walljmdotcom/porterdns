@@ -531,6 +531,54 @@ public sealed class QueryHistoryTests
     }
 
     /// <summary>
+    /// The totals since start count as upstream's metrics did: a query its upstream blocked is resolved, or cached,
+    /// and blocked too, a dropped query has no response code and no client, a mapped IPv4 address is the same client
+    /// as the IPv4 address, and deleting the statistics leaves the totals alone.
+    /// </summary>
+    [Fact]
+    public async Task Totals_CountAsUpstreamsMetricsDid()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        const DnsResponseCode NoError = DnsResponseCode.NoError;
+
+        rig.Record(Query(Noon, ClientA, "local.test", DnsServerResponseType.Authoritative));
+        rig.Record(Query(Noon, ClientA, "resolved.test", DnsServerResponseType.Recursive));
+        rig.Record(Query(Noon, ClientB, "cached.test", DnsServerResponseType.Cached, DnsResponseCode.NxDomain));
+        rig.Record(Query(Noon, Stranger, "ads.test", DnsServerResponseType.Blocked, NoError));
+        rig.Record(Query(Noon, ClientB, "up.test", DnsServerResponseType.UpstreamBlocked, NoError));
+        rig.Record(
+            Query(
+                Noon,
+                "::ffff:" + ClientA,
+                "upcached.test",
+                DnsServerResponseType.UpstreamBlockedCached,
+                DnsResponseCode.ServerFailure
+            )
+        );
+        rig.Record(Query(Noon, ClientB, "refused.test", DnsServerResponseType.Recursive, DnsResponseCode.Refused));
+        rig.Record(Dropped(Noon, "198.51.100.99", "busy.test"));
+        rig.Record(Dropped(Noon, "198.51.100.98"));
+
+        QueryTotals expected = new(
+            Queries: 9,
+            NoError: 4,
+            ServerFailure: 1,
+            NxDomain: 1,
+            Refused: 1,
+            Authoritative: 1,
+            Recursive: 3,
+            Cached: 2,
+            Blocked: 3,
+            Dropped: 2,
+            Clients: 3
+        );
+        Assert.Equal(expected, rig.History.Totals);
+
+        await rig.History.DeleteStatsAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(expected, rig.History.Totals);
+    }
+
+    /// <summary>
     /// A query the server read and sent no answer to is listed as dropped, with no response code, answer, or
     /// forwarder, and the answered queries beside it are listed as before. Every way of reading the list picks it out
     /// or leaves it out by result, the response code filter never matches it, and it is counted and heard.

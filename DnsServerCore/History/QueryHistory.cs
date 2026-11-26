@@ -150,6 +150,7 @@ internal sealed class QueryHistory : IAsyncDisposable
     private readonly SemaphoreSlim _writing = new(1, 1);
     private List<PendingQuery> _pending = [];
     private Dictionary<(long Start, string DeviceId), Counter> _counters = [];
+    private readonly QueryTotalsCounter _totals = new();
     private long _nextId = 1;
 
     private volatile HistoryOptions _options = new(true, 30, 365, false, "");
@@ -177,6 +178,19 @@ internal sealed class QueryHistory : IAsyncDisposable
     public event Action<QueryRow>? Logged;
 
     public HistoryOptions Options => _options;
+
+    /// <summary>
+    /// Every query counted since the server started, for the Prometheus metrics. Deleting the statistics leaves
+    /// these alone.
+    /// </summary>
+    public QueryTotals Totals
+    {
+        get
+        {
+            lock (_gate)
+                return _totals.Totals;
+        }
+    }
 
     /// <summary>
     /// Loads the options, and the first time copies the older per-minute statistics into the buckets, so the charts
@@ -274,6 +288,7 @@ internal sealed class QueryHistory : IAsyncDisposable
             }
 
             counter.Add(result, response?.RCODE);
+            _totals.Add(query.ResponseType, response?.RCODE, address);
 
             if (pending is not null)
                 _pending.Add(pending);
