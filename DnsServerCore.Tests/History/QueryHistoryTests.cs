@@ -1033,6 +1033,7 @@ public sealed class QueryHistoryTests
             QueryHistory history = await QueryHistory.OpenAsync(
                 data.History,
                 data.Porter,
+                await QueryHistory.ReadOptionsAsync(data.Porter, TestContext.Current.CancellationToken),
                 log,
                 static address => address.ToString() switch
                 {

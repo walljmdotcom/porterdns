@@ -24,7 +24,6 @@ using DnsServerCore.Dhcp;
 using DnsServerCore.Dns;
 using DnsServerCore.Dns.Zones;
 using DnsServerCore.Settings;
-using DnsServerCore.Statistics;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -1215,7 +1214,7 @@ namespace DnsServerCore
             try
             {
                 // Swaps in a staged restore, then migrates the databases before anything reads them. A swap or a
-                // migration that fails fails the start.
+                // porter.db migration that fails fails the start; a history.db that fails is moved aside.
                 DataStore data = await OpenDataAsync();
 
                 //init dns server
@@ -1234,6 +1233,7 @@ namespace DnsServerCore
                 _settings = new SettingsStorage(_configFolder, _log, _dnsServer, this);
                 await _settings.OpenAsync(data.Porter, CancellationToken.None);
                 LogRestore();
+                LogHistoryReset(data);
 
                 // Imports upstream's auth.config the first time, and fails the start on damaged auth data.
                 await _authManager.OpenAsync(data.Porter, CancellationToken.None);
@@ -1251,16 +1251,12 @@ namespace DnsServerCore
                 // Imports upstream's scope files the first time, and fails the start on a scope file it can't import.
                 await _dhcpServer.OpenAsync(data.Porter, CancellationToken.None);
 
-                // Imports upstream's stat files into the 15-minute statistics the first time. A stat file it can't
-                // read is logged and skipped.
-                await StatFileImport.ImportOnceAsync(data.History, _configFolder, _log, CancellationToken.None);
-
                 // Opens the blocking before DNS answers, so no query slips past a block, importing upstream's
                 // allowed, blocked, and block list files and the Advanced Blocking app's config the first time. It
                 // fails the start on one it can't read.
                 await StartBlockingAsync(data);
 
-                // The query log and the 15-minute statistics.
+                // The query log and the 15-minute statistics, importing upstream's stat files the first time.
                 await StartHistoryAsync(data);
 
                 // Rebinding protection, with the settings of upstream's app the first time. It fails the start on

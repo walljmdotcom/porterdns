@@ -125,16 +125,7 @@ internal static class DatabaseBackup
 
             string live = Path.Combine(configFolder, name);
             if (File.Exists(live))
-            {
-                // The write-ahead log goes with its database. One is there only after a crash, since a clean stop
-                // writes it into the database and removes it.
-                foreach (string part in (string[])["-wal", "-shm", ""])
-                {
-                    File.Delete(live + ReplacedSuffix + part);
-                    if (File.Exists(live + part))
-                        File.Move(live + part, live + ReplacedSuffix + part);
-                }
-            }
+                DataStore.Move(live, live + ReplacedSuffix);
 
             // A log left beside the new file would be replayed into it.
             File.Delete(live + "-wal");

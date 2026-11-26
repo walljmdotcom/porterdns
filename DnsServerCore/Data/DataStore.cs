@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -92,18 +93,37 @@ internal static class StoredTime
     public static DateTimeOffset? From(DateTime? utc) => utc is DateTime at ? From(at) : null;
 }
 
+/// <summary>A history.db that couldn't be opened or started, moved aside for a fresh one.</summary>
+/// <param name="MovedTo">The damaged file's new path. Its write-ahead log, if it had one, is beside it.</param>
+/// <param name="Cause">What failed.</param>
+internal sealed record HistoryReset(string MovedTo, Exception Cause);
+
 /// <summary>porter.db and history.db in the config folder, opened and migrated.</summary>
+/// <remarks>
+/// porter.db holds the zones, blocking, and settings, so a failure to open it fails the start. history.db holds only
+/// the query log and statistics, so one that fails is moved aside for a fresh one and DNS starts anyway.
+/// </remarks>
 internal sealed class DataStore : IDisposable
 {
-    private DataStore(Database porter, Database history)
+    /// <summary>What a history.db that failed is renamed with, followed by the UTC time it was moved.</summary>
+    public const string FailedSuffix = ".failed-";
+
+    private readonly string _configFolder;
+
+    private DataStore(string configFolder, Database porter, Database history, HistoryReset? historyReset)
     {
+        _configFolder = configFolder;
         Porter = porter;
         History = history;
+        HistoryReset = historyReset;
     }
 
     public Database Porter { get; }
 
-    public Database History { get; }
+    public Database History { get; private set; }
+
+    /// <summary>The history.db moved aside since the store opened, or null when none was.</summary>
+    public HistoryReset? HistoryReset { get; private set; }
 
     public static string FileName(DatabaseName database) =>
         database switch
@@ -115,23 +135,62 @@ internal sealed class DataStore : IDisposable
 
     /// <summary>
     /// Opens the databases in <paramref name="configFolder"/>, making them when they're missing, and applies their
-    /// pending migrations.
+    /// pending migrations. A history.db that fails to open or migrate is moved aside and a fresh one made, which
+    /// <see cref="HistoryReset"/> then names.
     /// </summary>
     /// <exception cref="DatabaseMigrationException">
-    /// A migration failed. Each run is one transaction, so the database is as it was before.
+    /// A porter.db migration failed. Each run is one transaction, so the database is as it was before.
     /// </exception>
     public static async Task<DataStore> OpenAsync(string configFolder, CancellationToken cancellationToken)
     {
         Database porter = await OpenAsync(configFolder, DatabaseName.Porter, cancellationToken);
         try
         {
-            Database history = await OpenAsync(configFolder, DatabaseName.History, cancellationToken);
-            return new DataStore(porter, history);
+            Database history;
+            HistoryReset? reset = null;
+            try
+            {
+                history = await OpenAsync(configFolder, DatabaseName.History, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                reset = new HistoryReset(MoveHistoryAside(configFolder), ex);
+                history = await OpenAsync(configFolder, DatabaseName.History, cancellationToken);
+            }
+
+            return new DataStore(configFolder, porter, history, reset);
         }
         catch
         {
             porter.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Moves a history.db that failed after it opened aside, and opens a fresh one in its place. Call it only while
+    /// nothing else uses <see cref="History"/>.
+    /// </summary>
+    /// <param name="cause">What failed, for <see cref="HistoryReset"/>.</param>
+    public async Task ReplaceHistoryAsync(Exception cause, CancellationToken cancellationToken)
+    {
+        History.Dispose();
+        HistoryReset = new HistoryReset(MoveHistoryAside(_configFolder), cause);
+        History = await OpenAsync(_configFolder, DatabaseName.History, cancellationToken);
+    }
+
+    /// <summary>
+    /// Renames a database file and its write-ahead log, replacing any already at the new name. A clean stop leaves
+    /// no log, so one is there only after a crash, and it must go with its database or SQLite replays it into the
+    /// next file of the old name.
+    /// </summary>
+    public static void Move(string from, string to)
+    {
+        foreach (string part in (string[])["-wal", "-shm", ""])
+        {
+            File.Delete(to + part);
+            if (File.Exists(from + part))
+                File.Move(from + part, to + part);
         }
     }
 
@@ -174,6 +233,16 @@ internal sealed class DataStore : IDisposable
             },
             cancellationToken
         );
+
+    /// <returns>The path history.db was moved to.</returns>
+    private static string MoveHistoryAside(string configFolder)
+    {
+        string live = Path.Combine(configFolder, FileName(DatabaseName.History));
+        string aside = live + FailedSuffix
+            + DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmssfff'Z'", CultureInfo.InvariantCulture);
+        Move(live, aside);
+        return aside;
+    }
 
     private static async Task<Database> OpenAsync(
         string configFolder,

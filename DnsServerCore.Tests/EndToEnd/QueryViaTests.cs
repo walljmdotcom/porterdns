@@ -265,6 +265,7 @@ public sealed class QueryViaTests
             QueryHistory history = await QueryHistory.OpenAsync(
                 data.History,
                 data.Porter,
+                await QueryHistory.ReadOptionsAsync(data.Porter, TestContext.Current.CancellationToken),
                 log,
                 static _ => null,
                 TimeProvider.System,

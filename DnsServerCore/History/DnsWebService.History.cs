@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using DnsServerCore.Api;
 using DnsServerCore.Data;
 using DnsServerCore.History;
+using DnsServerCore.Statistics;
 
 namespace DnsServerCore;
 
@@ -29,20 +30,23 @@ public sealed partial class DnsWebService
         _history ?? throw new InvalidOperationException("Query history starts with the service.");
 
     /// <summary>
-    /// Opens the query history and has the DNS server report every finished query to it. Call it after the older
-    /// statistics open, since the first start copies them into the buckets.
+    /// Imports upstream's stat files the first time, opens the query history, and has the DNS server report every
+    /// finished query to it. A history.db that fails here is moved aside for a fresh one, once: DNS matters more than
+    /// the query log. A failure reading porter.db, or one on the fresh file, fails the start.
     /// </summary>
     private async Task StartHistoryAsync(DataStore data)
     {
-        _history = await QueryHistory.OpenAsync(
-            data.History,
-            data.Porter,
-            _log,
-            // The device registry opens after DNS starts. Until then a client is no known device.
-            address => _deviceRegistry?.IdOfAddress(address),
-            TimeProvider.System,
-            CancellationToken.None
-        );
+        HistoryOptionsRow options = await QueryHistory.ReadOptionsAsync(data.Porter, CancellationToken.None);
+        try
+        {
+            _history = await OpenHistoryAsync(data, options);
+        }
+        catch (Exception ex) when (data.HistoryReset is null)
+        {
+            await data.ReplaceHistoryAsync(ex, CancellationToken.None);
+            LogHistoryReset(data);
+            _history = await OpenHistoryAsync(data, options);
+        }
 
         _history.Logged += PublishQuery;
         _dnsServer.QueryAnswered = _history.Record;
@@ -58,6 +62,36 @@ public sealed partial class DnsWebService
         );
         _log.EntryWritten = _loki.Add;
         _loki.Start();
+    }
+
+    private async Task<QueryHistory> OpenHistoryAsync(DataStore data, HistoryOptionsRow options)
+    {
+        // A stat file it can't read is logged and skipped.
+        await StatFileImport.ImportOnceAsync(data.History, _configFolder, _log, CancellationToken.None);
+
+        return await QueryHistory.OpenAsync(
+            data.History,
+            data.Porter,
+            options,
+            _log,
+            // The device registry opens after DNS starts. Until then a client is no known device.
+            address => _deviceRegistry?.IdOfAddress(address),
+            TimeProvider.System,
+            CancellationToken.None
+        );
+    }
+
+    /// <summary>Says which history.db was moved aside and why. Call it once the log has its settings.</summary>
+    private void LogHistoryReset(DataStore data)
+    {
+        if (data.HistoryReset is not HistoryReset reset)
+            return;
+
+        _log.Write(
+            "history.db failed, so it was moved to '" + reset.MovedTo + "' and a fresh one started. DNS is "
+            + "unaffected. The query log and statistics before now are in the moved file.",
+            reset.Cause
+        );
     }
 
     /// <summary>

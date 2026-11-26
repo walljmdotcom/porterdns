@@ -192,10 +192,19 @@ internal sealed class QueryHistory : IAsyncDisposable
         }
     }
 
-    /// <summary>Loads the options and finds the next query id.</summary>
+    /// <summary>Reads what history keeps, which porter.db holds since it is a setting.</summary>
+    public static Task<HistoryOptionsRow> ReadOptionsAsync(Database porter, CancellationToken cancellationToken) =>
+        porter.RunAsync(
+            static async (c, ct) => await HistoryOptionsCommands.SelectHistoryOptionsAsync(c, ct).SingleAsync(ct),
+            cancellationToken
+        );
+
+    /// <summary>Takes the options <see cref="ReadOptionsAsync"/> read, and finds the next query id.</summary>
+    /// <remarks>Reads only history.db, so a failure here is history.db's.</remarks>
     public static async Task<QueryHistory> OpenAsync(
         Database history,
         Database porter,
+        HistoryOptionsRow row,
         LogManager log,
         DeviceOfAddress deviceOf,
         TimeProvider time,
@@ -203,11 +212,6 @@ internal sealed class QueryHistory : IAsyncDisposable
     )
     {
         QueryHistory manager = new(history, porter, log, deviceOf, time);
-
-        HistoryOptionsRow row = await porter.RunAsync(
-            static async (c, ct) => await HistoryOptionsCommands.SelectHistoryOptionsAsync(c, ct).SingleAsync(ct),
-            cancellationToken
-        );
         manager._addressKey = row.AddressKey;
         manager._options = new HistoryOptions(
             row.LogQueries,

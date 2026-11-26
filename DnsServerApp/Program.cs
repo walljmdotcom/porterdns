@@ -138,6 +138,9 @@ namespace DnsServerApp
             catch (Exception ex)
             {
                 Console.WriteLine(ex.ToString());
+
+                // A restart policy of on-failure reads the exit code, so a failed start must not exit with 0.
+                Environment.ExitCode = 1;
             }
             finally
             {
