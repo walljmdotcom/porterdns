@@ -113,7 +113,11 @@ public sealed class DohQueryTests
 
         public Task<string> RequestAsync { get; }
 
-        public void Dispose() => _listener.Stop();
+        public void Dispose()
+        {
+            _listener.Stop();
+            _listener.Dispose();
+        }
 
         private async Task<string> ServeAsync(string status, string? contentType, byte[] body, string extraHeaders)
         {

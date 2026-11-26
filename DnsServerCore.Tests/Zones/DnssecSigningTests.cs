@@ -487,7 +487,7 @@ public sealed class DnssecSigningTests : IClassFixture<DnssecSigningTests.Runnin
     private Task<DnsDatagram> QueryWithDnssecOkAsync(string name, DnsResourceRecordType type)
     {
         DnsDatagram request = new(
-            (ushort)Random.Shared.Next(1, ushort.MaxValue),
+            (ushort)System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, ushort.MaxValue),
             false,
             DnsOpcode.StandardQuery,
             false,

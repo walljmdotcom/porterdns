@@ -37,8 +37,7 @@ public sealed class DhcpStorageTests
             await ScopeStore.OpenAsync(first, folder.Path);
             await first.DeleteScopeAsync("Default");
 
-            Scope scope = EveryOption(log, first);
-            await first.AddScopeAsync(scope);
+            Scope scope = await DhcpHarness.AddScopeAsync(first, () => EveryOption(log, first));
             Assert.True(scope.Enabled, "The scope didn't turn on.");
             Assert.Equal(["Lan"], await ScopeStore.NamesAsync(folder.Path));
             Assert.Equal(1L, await CountAsync(folder, "dhcp_scope_exclusions"));
@@ -96,7 +95,7 @@ public sealed class DhcpStorageTests
         using (DhcpServer first = ScopeStore.NewServer(folder, log, network))
         {
             await ScopeStore.OpenAsync(first, folder.Path);
-            await first.AddScopeAsync(NewScope(log, first));
+            await DhcpHarness.AddScopeAsync(first, () => NewScope(log, first));
 
             Assert.NotNull(await DhcpHarness.LeaseAsync(first, ClientA));
             Assert.Equal(0L, await CountAsync(folder, "dhcp_leases"));
@@ -118,7 +117,7 @@ public sealed class DhcpStorageTests
 
         using DhcpServer server = ScopeStore.NewServer(folder, log, network);
         await ScopeStore.OpenAsync(server, folder.Path);
-        await server.AddScopeAsync(NewScope(log, server));
+        await DhcpHarness.AddScopeAsync(server, () => NewScope(log, server));
         Assert.Equal(1L, await EnabledAsync(folder, "Lan"));
 
         Assert.True(await server.DisableScopeAsync("Lan", throwException: true));

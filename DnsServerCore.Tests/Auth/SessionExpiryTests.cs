@@ -104,6 +104,7 @@ public sealed class SessionExpiryTests
         writer.Write((byte)0); // no user agent
 
         stream.Position = 0;
-        return new UserSession(new BinaryReader(stream), users);
+        using BinaryReader reader = new(stream);
+        return new UserSession(reader, users);
     }
 }

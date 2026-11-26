@@ -91,7 +91,7 @@ public sealed class ZoneFileTests : IClassFixture<RunningWebService>
         const string zone = "import-upload.test";
         await SeedAsync(zone);
         using MultipartFormDataContent form = new();
-        ByteArrayContent file = new(Encoding.UTF8.GetBytes(Imported));
+        using ByteArrayContent file = new(Encoding.UTF8.GetBytes(Imported));
         file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         form.Add(file, "file", "import.zone");
 
@@ -99,7 +99,8 @@ public sealed class ZoneFileTests : IClassFixture<RunningWebService>
 
         Assert.Equal(["192.0.2.10"], Addresses(zone, "new." + zone));
 
-        using MultipartFormDataContent empty = new() { { new StringContent("x"), "other" } };
+        using StringContent other = new("x");
+        using MultipartFormDataContent empty = new() { { other, "other" } };
         Assert.Equal(
             ["file"],
             RefusedFields(await AsAdminAsync(_web, HttpMethod.Post, "zones/" + zone + "/import", empty))

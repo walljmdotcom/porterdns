@@ -34,7 +34,7 @@ public sealed class ScopeInterfaceTests
     [MemberData(nameof(Picks))]
     public void FindInterface_Picks(string name, string[] interfaces, string? address, int index)
     {
-        Scope scope = NewScope();
+        using Scope scope = NewScope();
 
         bool found = scope.FindInterface(Parse(interfaces));
 
@@ -49,7 +49,7 @@ public sealed class ScopeInterfaceTests
     [Fact]
     public void FindInterface_RefusesAnAddressInTheNetworkThatAnotherDhcpServerGaveOut()
     {
-        Scope scope = NewScope();
+        using Scope scope = NewScope();
         InterfaceAddress dynamic = new(
             IPAddress.Parse(InNetwork),
             7,

@@ -84,11 +84,24 @@ internal sealed class DhcpHarness : IAsyncDisposable
                 : FakeDhcpNetwork.Static(ServerAddress, InterfaceIndex)
         );
 
-        Scope scope = new("Test", true, IPAddress.Parse(start), IPAddress.Parse(end), SubnetMask, _log, _dhcp);
-        await _dhcp.AddScopeAsync(scope);
+        Scope scope = await AddScopeAsync(
+            _dhcp,
+            () => new Scope("Test", true, IPAddress.Parse(start), IPAddress.Parse(end), SubnetMask, _log, _dhcp)
+        );
         Assert.True(scope.Enabled, "The scope didn't turn on.");
 
         return scope;
+    }
+
+    /// <summary>
+    /// Adds the scope <paramref name="make"/> builds to <paramref name="server"/>, which owns and disposes it from
+    /// then on, and returns the server's scope.
+    /// </summary>
+    public static async Task<Scope> AddScopeAsync(DhcpServer server, Func<Scope> make)
+    {
+        Scope scope = make();
+        await server.AddScopeAsync(scope);
+        return server.GetScope(scope.Name);
     }
 
     /// <summary>

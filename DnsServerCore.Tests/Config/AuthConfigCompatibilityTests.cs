@@ -152,8 +152,14 @@ public sealed class AuthConfigCompatibilityTests
         Assert.Null(restarted.GetUser("fixtureuser"));
         Assert.Empty(restarted.Sessions);
         Assert.Equal(120, restarted.IdleTimeoutSeconds);
-        Assert.Equal(fixture, File.ReadAllBytes(folder.PathOf("auth.config")));
-        Assert.Equal(signIn, File.ReadAllBytes(folder.PathOf("signin.config")));
+        Assert.Equal(
+            fixture,
+            await File.ReadAllBytesAsync(folder.PathOf("auth.config"), TestContext.Current.CancellationToken)
+        );
+        Assert.Equal(
+            signIn,
+            await File.ReadAllBytesAsync(folder.PathOf("signin.config"), TestContext.Current.CancellationToken)
+        );
     }
 
     /// <summary>An auth.config that can't be read fails the start, rather than starting with a default admin.</summary>

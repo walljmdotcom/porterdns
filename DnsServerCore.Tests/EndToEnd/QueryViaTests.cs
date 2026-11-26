@@ -182,7 +182,7 @@ public sealed class QueryViaTests
         IDnsCache cache = fromRoot ? new RootServersDnsCache(resolverCache) : resolverCache;
 
         cache.CacheResponse(AuthoritativeAnswer(name, "192.0.2.53"));
-        DnsDatagram? hit = harness.Server.CacheZoneManager.Query(DnsRequest.For(name));
+        DnsDatagram? hit = await harness.Server.CacheZoneManager.QueryAsync(DnsRequest.For(name));
 
         Assert.NotNull(hit);
         Assert.Equal(via, AnswerSource.ViaOf(hit.Metadata));

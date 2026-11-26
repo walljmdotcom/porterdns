@@ -106,7 +106,7 @@ public sealed class SecondaryZoneTests
 
     private static DnsDatagram Notify(string zone, DnsResourceRecord soa) =>
         new(
-            (ushort)Random.Shared.Next(1, ushort.MaxValue),
+            (ushort)System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, ushort.MaxValue),
             false,
             DnsOpcode.Notify,
             true,

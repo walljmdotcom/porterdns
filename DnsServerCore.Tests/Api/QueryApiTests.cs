@@ -105,7 +105,7 @@ public sealed class QueryApiTests
     {
         await using WebServiceHarness web = await WebServiceHarness.StartAsync();
         DnsDatagram answer = new(
-            (ushort)Random.Shared.Next(1, ushort.MaxValue),
+            (ushort)System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, ushort.MaxValue),
             true,
             DnsOpcode.StandardQuery,
             false,

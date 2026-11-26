@@ -137,7 +137,7 @@ public sealed class BackupTests : IClassFixture<RunningWebService>
         string user = await _web.CreateUserAsync("backup-" + part);
         User holder = _web.AuthManager.GetUser(user) ?? throw new InvalidOperationException("No user.");
         _web.AuthManager.SetPermission(PermissionSection.Settings, holder, PermissionFlag.ViewModifyDelete);
-        ApiSections.TryParse(section, out PermissionSection owner);
+        Assert.True(ApiSections.TryParse(section, out PermissionSection owner));
 
         // Everyone holds view on some sections, so a token stands in for a caller with settings alone.
         string session = await _web.WebSignInAsync(user);

@@ -335,7 +335,7 @@ public sealed class DynamicUpdateTests : IClassFixture<DynamicUpdateTests.Runnin
     /// <summary>The data of host's one A record in a prerequisite test zone.</summary>
     private static DnsARecordData HostData => new(IPAddress.Parse("192.0.2.1"));
 
-    private static DnsResourceRecordData Empty() => new DnsUnknownRecordData([]);
+    private static DnsUnknownRecordData Empty() => new DnsUnknownRecordData([]);
 
     /// <summary>A prerequisite: TTL 0, and no data unless the condition compares values.</summary>
     private static DnsResourceRecord Condition(
@@ -389,7 +389,7 @@ public sealed class DynamicUpdateTests : IClassFixture<DynamicUpdateTests.Runnin
     )
     {
         DnsDatagram request = new(
-            (ushort)Random.Shared.Next(1, ushort.MaxValue),
+            (ushort)System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, ushort.MaxValue),
             false,
             DnsOpcode.Update,
             false,

@@ -150,6 +150,7 @@ public sealed class WebSessionStorageTests
         writer.Write((byte)WebSignInMethod.Local);
 
         stream.Position = 0;
-        return new UserSession(new BinaryReader(stream), users);
+        using BinaryReader reader = new(stream);
+        return new UserSession(reader, users);
     }
 }

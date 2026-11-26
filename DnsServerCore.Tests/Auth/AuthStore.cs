@@ -52,7 +52,7 @@ internal static class AuthStore
         {
             object?[] row = new object?[reader.FieldCount];
             for (int i = 0; i < row.Length; i++)
-                row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                row[i] = await reader.IsDBNullAsync(i, TestContext.Current.CancellationToken) ? null : reader.GetValue(i);
 
             rows.Add(row);
         }

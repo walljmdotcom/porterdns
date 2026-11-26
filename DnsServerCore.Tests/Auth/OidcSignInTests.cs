@@ -150,7 +150,7 @@ public sealed class OidcSignInTests : IClassFixture<OidcSignInTests.Running>
 
         public Browser(Uri baseAddress)
         {
-            _http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            _http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
             {
                 BaseAddress = baseAddress,
             };

@@ -177,7 +177,7 @@ public sealed class LokiShipperTests
     [Fact]
     public async Task ARunningServer_ShipsItsLog_OnceTheSettingsNameLoki()
     {
-        FakeLoki loki = new();
+        using FakeLoki loki = new();
         await using WebServiceHarness web = await WebServiceHarness.StartAsync(lokiHttp: () => loki);
         LokiShipper shipper = web.WebService.Loki ?? throw new InvalidOperationException("No shipper.");
 

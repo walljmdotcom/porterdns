@@ -211,7 +211,7 @@ public sealed class CacheTests : IClassFixture<CacheTests.Running>
 
         // Read every live entry but the last added, so it becomes the least recently used.
         foreach (string name in live[..^1])
-            Assert.NotNull(cache.Query(DnsRequest.For(name)));
+            Assert.NotNull(await cache.QueryAsync(DnsRequest.For(name)));
 
         Assert.Equal(limit, cache.TotalEntries);
         await harness.QueryAsync(added);
@@ -285,7 +285,7 @@ public sealed class CacheTests : IClassFixture<CacheTests.Running>
 
         DateTime beforeRead = DateTime.UtcNow;
         await Task.Delay(20, TestContext.Current.CancellationToken);
-        DnsDatagram? response = Cache.Query(DnsRequest.For(read.Query.Name, read.Query.Type));
+        DnsDatagram? response = await Cache.QueryAsync(DnsRequest.For(read.Query.Name, read.Query.Type));
 
         Assert.NotNull(response);
         Assert.NotEmpty(response.Answer);

@@ -69,7 +69,7 @@ public sealed class ZoneImportTests : IClassFixture<RunningWebService>
         parked.GetAuthGenericRecordInfo().Disabled = true;
         Zones.SetRecord(zone, parked);
 
-        StringWriter text = new();
+        using StringWriter text = new();
         await ZoneFileRecords.WriteAsync(Zones, zone, text);
 
         Assert.Contains("; the printer", text.ToString(), StringComparison.Ordinal);

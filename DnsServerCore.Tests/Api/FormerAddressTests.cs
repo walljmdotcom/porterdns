@@ -106,7 +106,7 @@ public sealed class FormerAddressTests
         try
         {
             using HttpResponseMessage response = await client.GetAsync(
-                "http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture) + "/api/v1/auth/methods",
+                new Uri("http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture) + "/api/v1/auth/methods"),
                 TestContext.Current.CancellationToken
             );
             return response.StatusCode == HttpStatusCode.OK;

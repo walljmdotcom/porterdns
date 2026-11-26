@@ -138,7 +138,7 @@ internal sealed class LoopbackServer : IAsyncDisposable
     /// </summary>
     public static DnsDatagram Question(string name, IPAddress client) =>
         new(
-            (ushort)Random.Shared.Next(1, ushort.MaxValue),
+            (ushort)System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, ushort.MaxValue),
             false,
             DnsOpcode.StandardQuery,
             false,
