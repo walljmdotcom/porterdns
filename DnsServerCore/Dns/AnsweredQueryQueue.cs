@@ -34,7 +34,9 @@ internal sealed class AnsweredQueryQueue
     /// <summary>Each client's queries per minute, which the rate limit samples.</summary>
     public ClientQueryRates Rates { get; } = new();
 
-    /// <summary>How many queued queries have been handed on in full, so a test can wait for the ones it queued.
+    /// <summary>
+    /// How many queued queries the thread is done with, handed on or failed, so a test can wait for the ones it
+    /// queued.
     /// </summary>
     internal long Handled => Interlocked.Read(ref _handled);
 
@@ -75,7 +77,24 @@ internal sealed class AnsweredQueryQueue
         }
     }
 
+    /// <summary>Hands one query on. A failure is logged and the thread goes on to the next query.</summary>
     private void Handle(Item item)
+    {
+        try
+        {
+            HandOn(item);
+        }
+        catch (Exception ex)
+        {
+            _log.Write(ex);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _handled);
+        }
+    }
+
+    private void HandOn(Item item)
     {
         DnsServerResponseType responseType = item.Response switch
         {
@@ -98,17 +117,7 @@ internal sealed class AnsweredQueryQueue
         );
 
         _server.StatsManager.Count(query, item.RateLimited);
-
-        try
-        {
-            _server.QueryAnswered?.Invoke(query);
-        }
-        catch (Exception ex)
-        {
-            _log.Write(ex);
-        }
-
-        Interlocked.Increment(ref _handled);
+        _server.QueryAnswered?.Invoke(query);
     }
 
     /// <param name="Elapsed">How long the answer took, read as the item is queued, since it waits there after.</param>
