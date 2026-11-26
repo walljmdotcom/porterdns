@@ -186,8 +186,8 @@ public sealed partial class DnsServer
             new QueryLoggingSettingsRow(
                 _resolverLog is not null,
                 _queryLog is not null,
-                _statsManager.EnableInMemoryStats,
-                _statsManager.MaxStatFileDays
+                InMemoryStats,
+                MaxStatFileDays
             ),
             _dnsTlsCertificate
         );
@@ -386,8 +386,8 @@ public sealed partial class DnsServer
         QueryLoggingSettingsRow logging = settings.QueryLogging;
         _resolverLog = logging.LogResolverErrors ? _log : null;
         _queryLog = logging.LogQueries ? _log : null;
-        _statsManager.EnableInMemoryStats = logging.InMemoryStats;
-        _statsManager.MaxStatFileDays = checked((int)logging.MaxStatFileDays);
+        InMemoryStats = logging.InMemoryStats;
+        MaxStatFileDays = checked((int)logging.MaxStatFileDays);
 
         _dnsTlsCertificate = settings.Certificate;
         LoadStoredDnsTlsCertificate("porter.db, as read from " + _dnsTlsCertificatePath);

@@ -120,7 +120,7 @@ internal sealed record BlockedDomainTotals(
 
 /// <summary>
 /// The query log and the statistics the web UI charts, in history.db. Each finished query becomes a row, and every
-/// query is counted in a bucket for its 15 minutes and device. The DNS server's statistics thread reports queries
+/// query is counted in a bucket for its 15 minutes and device. The DNS server's answered-query thread reports queries
 /// here, memory holds them for a moment, and a timer writes them in one transaction, so no query waits on the disk.
 /// </summary>
 /// <remarks>
@@ -192,10 +192,7 @@ internal sealed class QueryHistory : IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// Loads the options, and the first time copies the older per-minute statistics into the buckets, so the charts
-    /// start with what the server had already counted.
-    /// </summary>
+    /// <summary>Loads the options and finds the next query id.</summary>
     public static async Task<QueryHistory> OpenAsync(
         Database history,
         Database porter,
@@ -220,30 +217,11 @@ internal sealed class QueryHistory : IAsyncDisposable
             row.LokiUrl
         );
 
-        manager._nextId = await history.RunAsync((c, ct) => ImportAndReadNextIdAsync(c, time, ct), cancellationToken);
+        manager._nextId = await history.RunAsync(
+            static async (c, ct) => (await HistoryCommands.SelectMaxQueryIdAsync(c, ct).SingleAsync(ct) ?? 0) + 1,
+            cancellationToken
+        );
         return manager;
-    }
-
-    /// <summary>The first time, copies the per-minute statistics into the buckets. Returns the next query id.</summary>
-    private static async Task<long> ImportAndReadNextIdAsync(
-        SqliteConnection connection,
-        TimeProvider time,
-        CancellationToken cancellationToken
-    )
-    {
-        SqliteConnection c = connection;
-        CancellationToken ct = cancellationToken;
-
-        if ((await HistoryCommands.SelectHistoryImportAsync(c, ct).ToListAsync(ct)).Count == 0)
-        {
-            await using SqliteTransaction transaction = connection.BeginTransaction();
-            await HistoryCommands.ImportStatMinutesAsync(c, ct).ExecuteAsync(ct);
-            await HistoryCommands.ImportStatDaysAsync(c, ct).ExecuteAsync(ct);
-            await HistoryCommands.InsertHistoryImportAsync(c, time.GetUtcNow(), ct).ExecuteAsync(ct);
-            await transaction.CommitAsync(ct);
-        }
-
-        return (await HistoryCommands.SelectMaxQueryIdAsync(c, ct).SingleAsync(ct) ?? 0) + 1;
     }
 
     /// <summary>Starts the timers that write what is waiting and delete what is too old to keep.</summary>
@@ -260,7 +238,7 @@ internal sealed class QueryHistory : IAsyncDisposable
 
     /// <summary>
     /// Counts a finished query and, when queries are logged and its question was read, queues its row. A query the
-    /// server sent no answer to is listed as dropped. Called on the statistics thread, one query at a time.
+    /// server sent no answer to is listed as dropped. Called on the answered-query thread, one query at a time.
     /// </summary>
     public void Record(AnsweredQuery query)
     {

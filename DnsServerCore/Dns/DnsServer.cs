@@ -146,7 +146,6 @@ namespace DnsServerCore.Dns
         readonly CacheZoneManager _cacheZoneManager;
 
         readonly ResolverDnsCache _dnsCache;
-        readonly StatsManager _statsManager;
         readonly AnsweredQueryQueue _answeredQueries;
 
         IReadOnlyCollection<NetworkAddress> _zoneTransferAllowedNetworks;
@@ -313,7 +312,6 @@ namespace DnsServerCore.Dns
             _dnsCache = new ResolverDnsCache(this);
 
             //init stats
-            _statsManager = new StatsManager(this);
             _answeredQueries = new AnsweredQueryQueue(this, _log);
 
             //load dns cache async
@@ -356,12 +354,6 @@ namespace DnsServerCore.Dns
             _cacheZoneManager?.Dispose();
 
             _answeredQueries?.Complete();
-
-            if (_statsManager is not null)
-            {
-                await _statsManager.StopAsync();
-                _statsManager.Dispose();
-            }
 
             _resolverWorkerPool?.Dispose();
 
@@ -501,13 +493,13 @@ namespace DnsServerCore.Dns
 
             string strEnableInMemoryStats = Environment.GetEnvironmentVariable("DNS_SERVER_STATS_ENABLE_IN_MEMORY_STATS");
             if (!string.IsNullOrEmpty(strEnableInMemoryStats))
-                _statsManager.EnableInMemoryStats = bool.Parse(strEnableInMemoryStats);
+                InMemoryStats = bool.Parse(strEnableInMemoryStats);
 
             string strMaxStatFileDays = Environment.GetEnvironmentVariable("DNS_SERVER_STATS_MAX_STAT_FILE_DAYS");
             if (!string.IsNullOrEmpty(strMaxStatFileDays))
-                _statsManager.MaxStatFileDays = int.Parse(strMaxStatFileDays);
+                MaxStatFileDays = int.Parse(strMaxStatFileDays);
             else
-                _statsManager.MaxStatFileDays = 365;
+                MaxStatFileDays = 365;
         }
 
         /// <summary>
@@ -912,8 +904,8 @@ namespace DnsServerCore.Dns
             else
                 _queryLog = null;
 
-            _statsManager.EnableInMemoryStats = bR.ReadBoolean();
-            _statsManager.MaxStatFileDays = bR.ReadInt32();
+            InMemoryStats = bR.ReadBoolean();
+            MaxStatFileDays = bR.ReadInt32();
         }
 
         private void WriteConfigTo(Stream s)
@@ -1204,8 +1196,8 @@ namespace DnsServerCore.Dns
             //logging
             bW.Write(_resolverLog is null); //ignore resolver logs
             bW.Write(_queryLog is not null); //log all queries
-            bW.Write(_statsManager.EnableInMemoryStats);
-            bW.Write(_statsManager.MaxStatFileDays);
+            bW.Write(InMemoryStats);
+            bW.Write(MaxStatFileDays);
         }
 
         #endregion
@@ -6373,8 +6365,11 @@ namespace DnsServerCore.Dns
         public IDnsCache DnsCache
         { get { return _dnsCache; } }
 
-        public StatsManager StatsManager
-        { get { return _statsManager; } }
+        /// <summary>Kept only so upstream's file reads and writes back unchanged; nothing else reads it.</summary>
+        internal bool InMemoryStats { get; set; }
+
+        /// <summary>Kept only so upstream's file reads and writes back unchanged; nothing else reads it.</summary>
+        internal int MaxStatFileDays { get; set; }
 
         internal AnsweredQueryQueue AnsweredQueries
         { get { return _answeredQueries; } }

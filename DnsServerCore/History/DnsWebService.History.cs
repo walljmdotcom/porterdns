@@ -61,7 +61,7 @@ public sealed partial class DnsWebService
     }
 
     /// <summary>
-    /// Offers a query just recorded to the live streams. Runs on the statistics thread, one query at a time. The
+    /// Offers a query just recorded to the live streams. Runs on the answered-query thread, one query at a time. The
     /// names a row's ids stand for are read at most every few seconds, and only while a stream is taking queries.
     /// </summary>
     private void PublishQuery(QueryRow row) =>

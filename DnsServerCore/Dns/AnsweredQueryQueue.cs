@@ -116,7 +116,6 @@ internal sealed class AnsweredQueryQueue
             item.Elapsed
         );
 
-        _server.StatsManager.Count(query, item.RateLimited);
         _server.QueryAnswered?.Invoke(query);
     }
 

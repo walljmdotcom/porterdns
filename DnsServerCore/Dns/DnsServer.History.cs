@@ -23,7 +23,7 @@ internal sealed class QueryTrace
     public TimeSpan Elapsed => Stopwatch.GetElapsedTime(_started);
 }
 
-/// <summary>A query the server has finished with, as the statistics thread hands it on.</summary>
+/// <summary>A query the server has finished with, as the answered-query thread hands it on.</summary>
 /// <param name="Request">Null for a request the rate limit dropped, or one dropped before it was read.</param>
 /// <param name="Response">Null when the server sent no answer.</param>
 /// <param name="Elapsed">Zero when nobody was listening as the request arrived.</param>
@@ -46,7 +46,7 @@ internal delegate void AnsweredQueryHandler(AnsweredQuery query);
 public sealed partial class DnsServer
 {
     /// <summary>
-    /// Told each query once it is answered or dropped, on the statistics thread and in the order they finished. The
+    /// Told each query once it is answered or dropped, on the answered-query thread and in the order they finished. The
     /// query history listens here. A handler must not block.
     /// </summary>
     internal AnsweredQueryHandler? QueryAnswered { get; set; }

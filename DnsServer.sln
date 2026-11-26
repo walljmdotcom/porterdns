@@ -9,8 +9,6 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "DnsServerCore", "DnsServerC
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "DnsServerCore.ApplicationCommon", "DnsServerCore.ApplicationCommon\DnsServerCore.ApplicationCommon.csproj", "{4ABB6715-A66F-482F-BA13-88CDFD33B2C5}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DnsServerCore.HttpApi", "DnsServerCore.HttpApi\DnsServerCore.HttpApi.csproj", "{1A49D371-D08C-475E-B7A2-6E8ECD181FD6}"
-EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "TechnitiumLibrary", "TechnitiumLibrary", "{4D2FA697-B00D-5CD1-CA41-832E57F1525E}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TechnitiumLibrary", "TechnitiumLibrary\TechnitiumLibrary\TechnitiumLibrary.csproj", "{38C113D7-B4CB-4E44-9558-18A4FF2E171B}"
@@ -75,18 +73,6 @@ Global
 		{4ABB6715-A66F-482F-BA13-88CDFD33B2C5}.Release|x64.Build.0 = Release|Any CPU
 		{4ABB6715-A66F-482F-BA13-88CDFD33B2C5}.Release|x86.ActiveCfg = Release|Any CPU
 		{4ABB6715-A66F-482F-BA13-88CDFD33B2C5}.Release|x86.Build.0 = Release|Any CPU
-		{1A49D371-D08C-475E-B7A2-6E8ECD181FD6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{1A49D371-D08C-475E-B7A2-6E8ECD181FD6}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{1A49D371-D08C-475E-B7A2-6E8ECD181FD6}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{1A49D371-D08C-475E-B7A2-6E8ECD181FD6}.Debug|x64.Build.0 = Debug|Any CPU
-		{1A49D371-D08C-475E-B7A2-6E8ECD181FD6}.Debug|x86.ActiveCfg = Debug|Any CPU
-		{1A49D371-D08C-475E-B7A2-6E8ECD181FD6}.Debug|x86.Build.0 = Debug|Any CPU
-		{1A49D371-D08C-475E-B7A2-6E8ECD181FD6}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{1A49D371-D08C-475E-B7A2-6E8ECD181FD6}.Release|Any CPU.Build.0 = Release|Any CPU
-		{1A49D371-D08C-475E-B7A2-6E8ECD181FD6}.Release|x64.ActiveCfg = Release|Any CPU
-		{1A49D371-D08C-475E-B7A2-6E8ECD181FD6}.Release|x64.Build.0 = Release|Any CPU
-		{1A49D371-D08C-475E-B7A2-6E8ECD181FD6}.Release|x86.ActiveCfg = Release|Any CPU
-		{1A49D371-D08C-475E-B7A2-6E8ECD181FD6}.Release|x86.Build.0 = Release|Any CPU
 		{38C113D7-B4CB-4E44-9558-18A4FF2E171B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{38C113D7-B4CB-4E44-9558-18A4FF2E171B}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{38C113D7-B4CB-4E44-9558-18A4FF2E171B}.Debug|x64.ActiveCfg = Debug|Any CPU

@@ -83,34 +83,6 @@ internal sealed record DomainTotalsRow(long? Queries, long? Clients, long? Block
 [CommandDatabase(DatabaseName.History)]
 internal static partial class HistoryCommands
 {
-    /// <summary>When the older statistics were copied into the buckets; no row before that.</summary>
-    [DatabaseCommand("Sql/SelectHistoryImport.sql")]
-    public static partial IAsyncEnumerable<DateTimeOffset> SelectHistoryImportAsync(
-        SqliteConnection connection,
-        CancellationToken cancellationToken
-    );
-
-    [DatabaseCommand("Sql/InsertHistoryImport.sql")]
-    public static partial IAsyncEnumerable<NoRows> InsertHistoryImportAsync(
-        SqliteConnection connection,
-        DateTimeOffset importedAt,
-        CancellationToken cancellationToken
-    );
-
-    /// <summary>Copies every stored minute's counts into its 15-minute bucket, under no device.</summary>
-    [DatabaseCommand("Sql/ImportStatMinutes.sql")]
-    public static partial IAsyncEnumerable<NoRows> ImportStatMinutesAsync(
-        SqliteConnection connection,
-        CancellationToken cancellationToken
-    );
-
-    /// <summary>Copies each day summary that has no minutes left into one bucket at the day's start.</summary>
-    [DatabaseCommand("Sql/ImportStatDays.sql")]
-    public static partial IAsyncEnumerable<NoRows> ImportStatDaysAsync(
-        SqliteConnection connection,
-        CancellationToken cancellationToken
-    );
-
     /// <summary>The newest query's id, or null when there are none.</summary>
     [DatabaseCommand("Sql/SelectMaxQueryId.sql")]
     public static partial IAsyncEnumerable<long?> SelectMaxQueryIdAsync(

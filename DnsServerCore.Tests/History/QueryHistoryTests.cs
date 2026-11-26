@@ -827,61 +827,18 @@ public sealed class QueryHistoryTests
         );
     }
 
-    /// <summary>
-    /// The first open copies the per-minute statistics into their 15 minutes, and a day that has only its summary
-    /// left into one bucket at the day's start. A second open copies nothing, and ids carry on from the stored ones.
-    /// </summary>
+    /// <summary>A reopened history gives out ids that carry on from the stored ones.</summary>
     [Fact]
-    public async Task TheOlderStatistics_AreCopiedIntoTheBucketsOnce_AndIdsCarryOn()
+    public async Task Ids_CarryOnFromTheStoredOnes_AfterAReopen()
     {
         using ConfigFolder folder = new();
-        (await DataStore.OpenAsync(folder.Path, TestContext.Current.CancellationToken)).Dispose();
-        DateTime yesterday = Noon.Date.AddDays(-1);
-        await AuthStore.RowsAsync(
-            folder.Path,
-            $"""
-            INSERT INTO stat_periods (
-                span_minutes, starts_at, queries, no_error, server_failure, nx_domain, refused, authoritative,
-                recursive, cached, blocked, dropped, clients
-            )
-            VALUES
-                (1, {Ms(Noon.AddMinutes(1))}, 10, 7, 1, 1, 1, 1, 2, 3, 4, 0, 2),
-                (1, {Ms(Noon.AddMinutes(14))}, 5, 5, 0, 0, 0, 5, 0, 0, 0, 0, 1),
-                (1, {Ms(Noon.AddMinutes(16))}, 3, 3, 0, 0, 0, 0, 3, 0, 0, 0, 1),
-                (1440, {Ms(Noon.Date)}, 18, 15, 1, 1, 1, 6, 5, 3, 4, 0, 2),
-                (1440, {Ms(yesterday)}, 100, 90, 4, 3, 2, 10, 20, 30, 39, 1, 5)
-            """,
-            DatabaseName.History
-        );
-
         await using (Rig first = await Rig.OpenAsync(folder))
         {
-            StatSeries today = await first.History.StatsAsync(
-                Noon,
-                Noon.AddMinutes(30),
-                TimeSpan.FromMinutes(15),
-                null,
-                TestContext.Current.CancellationToken
-            );
-            Assert.Equal(new StatCounts(6, 3, 2, 4, 0, 12, 1, 1, 1), today.Buckets[0].Counts);
-            Assert.Equal(3, today.Buckets[1].Counts.Resolved);
-
-            Assert.Equal(18, await first.TotalAsync(Noon.Date, Noon.Date.AddDays(1)));
-            StatSeries before = await first.History.StatsAsync(
-                yesterday,
-                Noon.Date,
-                TimeSpan.FromDays(1),
-                null,
-                TestContext.Current.CancellationToken
-            );
-            Assert.Equal(new StatCounts(10, 30, 20, 39, 1, 90, 3, 4, 2), before.Totals);
-
             first.Record(Query(Noon, ClientA, "first.test", DnsServerResponseType.Recursive));
             await first.History.FlushAsync(TestContext.Current.CancellationToken);
         }
 
         await using Rig second = await Rig.OpenAsync(folder);
-        Assert.Equal(19, await second.TotalAsync(Noon.Date, Noon.Date.AddDays(1)));
 
         second.Record(Query(Noon.AddSeconds(1), ClientA, "second.test", DnsServerResponseType.Recursive));
         QueryPage page = await second.History.PageAsync(Everything, null, 10, TestContext.Current.CancellationToken);
@@ -961,9 +918,6 @@ public sealed class QueryHistoryTests
     }
 
     private static readonly QueryFilter Everything = new(null, null, null, null, null, null, null, null);
-
-    private static string Ms(DateTime at) =>
-        new DateTimeOffset(at).ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture);
 
     private static string Describe(QueryRow row) =>
         row.Name + " " + (QueryResult)row.Result + " dev=" + row.DeviceId + " client=" + row.Client + " "

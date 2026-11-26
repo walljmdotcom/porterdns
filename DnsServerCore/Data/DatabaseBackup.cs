@@ -242,7 +242,7 @@ internal static class DatabaseBackup
             throw new InvalidDataException("The backup's " + name + " is damaged.");
 
         // The migrations table, and a table only this database has, so history.db can't be restored as porter.db.
-        string marker = database == DatabaseName.Porter ? "devices" : "stat_periods";
+        string marker = database == DatabaseName.Porter ? "devices" : "stat_buckets";
         object? tables = await ScalarAsync(
             connection,
             "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('schemaversions', $marker)",

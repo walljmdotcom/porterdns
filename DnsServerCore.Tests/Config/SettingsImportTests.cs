@@ -205,7 +205,7 @@ public sealed class SettingsImportTests : IDisposable
         Assert.Equal(DnsServerRecursion.AllowOnlyForPrivateNetworks, loaded.Server.Recursion);
         Assert.True(loaded.Server.DnssecValidation);
         Assert.Equal(10000, loaded.Server.CacheZoneManager.MaximumEntries);
-        Assert.Equal(365, loaded.Server.StatsManager.MaxStatFileDays);
+        Assert.Equal(365, loaded.Server.MaxStatFileDays);
         Assert.Equal(5380, ((IApiHost)loaded.WebService).WebSettings.Settings.HttpPort);
         Assert.False(loaded.Storage.MadeDefaultWebSettings);
 

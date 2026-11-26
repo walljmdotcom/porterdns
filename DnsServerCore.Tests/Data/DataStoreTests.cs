@@ -56,7 +56,7 @@ public sealed class DataStoreTests
         const string Tables = "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name";
 
         string[] historyTables = await data.History.RunAsync((c, _) => QueryNamesAsync(c, Tables), CancellationToken);
-        Assert.Contains("stat_periods", historyTables);
+        Assert.Contains("stat_buckets", historyTables);
         Assert.DoesNotContain("devices", historyTables);
         string[] historyScripts = await data.History.RunAsync(
             static (c, _) => QueryNamesAsync(c, "SELECT scriptname FROM schemaversions ORDER BY scriptname"),
@@ -65,7 +65,7 @@ public sealed class DataStoreTests
         Assert.Equal(["0001_CreateStatistics.sql"], historyScripts[..1]);
 
         string[] porterTables = await data.Porter.RunAsync((c, _) => QueryNamesAsync(c, Tables), CancellationToken);
-        Assert.DoesNotContain("stat_periods", porterTables);
+        Assert.DoesNotContain("stat_buckets", porterTables);
     }
 
     [Fact]

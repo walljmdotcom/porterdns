@@ -250,11 +250,10 @@ internal sealed class StatsEndpoints
         return ApiJson.Ok(new StatsDomainResponse(queries, clients, blocked));
     }
 
-    /// <summary>Deletes the 15-minute counts and the older per-minute and daily statistics.</summary>
+    /// <summary>Deletes the 15-minute counts.</summary>
     private async Task<IResult> DeleteAsync(HttpContext context, CancellationToken cancellationToken)
     {
         await _host.History.DeleteStatsAsync(cancellationToken);
-        await _host.DnsServer.StatsManager.DeleteAllStatsAsync();
         _host.Log.Write(
             _host.GetClientEndPoint(context),
             "[" + ApiCaller.Require(context).User.Username + "] All statistics were deleted."

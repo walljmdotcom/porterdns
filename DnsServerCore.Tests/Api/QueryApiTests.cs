@@ -830,7 +830,7 @@ public sealed class QueryApiTests
         Assert.Equal(cell, QueryEndpoints.CsvCell(new System.Text.StringBuilder(), value).ToString());
     }
 
-    /// <summary>Records a query straight into the history, as the DNS server's statistics thread would.</summary>
+    /// <summary>Records a query straight into the history, as the DNS server's answered-query thread would.</summary>
     private static void Record(
         QueryHistory history,
         DateTime at,

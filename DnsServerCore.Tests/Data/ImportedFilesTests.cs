@@ -147,7 +147,7 @@ public sealed class ImportedFilesTests
             Assert.Equal(["Fixture"], await ScopeStore.NamesAsync(folder.Path));
             List<object?[]> queries = await AuthStore.RowsAsync(
                 folder.Path,
-                "SELECT sum(queries) FROM stat_periods",
+                "SELECT sum(no_error) FROM stat_buckets",
                 DatabaseName.History
             );
             Assert.Equal(7L, queries[0][0]);

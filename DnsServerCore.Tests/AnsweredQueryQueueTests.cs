@@ -19,9 +19,11 @@ public sealed class AnsweredQueryQueueTests
     private const string Bad = "bad.test";
     private const string Good = "good.test";
 
-    /// <summary>Each way one query can fail on the thread: in a QueryAnswered handler, or in the counting first.
+    /// <summary>
+    /// Each way one query can fail on the thread: a QueryAnswered handler that throws, or a request that can't be
+    /// read, which fails whatever reads it.
     /// </summary>
-    public static TheoryData<string> Failures() => ["handler", "counting"];
+    public static TheoryData<string> Failures() => ["handler", "unreadable request"];
 
     [Theory]
     [MemberData(nameof(Failures))]
@@ -43,7 +45,7 @@ public sealed class AnsweredQueryQueueTests
             };
 
             AnsweredQueryQueue queue = server.AnsweredQueries;
-            queue.Enqueue(Request(Bad, failure == "counting"), Client, DnsTransportProtocol.Udp, null, false);
+            queue.Enqueue(Request(Bad, failure == "unreadable request"), Client, DnsTransportProtocol.Udp, null, false);
             queue.Enqueue(Request(Good, false), Client, DnsTransportProtocol.Udp, null, false);
 
             await DnsRequest.WaitUntilAsync(() => queue.Handled >= 2, "both queries to be handed on");
@@ -58,7 +60,7 @@ public sealed class AnsweredQueryQueueTests
 
     private static readonly IPEndPoint Client = new(IPAddress.Parse("192.0.2.10"), 5353);
 
-    /// <param name="unreadable">Gives the request a question that fails when read, which the counting reads.
+    /// <param name="unreadable">Gives the request a question that fails when read, as the handler reads it.
     /// </param>
     private static DnsDatagram Request(string name, bool unreadable) =>
         new(
