@@ -24,18 +24,11 @@ internal sealed class Database : IDisposable
 
     private readonly SqliteDataSource _source;
     private readonly DatabaseThreads _threads;
-    private readonly TaskFactory _factory;
 
     public Database(SqliteDataSource source, string name)
     {
         _source = source;
         _threads = new DatabaseThreads(name, ThreadCount);
-        _factory = new TaskFactory(
-            CancellationToken.None,
-            TaskCreationOptions.DenyChildAttach,
-            TaskContinuationOptions.None,
-            _threads
-        );
     }
 
     /// <summary>
@@ -43,24 +36,28 @@ internal sealed class Database : IDisposable
     /// after. Work queued behind other work waits for a thread.
     /// </summary>
     public Task RunAsync(DatabaseWork work, CancellationToken cancellationToken) =>
-        _factory.StartNew(
+        Task.Factory.StartNew(
             async () =>
             {
                 await using SqliteConnection connection = await _source.OpenConnectionAsync(cancellationToken);
                 await work(connection, cancellationToken);
             },
-            cancellationToken
+            cancellationToken,
+            TaskCreationOptions.DenyChildAttach,
+            _threads
         ).Unwrap();
 
     /// <inheritdoc cref="RunAsync(DatabaseWork, CancellationToken)"/>
     public Task<T> RunAsync<T>(DatabaseWork<T> work, CancellationToken cancellationToken) =>
-        _factory.StartNew(
+        Task.Factory.StartNew(
             async () =>
             {
                 await using SqliteConnection connection = await _source.OpenConnectionAsync(cancellationToken);
                 return await work(connection, cancellationToken);
             },
-            cancellationToken
+            cancellationToken,
+            TaskCreationOptions.DenyChildAttach,
+            _threads
         ).Unwrap();
 
     public void Dispose() => _threads.Dispose();

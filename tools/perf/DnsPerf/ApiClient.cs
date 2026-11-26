@@ -11,9 +11,14 @@ using System.Threading.Tasks;
 
 namespace DnsPerf;
 
-/// <summary>An admin session on the server's web UI on 127.0.0.1, for runs that read or change something through /api/v1.</summary>
+/// <summary>
+/// An admin session on the server's web UI on 127.0.0.1, for runs that read or change something through /api/v1.
+/// </summary>
 internal sealed class ApiClient : IDisposable
 {
+    private static readonly Uri SignInPath = new("/api/v1/auth/local", UriKind.Relative);
+    private static readonly Uri LoggingPath = new("/api/v1/settings/logging", UriKind.Relative);
+
     private readonly HttpClient _http;
 
     private ApiClient(HttpClient http)
@@ -28,7 +33,7 @@ internal sealed class ApiClient : IDisposable
 
         // The session cookie is Secure, which a cookie container won't send back over plain HTTP, so it's carried
         // by hand.
-        HttpClient http = new(new HttpClientHandler { UseCookies = false })
+        HttpClient http = new(new SocketsHttpHandler { UseCookies = false })
         {
             BaseAddress = new Uri(origin),
             Timeout = TimeSpan.FromSeconds(10),
@@ -41,7 +46,7 @@ internal sealed class ApiClient : IDisposable
             using HttpResponseMessage signIn = await SendAsync(
                 http,
                 HttpMethod.Post,
-                "/api/v1/auth/local",
+                SignInPath,
                 new { username = "admin", password },
                 cancellationToken
             );
@@ -58,7 +63,7 @@ internal sealed class ApiClient : IDisposable
         }
     }
 
-    public async Task<JsonDocument> GetJsonAsync(string path, CancellationToken cancellationToken)
+    public async Task<JsonDocument> GetJsonAsync(Uri path, CancellationToken cancellationToken)
     {
         using HttpResponseMessage response = await _http.GetAsync(path, cancellationToken);
         response.EnsureSuccessStatusCode();
@@ -69,17 +74,15 @@ internal sealed class ApiClient : IDisposable
     /// <summary>Turns query history off, so a run measures the server without recording each query.</summary>
     public async Task TurnOffQueryHistoryAsync(CancellationToken cancellationToken)
     {
-        const string path = "/api/v1/settings/logging";
-
         // The PUT replaces the whole section, so the current settings go back with one field changed.
-        using HttpResponseMessage current = await _http.GetAsync(path, cancellationToken);
+        using HttpResponseMessage current = await _http.GetAsync(LoggingPath, cancellationToken);
         current.EnsureSuccessStatusCode();
         JsonNode? settings = await current.Content.ReadFromJsonAsync<JsonNode>(cancellationToken);
         if (settings?["queryHistory"] is not JsonObject history)
-            throw new InvalidOperationException($"GET {path} returned no queryHistory section.");
+            throw new InvalidOperationException($"GET {LoggingPath} returned no queryHistory section.");
 
         history["enabled"] = false;
-        using HttpResponseMessage put = await SendAsync(_http, HttpMethod.Put, path, settings, cancellationToken);
+        using HttpResponseMessage put = await SendAsync(_http, HttpMethod.Put, LoggingPath, settings, cancellationToken);
     }
 
     public void Dispose() => _http.Dispose();
@@ -87,7 +90,7 @@ internal sealed class ApiClient : IDisposable
     private static async Task<HttpResponseMessage> SendAsync(
         HttpClient http,
         HttpMethod method,
-        string path,
+        Uri path,
         object body,
         CancellationToken cancellationToken
     )
