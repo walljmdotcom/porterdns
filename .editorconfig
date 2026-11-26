@@ -1,0 +1,37 @@
+root = true
+
+# Code style rules the analysis build (-p:Analyze=true) enforces. Each is turned on by name, so an SDK that adds
+# style rules adds no warnings. The rest stay off: most of them restyle upstream's code for no gain, such as braces
+# on every if, explicit access modifiers, and expression-bodied members.
+[*.cs]
+# Defects
+dotnet_diagnostic.IDE0004.severity = warning
+dotnet_diagnostic.IDE0044.severity = warning
+dotnet_diagnostic.IDE0051.severity = warning
+dotnet_diagnostic.IDE0059.severity = warning
+
+# Collection expressions
+dotnet_diagnostic.IDE0028.severity = warning
+dotnet_diagnostic.IDE0300.severity = warning
+dotnet_diagnostic.IDE0301.severity = warning
+dotnet_diagnostic.IDE0305.severity = warning
+dotnet_diagnostic.IDE0306.severity = warning
+
+# Patterns and switch expressions
+dotnet_diagnostic.IDE0066.severity = warning
+dotnet_diagnostic.IDE0078.severity = warning
+
+# Smaller simplifications
+dotnet_diagnostic.IDE0018.severity = warning
+dotnet_diagnostic.IDE0031.severity = warning
+dotnet_diagnostic.IDE0036.severity = warning
+dotnet_diagnostic.IDE0039.severity = warning
+dotnet_diagnostic.IDE0057.severity = warning
+dotnet_diagnostic.IDE0063.severity = warning
+dotnet_diagnostic.IDE0074.severity = warning
+dotnet_diagnostic.IDE0270.severity = warning
+dotnet_diagnostic.IDE0350.severity = warning
+
+# The vendored library stays as upstream wrote it.
+[TechnitiumLibrary/**.cs]
+dotnet_analyzer_diagnostic.severity = none

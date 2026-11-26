@@ -7,7 +7,7 @@ PorterDNS is Boss's personal hard fork of Technitium DNS Server, for use on his 
 **Build and check a change.**
 
 1. `dotnet build DnsServer.sln -c Release -p:Analyze=true -nologo -v:minimal 2>&1 | grep -oE '(warning|error) [A-Z]+[0-9]+' | sort | uniq -c`
-2. Expect no output. The analysis build runs the .NET analyzers and fails on any warning, and the solution builds clean under it, so any code that appears is new and yours. A normal build skips the analyzers, so it stays fast and proves nothing about them.
+2. Expect no output. The analysis build runs the .NET analyzers and the code style rules `.editorconfig` turns on, and fails on any warning, and the solution builds clean under it, so any code that appears is new and yours. A normal build skips the analyzers, so it stays fast and proves nothing about them.
 3. `dotnet test --solution DnsServer.sln`, run from the repo root. `global.json` there switches `dotnet test` to Microsoft.Testing.Platform, and the .NET 10 SDK refuses the xUnit v3 project without it.
 4. `dotnet publish DnsServerApp/DnsServerApp.csproj -c Release` when the change touches project files, content files, or references. Duplicate output files only fail at publish (NETSDK1152), never at build.
 

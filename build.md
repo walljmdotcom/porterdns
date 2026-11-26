@@ -14,7 +14,7 @@ export NuGetPackageSourceCredentials_walljmdotcom="Username=walljm;Password=$(gh
 
 Package versions are set in one place, `Directory.Packages.props` at the repo root, so a `PackageReference` names no version.
 
-A normal build doesn't run the .NET analyzers. The zero-warning check is the analysis build, which runs them and turns every warning into an error. Run it before committing:
+A normal build doesn't run the .NET analyzers. The zero-warning check is the analysis build, which runs them, along with the code style rules `.editorconfig` turns on by name, and turns every warning into an error. Run it before committing:
 
 ```
 dotnet build DnsServer.sln -c Release -p:Analyze=true
