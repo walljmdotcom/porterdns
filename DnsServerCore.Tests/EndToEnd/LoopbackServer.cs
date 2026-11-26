@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using DnsServerCore.Dns;
+using DnsServerCore.Tests.Blocking;
 using TechnitiumLibrary.Net;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.EDnsOptions;
@@ -138,7 +139,7 @@ internal sealed class LoopbackServer : IAsyncDisposable
     /// </summary>
     public static DnsDatagram Question(string name, IPAddress client) =>
         new(
-            (ushort)System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, ushort.MaxValue),
+            DnsRequest.RandomId(),
             false,
             DnsOpcode.StandardQuery,
             false,

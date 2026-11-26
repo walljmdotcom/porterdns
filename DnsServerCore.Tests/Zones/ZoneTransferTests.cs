@@ -6,6 +6,7 @@ using System.Net;
 using System.Threading.Tasks;
 using DnsServerCore.Dns.ResourceRecords;
 using DnsServerCore.Dns.Zones;
+using DnsServerCore.Tests.Blocking;
 using DnsServerCore.Tests.EndToEnd;
 using TechnitiumLibrary.Net;
 using TechnitiumLibrary.Net.Dns;
@@ -307,7 +308,7 @@ internal static class Transfer
 
     public static DnsDatagram For(string zone, DnsResourceRecordType type, DnsResourceRecord? clientSoa = null) =>
         new(
-            (ushort)System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, ushort.MaxValue),
+            DnsRequest.RandomId(),
             false,
             DnsOpcode.StandardQuery,
             false,

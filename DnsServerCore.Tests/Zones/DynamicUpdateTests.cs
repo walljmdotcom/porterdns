@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using DnsServerCore.Dns.ResourceRecords;
 using DnsServerCore.Dns.ZoneManagers;
 using DnsServerCore.Dns.Zones;
+using DnsServerCore.Tests.Blocking;
 using DnsServerCore.Tests.EndToEnd;
 using TechnitiumLibrary.Net;
 using TechnitiumLibrary.Net.Dns;
@@ -389,7 +390,7 @@ public sealed class DynamicUpdateTests : IClassFixture<DynamicUpdateTests.Runnin
     )
     {
         DnsDatagram request = new(
-            (ushort)System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, ushort.MaxValue),
+            DnsRequest.RandomId(),
             false,
             DnsOpcode.Update,
             false,

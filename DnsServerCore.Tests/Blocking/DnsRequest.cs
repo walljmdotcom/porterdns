@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
@@ -9,6 +10,9 @@ namespace DnsServerCore.Tests.Blocking;
 
 internal static class DnsRequest
 {
+    /// <summary>A random nonzero message id.</summary>
+    public static ushort RandomId() => (ushort)RandomNumberGenerator.GetInt32(1, ushort.MaxValue);
+
     public static DnsDatagram For(string name, DnsResourceRecordType type = DnsResourceRecordType.A) =>
         new(
             1,
