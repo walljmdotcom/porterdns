@@ -31,16 +31,18 @@ Ranked by what a user of a home server would notice. "Before" is e315f9d4; "Afte
 | 7 | History recording | rest of `QueryHistory.Record` (address string, two `with` copies of the row) | bytes per query | 498 | 282 | −43% |
 | 8 | Core blocking | `BlockingManager` snapshot of a 1,000,000-domain list | MiB RSS | +208 | | |
 | 9 | History storage | `history.db` for 30 days at 150,000 queries a day | MB on disk | 969 | | |
+| 10 | DNS query path | old `StatsManager` counting every query beside `QueryHistory`, 90% misses, history on (off) | bytes per query | 22,353 (13,958) | 21,846 (13,493) | −2.3% (−3.3%) |
 
 Fixes on `perf-history`:
 
 - 2: counts filtered by time and device alone sum the whole 15-minute buckets and count rows only in the part-buckets at the ends; device and domain counts have their own statements, so they use their indexes. Committed as 35b7fa0f.
 - 1 and 3: `domain_days`, a daily sum per UTC day and name written with the rows at flush; a top list reads whole days from it and rows for the part-days at either end. Without a device it reads the sums; with one it reads rows through the device index. Not committed: see the open issue below.
 
-Fixes on main, measured as described under [Allocation probe](#allocation-probe); their before figures were taken at the commit before each fix rather than at e315f9d4 (7c807cd7 for 6, 79167382 for 7):
+Fixes on main, measured as described under [Allocation probe](#allocation-probe) (6 and 7) and [Before and after on one machine](#before-and-after-on-one-machine) (10); their before figures were taken at the commit before each fix rather than at e315f9d4 (7c807cd7 for 6, 79167382 for 7, 90daed59 for 10):
 
 - 6: the recording thread keeps one buffer and one `Utf8JsonWriter` and resets them for each answer, and `ApiDns.TypeName` reads the type's name with `Enum.GetName` instead of `ToString`, which boxed the enum (24 B a record). What is left is the answer's own string. The stored JSON is byte for byte what a new writer makes, which `EachAnswer_IsWrittenWhole_WhateverWasWrittenBeforeIt` checks. `Record` as a whole went from 1,090 to 618 bytes a query.
-- 7: `Record` takes the row's id before it describes the query, so the row and its pending entry are made once with the id in them instead of copied with `with` to set it. Ids come from `Interlocked.Increment`, outside the lock; the statistics thread is the only caller, so rows still reach the pending list in id order. `Record` as a whole went from 618 to 402 bytes a query (−35%). What is left is the row, its pending entry, the client's address as text, and the pending list's growth. The before figure, 498, is `Record` less `AnswerJson` at 79167382; the 450 measured earlier used another method.
+- 7: `Record` takes the row's id before it describes the query, so the row and its pending entry are made once with the id in them instead of copied with `with` to set it. Ids come from `Interlocked.Increment`, outside the lock; the answered-query thread is the only caller, so rows still reach the pending list in id order. `Record` as a whole went from 618 to 402 bytes a query (−35%). What is left is the row, its pending entry, the client's address as text, and the pending list's growth. The before figure, 498, is `Record` less `AnswerJson` at 79167382; the 450 measured earlier used another method.
+- 10: every query is counted once, by `QueryHistory.Record`, which fills the 15-minute buckets and keeps the totals since start the Prometheus metrics write. `StatsManager`, its per-minute tables in `history.db`, and `DnsServerCore.HttpApi` are deleted. The thread that hands each finished query on (`Dns/AnsweredQueryQueue.cs`) and the per-client counts the rate limit samples (`Dns/ClientQueryRates.cs`) moved out of it, and upstream's stat files import straight into the buckets. The saving is small: about 500 bytes a miss and 120 a cache hit, and 5 to 8 MiB less RSS under miss-heavy load. CPU and latency don't move beyond run-to-run spread. The table under [Before and after on one machine](#before-and-after-on-one-machine) has every case.
 
 Resolved on the branch, uncommitted: with database work on threads of its own, the full suite passed 1,946 of 1,946 in 53 s on 2026-11-26. Before that, with the rollup change, the full test run failed `RateLimitTests.OverTheLimit_WithNoTruncation_IsDropped` (and once `SecondaryZoneTests.NotifyForAZoneThatIsNotSecondary_IsRefused`): thread pool starvation, described under [Thread pool starvation](#thread-pool-starvation). The rollup adds a little more blocking SQLite work at the start of a run and tips a suite that was already at the edge; which part of it does that isn't pinned down.
 
@@ -57,6 +59,7 @@ Why each is slow:
 7. `RemoteEP.Address.ToString()`, and `pending with { Row = pending.Row with { Id = ... } }` copying both records to set the id.
 8. About 218 bytes per domain. Load allocates about 280 MB and the heap peaks at 295 MB before settling at 195 MB.
 9. About 215 bytes per row with its three indexes. A backup that includes history passes the 1 GiB restore limit in a busy month.
+10. Each query also went into the current minute's `StatCounter`: a lower-cased copy of the name and a dictionary entry for each new name, client, and type in the minute, which misses pay most, and every minute was written to its own tables every 10 seconds.
 
 ## DNS query path
 
@@ -70,6 +73,23 @@ Why each is slow:
 | 90% misses | on | 0.38 | 10.58 / 3.02 / 3.93 | 33.7% | 180 | 20,940 |
 
 Recording adds about 6.6 KB per query (+167% on cache hits) and no measurable CPU or median latency. Under CPU contention from other processes, history-on runs showed p99 of 16 to 34 ms at every rate, but quiet runs don't separate on and off, so treat the extra allocation as GC pressure rather than a proven latency cost. At 10,000 cache hits a second the server used 108% of one core with p50 0.25 ms; throughput isn't a concern at home rates.
+
+### Before and after on one machine
+
+Removing `StatsManager` (10 in the table above): 90daed59 against b35030f7, each built with the allocation log described under [How to repeat](#how-to-repeat), run back to back for each case and round so both builds share the machine's load, 3 rounds, on 2026-11-26 from 10:23 to 10:40 with load averages 3.5 to 5.7. Spotlight indexing and `mediaanalysisd` used about one and a half cores throughout, so p99 and CPU sit higher than in the table above; compare the two builds with each other, not with it. A single figure is the median of the 3 runs. Other processes' CPU is per run; the negative and low readings are the `ps` sum missing processes that exited during the load, not a quiet machine.
+
+| Case | History | Build | p50 ms | p99 ms (3 runs) | Server CPU | RSS MiB | Bytes per query | Other processes' CPU (3 runs) |
+|---|---|---|---|---|---|---|---|---|
+| 90% cache hits | on | before | 0.28 | 1.39 / 1.45 / 1.39 | 28.9% | 157.6 | 10,390 | 160% / 156% / 154% |
+| 90% cache hits | on | after | 0.28 | 1.37 / 1.42 / 1.36 | 28.9% | 156.8 | 10,269 | 156% / 150% / 160% |
+| 90% cache hits | off | before | 0.29 | 1.38 / 1.41 / 1.37 | 29.3% | 166.2 | 4,002 | 155% / 157% / 158% |
+| 90% cache hits | off | after | 0.29 | 1.39 / 1.37 / 1.39 | 28.1% | 161.6 | 3,981 | 158% / 160% / 155% |
+| 90% misses | on | before | 0.56 | 5.14 / 5.43 / 5.92 | 46.4% | 181.5 | 22,353 | 165% / 155% / 159% |
+| 90% misses | on | after | 0.58 | 5.52 / 4.92 / 4.90 | 46.8% | 173.7 | 21,846 | 161% / 158% / −23% |
+| 90% misses | off | before | 0.62 | 5.42 / 6.15 / 6.18 | 48.2% | 186.8 | 13,958 | 157% / −11% / 58% |
+| 90% misses | off | after | 0.64 | 5.08 / 4.65 / 5.18 | 47.8% | 178.5 | 13,493 | 158% / 160% / 158% |
+
+Bytes per query fell 1.2% and 0.5% on cache hits and 2.3% and 3.3% on misses, and RSS at the end of the load by 1 to 8 MiB, most on misses. CPU and p50 are within each build's own spread. The misses' p99 came out lower after (4.9 to 5.5 ms against 5.1 to 6.2), but under this much contention that is not a result to rely on.
 
 ## Query history API
 
@@ -122,7 +142,6 @@ Lookups don't register. Memory does.
 ## Not measured yet
 
 - A block list refresh under load: the new snapshot is built while the old one serves, so the peak should be about twice the list's share.
-- The old `StatsManager`, which still counts every query beside `QueryHistory`. Its share of the 3,958 bytes a cache hit allocates with history off isn't split out.
 - Zone edits on a large zone, which rewrite the whole zone in `porter.db` on save.
 
 ## How to repeat
@@ -154,3 +173,9 @@ The per-query recording numbers come from a scratch xUnit test in `DnsServerCore
 
 - `AnswerJson`, called through reflection on one cached response (so the address's text is already cached, as for a cache hit): 20,000 warm-up calls, then the lowest of 5 runs of 10,000 calls (`Allocations.LowestOf`), divided by 10,000.
 - `Record`: 20 rounds of 2,000 queries for a cached one-record answer, each from a new `IPEndPoint`, as each packet brings, with a flush before each round and outside the count. The figure is the lowest round after the first two, divided by 2,000, so it includes the pending list's growth.
+
+### Allocation log in the server
+
+The DNS query path's bytes per query come from a scratch file, not kept, added to `DnsServerApp` for the run: a `[ModuleInitializer]` that, when `PERF2_ALLOC_LOG` is set, starts a background thread writing the elapsed milliseconds and `GC.GetTotalAllocatedBytes()` to that path plus the process id once a second. `DnsPerf` passes its environment to the server. The figure is the steepest 20 s among the last 31 samples, which are the load, since `DnsPerf` kills the server when the load ends, divided by 20,000 queries.
+
+To compare two builds under the same load, build each in its own detached worktree with that file, and run every case on one and then the other in each round, pointing `DnsPerf run` at each with `--app <worktree>/DnsServerApp/bin/Release/DnsServerApp.dll` and `--resolutions-per-core 16`, since the config is written by this checkout's `DnsServerCore`.
