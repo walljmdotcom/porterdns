@@ -28,7 +28,7 @@ Ranked by what a user of a home server would notice. "Before" is e315f9d4; "Afte
 | 4 | History API | `SelectStatBuckets.sql` (Overview, 1 y chart) | ms | 668 | 624 | not changed |
 | 5 | History recording | `QueryHistory.FlushAsync` per row: generated `InsertQueryAsync`, plus `UpsertDomainDayAsync` after the rollup | bytes / µs per row, every row a new name | 5,617 / 14 | 8,300 / 23 | +48% / +62% (rollup's cost, before command reuse) |
 | 6 | History recording | `QueryHistory.AnswerJson`, one A record (three) | bytes per query | 592 (816) | 120 (296) | −80% (−64%) |
-| 7 | History recording | rest of `QueryHistory.Record` (address string, two `with` copies of the row) | bytes per query | 450 | | |
+| 7 | History recording | rest of `QueryHistory.Record` (address string, two `with` copies of the row) | bytes per query | 498 | 282 | −43% |
 | 8 | Core blocking | `BlockingManager` snapshot of a 1,000,000-domain list | MiB RSS | +208 | | |
 | 9 | History storage | `history.db` for 30 days at 150,000 queries a day | MB on disk | 969 | | |
 
@@ -37,9 +37,10 @@ Fixes on `perf-history`:
 - 2: counts filtered by time and device alone sum the whole 15-minute buckets and count rows only in the part-buckets at the ends; device and domain counts have their own statements, so they use their indexes. Committed as 35b7fa0f.
 - 1 and 3: `domain_days`, a daily sum per UTC day and name written with the rows at flush; a top list reads whole days from it and rows for the part-days at either end. Without a device it reads the sums; with one it reads rows through the device index. Not committed: see the open issue below.
 
-Fixes on main, measured as described under [Allocation probe](#allocation-probe); 6 and 7 were taken at 7c807cd7 rather than e315f9d4:
+Fixes on main, measured as described under [Allocation probe](#allocation-probe); their before figures were taken at the commit before each fix rather than at e315f9d4 (7c807cd7 for 6, 79167382 for 7):
 
 - 6: the recording thread keeps one buffer and one `Utf8JsonWriter` and resets them for each answer, and `ApiDns.TypeName` reads the type's name with `Enum.GetName` instead of `ToString`, which boxed the enum (24 B a record). What is left is the answer's own string. The stored JSON is byte for byte what a new writer makes, which `EachAnswer_IsWrittenWhole_WhateverWasWrittenBeforeIt` checks. `Record` as a whole went from 1,090 to 618 bytes a query.
+- 7: `Record` takes the row's id before it describes the query, so the row and its pending entry are made once with the id in them instead of copied with `with` to set it. Ids come from `Interlocked.Increment`, outside the lock; the statistics thread is the only caller, so rows still reach the pending list in id order. `Record` as a whole went from 618 to 402 bytes a query (−35%). What is left is the row, its pending entry, the client's address as text, and the pending list's growth. The before figure, 498, is `Record` less `AnswerJson` at 79167382; the 450 measured earlier used another method.
 
 Resolved on the branch, uncommitted: with database work on threads of its own, the full suite passed 1,946 of 1,946 in 53 s on 2026-11-26. Before that, with the rollup change, the full test run failed `RateLimitTests.OverTheLimit_WithNoTruncation_IsDropped` (and once `SecondaryZoneTests.NotifyForAZoneThatIsNotSecondary_IsRefused`): thread pool starvation, described under [Thread pool starvation](#thread-pool-starvation). The rollup adds a little more blocking SQLite work at the start of a run and tips a suite that was already at the edge; which part of it does that isn't pinned down.
 

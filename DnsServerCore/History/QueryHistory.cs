@@ -259,7 +259,10 @@ internal sealed class QueryHistory : IAsyncDisposable
 
         PendingQuery? pending = null;
         if (options.LogQueries && (query.Request is { Question.Count: > 0 } request))
-            pending = Describe(query, request, response, result, deviceId, options.HideAddresses ? address : null);
+        {
+            long id = Interlocked.Increment(ref _nextId) - 1;
+            pending = Describe(id, query, request, response, result, deviceId, options.HideAddresses ? address : null);
+        }
 
         lock (_gate)
         {
@@ -273,10 +276,7 @@ internal sealed class QueryHistory : IAsyncDisposable
             counter.Add(result, response?.RCODE);
 
             if (pending is not null)
-            {
-                pending = pending with { Row = pending.Row with { Id = _nextId++ } };
                 _pending.Add(pending);
-            }
         }
 
         if (pending is not null)
@@ -1165,6 +1165,7 @@ internal sealed class QueryHistory : IAsyncDisposable
 
     /// <param name="response">Null for a dropped query.</param>
     private PendingQuery Describe(
+        long id,
         AnsweredQuery query,
         DnsDatagram request,
         DnsDatagram? response,
@@ -1193,7 +1194,7 @@ internal sealed class QueryHistory : IAsyncDisposable
         }
 
         QueryRow row = new(
-            0,
+            id,
             new DateTimeOffset(DateTime.SpecifyKind(query.At, DateTimeKind.Utc)),
             deviceId,
             hidden is null ? query.RemoteEP.Address.ToString() : null,
