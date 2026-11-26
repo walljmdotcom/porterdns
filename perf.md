@@ -29,7 +29,9 @@ Ranked by what a user of a home server would notice. "Before" is e315f9d4; "Afte
 | 5 | History recording | `QueryHistory.FlushAsync` per row: generated `InsertQueryAsync`, plus `UpsertDomainDayAsync` after the rollup | bytes / µs per row, every row a new name | 5,617 / 14 | 8,300 / 23 | +48% / +62% (rollup's cost, before command reuse) |
 | 6 | History recording | `QueryHistory.AnswerJson`, one A record (three) | bytes per query | 592 (816) | 120 (296) | −80% (−64%) |
 | 7 | History recording | rest of `QueryHistory.Record` (address string, two `with` copies of the row) | bytes per query | 498 | 282 | −43% |
-| 8 | Core blocking | `BlockingManager` snapshot of a 1,000,000-domain list | MiB RSS | +208 | | |
+| 8 | Core blocking | `BlockingManager` snapshot of a 1,000,000-domain list | MB of live heap for the list (gcdump) | 104 | 34 | −67% |
+| 8b | Core blocking | refresh of that list under load (`DnsPerf --refresh-at`): queries sent while it is read | p99 ms | 12.8 | 1.7 | −86% |
+| 8c | Core blocking | same, the server's peak RSS during the load | MiB | 566 | 421 | −26% |
 | 9 | History storage | `history.db` for 30 days at 150,000 queries a day | MB on disk | 969 | | |
 | 10 | DNS query path | old `StatsManager` counting every query beside `QueryHistory`, 90% misses, history on (off) | bytes per query | 22,353 (13,958) | 21,846 (13,493) | −2.3% (−3.3%) |
 
@@ -38,10 +40,11 @@ Fixes on `perf-history`:
 - 2: counts filtered by time and device alone sum the whole 15-minute buckets and count rows only in the part-buckets at the ends; device and domain counts have their own statements, so they use their indexes. Committed as 35b7fa0f.
 - 1 and 3: `domain_days`, a daily sum per UTC day and name written with the rows at flush; a top list reads whole days from it and rows for the part-days at either end. Without a device it reads the sums; with one it reads rows through the device index. Not committed: see the open issue below.
 
-Fixes on main, measured as described under [Allocation probe](#allocation-probe) (6 and 7) and [Before and after on one machine](#before-and-after-on-one-machine) (10); their before figures were taken at the commit before each fix rather than at e315f9d4 (7c807cd7 for 6, 79167382 for 7, 90daed59 for 10):
+Fixes on main, measured as described under [Allocation probe](#allocation-probe) (6 and 7) and [Before and after on one machine](#before-and-after-on-one-machine) (10); their before figures were taken at the commit before each fix rather than at e315f9d4 (7c807cd7 for 6, 79167382 for 7, 8a5dab10 for 8, 90daed59 for 10):
 
 - 6: the recording thread keeps one buffer and one `Utf8JsonWriter` and resets them for each answer, and `ApiDns.TypeName` reads the type's name with `Enum.GetName` instead of `ToString`, which boxed the enum (24 B a record). What is left is the answer's own string. The stored JSON is byte for byte what a new writer makes, which `EachAnswer_IsWrittenWhole_WhateverWasWrittenBeforeIt` checks. `Record` as a whole went from 1,090 to 618 bytes a query.
 - 7: `Record` takes the row's id before it describes the query, so the row and its pending entry are made once with the id in them instead of copied with `with` to set it. Ids come from `Interlocked.Increment`, outside the lock; the answered-query thread is the only caller, so rows still reach the pending list in id order. `Record` as a whole went from 618 to 402 bytes a query (−35%). What is left is the row, its pending entry, the client's address as text, and the pending list's growth. The before figure, 498, is `Record` less `AnswerJson` at 79167382; the 450 measured earlier used another method.
+- 8: `DomainSet` keeps its names as ASCII bytes, a length byte each, in one array, with an open-addressing table of `long` slots that each hold a name's hash and its offset, instead of a `HashSet<string>` with a string per name. Hashes are `string.GetHashCode` of the span, randomized per process, so a list can't be made to collide. Its interface didn't change. A miss still allocates nothing; a match now makes the matched entry's string from the name asked, where it used to hand back the stored one. Live heap with the list went from 104.7 MB (1.22 million objects) to 45.8 MB (0.22 million). The list's share is 34 MB: 22.9 MB of text and 11.4 MB of slots. A refresh under load no longer shows: the queries sent while it is read went from p99 12.8 ms to 1.7 ms, and the peak RSS from 566 to 421 MiB. Idle RSS fell less, 347 to 318 MiB, since most of it is heap the runtime keeps after reading the list rather than the list itself; see [Core blocking](#core-blocking).
 - 10: every query is counted once, by `QueryHistory.Record`, which fills the 15-minute buckets and keeps the totals since start the Prometheus metrics write. `StatsManager`, its per-minute tables in `history.db`, and `DnsServerCore.HttpApi` are deleted. The thread that hands each finished query on (`Dns/AnsweredQueryQueue.cs`) and the per-client counts the rate limit samples (`Dns/ClientQueryRates.cs`) moved out of it, and upstream's stat files import straight into the buckets. The saving is small: about 500 bytes a miss and 120 a cache hit, and 5 to 8 MiB less RSS under miss-heavy load. CPU and latency don't move beyond run-to-run spread. The table under [Before and after on one machine](#before-and-after-on-one-machine) has every case.
 
 Resolved on the branch, uncommitted: with database work on threads of its own, the full suite passed 1,946 of 1,946 in 53 s on 2026-11-26. Before that, with the rollup change, the full test run failed `RateLimitTests.OverTheLimit_WithNoTruncation_IsDropped` (and once `SecondaryZoneTests.NotifyForAZoneThatIsNotSecondary_IsRefused`): thread pool starvation, described under [Thread pool starvation](#thread-pool-starvation). The rollup adds a little more blocking SQLite work at the start of a run and tips a suite that was already at the edge; which part of it does that isn't pinned down.
@@ -57,7 +60,7 @@ Why each is slow:
 5. A new `SqliteCommand` with 18 parameters, prepared again, for every row of every flush. This is 85% of what recording a query allocates.
 6. An `ArrayBufferWriter`, a `Utf8JsonWriter`, and the record text per answered query.
 7. `RemoteEP.Address.ToString()`, and `pending with { Row = pending.Row with { Id = ... } }` copying both records to set the id.
-8. About 218 bytes per domain. Load allocates about 280 MB and the heap peaks at 295 MB before settling at 195 MB.
+8. About 218 bytes per domain. Load allocates about 280 MB and the heap peaks at 295 MB before settling at 195 MB. A gcdump with the list held showed 104.7 MB live: a 22.3 MB `HashSet` entry array, 5.6 MB of buckets, and about 77 MB in 1.02 million strings, about 75 bytes each for a 22-character name.
 9. About 215 bytes per row with its three indexes. A backup that includes history passes the 1 GiB restore limit in a busy month.
 10. Each query also went into the current minute's `StatCounter`: a lower-cased copy of the name and a dictionary entry for each new name, client, and type in the minute, which misses pay most, and every minute was written to its own tables every 10 seconds.
 
@@ -139,9 +142,21 @@ Faster queries don't fix it: on the branch each loop just comes round more often
 
 Lookups don't register. Memory does.
 
+### Refresh under load, before and after the compact list
+
+The same case with `--refresh-at 10`, which asks for a refresh 10 s into the load and reports the queries sent until the list is read again apart from the rest. 8a5dab10 against the compact `DomainSet` on top of it, built in a detached worktree and the main checkout and run back to back for each case and round (`--app`, `--resolutions-per-core 16`), 3 rounds, on 2026-11-26 from 11:00 to 11:08 with load averages 2.0 to 5.7. A single figure is the median of the 3 runs; other processes' CPU is per run.
+
+| Case | Build | Idle RSS MiB | Peak RSS MiB | RSS at end MiB | p99 ms, whole load | Queries during refresh: p99 / max ms | Server CPU | Other processes' CPU (3 runs) |
+|---|---|---|---|---|---|---|---|---|
+| no refresh | before | 346.8 | 346.8 | 321.5 | 3.11 | | 36.4% | 61% / 39% / 94% |
+| no refresh | after | 318.1 | 330.7 | 286.7 | 2.43 | | 29.9% | 72% / 53% / 79% |
+| refresh | before | 333.7 | 565.7 | 525.4 | 3.53 | 12.82 / 14.15 (of 310 to 436 sent) | 30.2% | 83% / 108% / 150% |
+| refresh | after | 319.8 | 421.3 | 421.0 | 2.45 | 1.73 / 2.55 (of 310 to 319 sent) | 34.7% | 75% / 64% / 68% |
+
+Each refresh read the list 0.3 to 0.4 s after it was asked for, with no timeouts in either build. The p99 of the queries sent during it went from 13.6 / 12.7 / 12.8 ms to 1.7 / 1.4 / 4.2 ms, most likely because the old set's million strings made the garbage collections during the build and after the swap far heavier; that wasn't traced. A refresh adds about 100 MiB to RSS at its peak instead of about 230, and that memory stays held after it. Idle RSS, about 320 MiB against 128 with no list and 46 MB of live heap, is mostly heap the runtime kept after reading the list: each line read makes two or three strings, an estimated 150 MB of garbage for a million lines.
+
 ## Not measured yet
 
-- A block list refresh under load: the new snapshot is built while the old one serves, so the peak should be about twice the list's share.
 - Zone edits on a large zone, which rewrite the whole zone in `porter.db` on save.
 
 ## How to repeat

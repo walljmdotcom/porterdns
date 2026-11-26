@@ -107,6 +107,9 @@ internal sealed class ParsedBlockList
             }
         }
 
+        list.Names.TrimExcess();
+        list.Exceptions.TrimExcess();
+
         int patterns = list._patterns.Count;
         list.Format =
             (patterns > Math.Max(Math.Max(hosts, adblock), plain)) ? BlockListFormat.Regex
