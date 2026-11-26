@@ -1,0 +1,105 @@
+name: Build, test, and publish
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Read-only by default. Only the image job may write packages: a pull_request run uses the workflow file from the
+# branch under review, so a token able to publish would be reachable from any branch.
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  check:
+    name: Analysis build, tests, and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    env:
+      # The JMW.* packages come from the org's private feed. Each package must grant this repository read access
+      # under its "Manage Actions access" setting, or the restore gets a 403.
+      NuGetPackageSourceCredentials_walljmdotcom: Username=${{ github.actor }};Password=${{ github.token }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore DnsServer.sln
+
+      # Runs the analyzers and the code style rules, and fails on any warning.
+      - name: Analysis build
+        run: dotnet build DnsServer.sln -c Release -p:Analyze=true --no-restore
+
+      # Debug, because the command validators the tests run are compiled only into a Debug build.
+      - name: Test
+        run: dotnet test --solution DnsServer.sln
+
+      # Duplicate output files fail only at publish (NETSDK1152), never at build.
+      - name: Publish
+        run: dotnet publish DnsServerApp/DnsServerApp.csproj -c Release --no-restore
+
+  image:
+    name: Container image
+    runs-on: ubuntu-latest
+    needs: check
+    if: github.ref_type == 'tag'
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      NuGetPackageSourceCredentials_walljmdotcom: Username=${{ github.actor }};Password=${{ github.token }}
+      IMAGE: ghcr.io/walljmdotcom/porterdns
+
+    steps:
+      # A tag names the version production pins, so a malformed one stops the run before anything is pushed.
+      - name: Check the tag is a version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag '$GITHUB_REF_NAME' is not v<major>.<minor>.<patch> with an optional prerelease suffix"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # The Dockerfile copies this output rather than building inside the image.
+      - name: Publish
+        run: dotnet publish DnsServerApp/DnsServerApp.csproj -c Release
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build and push the image
+        run: |
+          docker build \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE:$VERSION" .
+          docker push "$IMAGE:$VERSION"

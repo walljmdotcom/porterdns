@@ -33,4 +33,8 @@ dotnet publish DnsServerApp/DnsServerApp.csproj -c Release
 docker build -t porterdns:latest .
 ```
 
+## CI
+
+`.github/workflows/ci.yml` runs on GitHub-hosted Ubuntu for every push to `main` and every pull request: the analysis build, the tests, and the publish. A pushed tag `v<major>.<minor>.<patch>` also builds the image and pushes it to `ghcr.io/walljmdotcom/porterdns:<version>`, the tag production pins. The workflow reads the `JMW.*` feed with its own token, so each of those packages grants this repository read access under the package's "Manage Actions access" setting.
+
 How the fork tracks upstream fixes is in [UPSTREAM.md](UPSTREAM.md).
