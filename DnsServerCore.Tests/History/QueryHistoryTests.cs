@@ -1,10 +1,14 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Net;
+using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using DnsServerCore.Api;
 using DnsServerCore.ApplicationCommon;
 using DnsServerCore.Blocking;
 using DnsServerCore.Data;
@@ -458,6 +462,72 @@ public sealed class QueryHistoryTests
             days.Buckets.Select(static bucket => bucket.Start)
         );
         Assert.Equal([1, 2, 1], days.Buckets.Select(static bucket => bucket.Counts.Queries));
+    }
+
+    /// <summary>
+    /// Each row's answer is the JSON a new writer makes of its first 8 records, whatever answer was written before
+    /// it: a short answer after a long one keeps nothing of the long one, and escaping is the same every time.
+    /// </summary>
+    [Fact]
+    public async Task EachAnswer_IsWrittenWhole_WhateverWasWrittenBeforeIt()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        DnsResourceRecord[][] answers =
+        [
+            [.. Enumerable.Range(1, 9).Select(static i => A("many.test", "192.0.2." + i))],
+            [A("one.test", "192.0.2.1")],
+            [
+                new("alias.test", DnsResourceRecordType.CNAME, DnsClass.IN, 60, new DnsCNAMERecordData("target.test")),
+                A("target.test", "192.0.2.7"),
+            ],
+            [new("text.test", DnsResourceRecordType.TXT, DnsClass.IN, 60, new DnsTXTRecordData("\"hi\" <b> café"))],
+            [],
+            [A("again.test", "192.0.2.2")],
+        ];
+
+        for (int i = 0; i < answers.Length; i++)
+        {
+            AnsweredQuery query = Query(Noon.AddSeconds(i), ClientA, "q.test", DnsServerResponseType.Recursive);
+            DnsDatagram response = new(1, true, DnsOpcode.StandardQuery, false, false, true, true, false, false,
+                DnsResponseCode.NoError, query.Response?.Question, answers[i]);
+            rig.Record(query with { Response = response });
+        }
+
+        IReadOnlyList<QueryRow> rows = await rig.RowsAsync();
+        Assert.Equal(
+            answers.Select(FreshAnswerJson),
+            rows.OrderBy(static row => row.Id).Select(static row => row.Answer)
+        );
+        Assert.Equal("""[{"type":"A","ttl":300,"data":"192.0.2.1"}]""", rows[^2].Answer);
+        using JsonDocument many = JsonDocument.Parse(rows[^1].Answer ?? "");
+        Assert.Equal(8, many.RootElement.GetArrayLength());
+
+        static DnsResourceRecord A(string name, string address) =>
+            new(name, DnsResourceRecordType.A, DnsClass.IN, 300, new DnsARecordData(IPAddress.Parse(address)));
+
+        static string? FreshAnswerJson(DnsResourceRecord[] records)
+        {
+            if (records.Length == 0)
+                return null;
+
+            ArrayBufferWriter<byte> buffer = new();
+            using (Utf8JsonWriter writer = new(buffer))
+            {
+                writer.WriteStartArray();
+                foreach (DnsResourceRecord record in records.Take(8))
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("type", ApiDns.TypeName(record.Type));
+                    writer.WriteNumber("ttl", record.TTL);
+                    writer.WriteString("data", ApiDns.DataText(record.RDATA));
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
+            return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        }
     }
 
     /// <summary>

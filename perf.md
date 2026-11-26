@@ -27,7 +27,7 @@ Ranked by what a user of a home server would notice. "Before" is e315f9d4; "Afte
 | 3 | History API | `SelectTopBlockedDomains.sql` (Overview top blocked) 24 h / 7 d / 30 d / 1 y | ms | 23 / 155 / 679 / 715 | 16 / 79 / 307 / 309 | −30% / −49% / −55% / −57% |
 | 4 | History API | `SelectStatBuckets.sql` (Overview, 1 y chart) | ms | 668 | 624 | not changed |
 | 5 | History recording | `QueryHistory.FlushAsync` per row: generated `InsertQueryAsync`, plus `UpsertDomainDayAsync` after the rollup | bytes / µs per row, every row a new name | 5,617 / 14 | 8,300 / 23 | +48% / +62% (rollup's cost, before command reuse) |
-| 6 | History recording | `QueryHistory.AnswerJson` | bytes per query | 593 | | |
+| 6 | History recording | `QueryHistory.AnswerJson`, one A record (three) | bytes per query | 592 (816) | 120 (296) | −80% (−64%) |
 | 7 | History recording | rest of `QueryHistory.Record` (address string, two `with` copies of the row) | bytes per query | 450 | | |
 | 8 | Core blocking | `BlockingManager` snapshot of a 1,000,000-domain list | MiB RSS | +208 | | |
 | 9 | History storage | `history.db` for 30 days at 150,000 queries a day | MB on disk | 969 | | |
@@ -36,6 +36,10 @@ Fixes on `perf-history`:
 
 - 2: counts filtered by time and device alone sum the whole 15-minute buckets and count rows only in the part-buckets at the ends; device and domain counts have their own statements, so they use their indexes. Committed as 35b7fa0f.
 - 1 and 3: `domain_days`, a daily sum per UTC day and name written with the rows at flush; a top list reads whole days from it and rows for the part-days at either end. Without a device it reads the sums; with one it reads rows through the device index. Not committed: see the open issue below.
+
+Fixes on main, measured as described under [Allocation probe](#allocation-probe); 6 and 7 were taken at 7c807cd7 rather than e315f9d4:
+
+- 6: the recording thread keeps one buffer and one `Utf8JsonWriter` and resets them for each answer, and `ApiDns.TypeName` reads the type's name with `Enum.GetName` instead of `ToString`, which boxed the enum (24 B a record). What is left is the answer's own string. The stored JSON is byte for byte what a new writer makes, which `EachAnswer_IsWrittenWhole_WhateverWasWrittenBeforeIt` checks. `Record` as a whole went from 1,090 to 618 bytes a query.
 
 Resolved on the branch, uncommitted: with database work on threads of its own, the full suite passed 1,946 of 1,946 in 53 s on 2026-11-26. Before that, with the rollup change, the full test run failed `RateLimitTests.OverTheLimit_WithNoTruncation_IsDropped` (and once `SecondaryZoneTests.NotifyForAZoneThatIsNotSecondary_IsRefused`): thread pool starvation, described under [Thread pool starvation](#thread-pool-starvation). The rollup adds a little more blocking SQLite work at the start of a run and tips a suite that was already at the edge; which part of it does that isn't pinned down.
 
@@ -142,3 +146,10 @@ tools/perf/hist-bench.sh after /tmp/perf-results
 tools/perf/starve.sh after /tmp/perf-results 4
 tools/perf/starve.sh before /tmp/perf-results 4 ../porterdns-before   # another worktree's build, this one's tools
 ```
+
+### Allocation probe
+
+The per-query recording numbers come from a scratch xUnit test in `DnsServerCore.Tests`, not kept, run in Release with build servers shut down. It opens a `QueryHistory` on a fresh config folder with a device lookup that allocates nothing, and reads `GC.GetAllocatedBytesForCurrentThread` around the work:
+
+- `AnswerJson`, called through reflection on one cached response (so the address's text is already cached, as for a cache hit): 20,000 warm-up calls, then the lowest of 5 runs of 10,000 calls (`Allocations.LowestOf`), divided by 10,000.
+- `Record`: 20 rounds of 2,000 queries for a cached one-record answer, each from a new `IPEndPoint`, as each packet brings, with a flush before each round and outside the count. The figure is the lowest round after the first two, divided by 2,000, so it includes the pending list's growth.

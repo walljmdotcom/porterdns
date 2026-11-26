@@ -1221,24 +1221,44 @@ internal sealed class QueryHistory : IAsyncDisposable
         if (answer.Count == 0)
             return null;
 
-        ArrayBufferWriter<byte> buffer = new(256);
-        using (Utf8JsonWriter writer = new(buffer))
-        {
-            writer.WriteStartArray();
-            for (int i = 0; (i < answer.Count) && (i < MaxAnswerRecords); i++)
-            {
-                DnsResourceRecord record = answer[i];
-                writer.WriteStartObject();
-                writer.WriteString("type", ApiDns.TypeName(record.Type));
-                writer.WriteNumber("ttl", record.TTL);
-                writer.WriteString("data", ApiDns.DataText(record.RDATA));
-                writer.WriteEndObject();
-            }
+        AnswerWriter answerWriter = t_answerWriter ??= new AnswerWriter();
+        ArrayBufferWriter<byte> buffer = answerWriter.Buffer;
+        Utf8JsonWriter writer = answerWriter.Json;
+        buffer.ResetWrittenCount();
+        writer.Reset(buffer);
 
-            writer.WriteEndArray();
+        writer.WriteStartArray();
+        for (int i = 0; (i < answer.Count) && (i < MaxAnswerRecords); i++)
+        {
+            DnsResourceRecord record = answer[i];
+            writer.WriteStartObject();
+            writer.WriteString(AnswerWriter.Type, ApiDns.TypeName(record.Type));
+            writer.WriteNumber(AnswerWriter.Ttl, record.TTL);
+            writer.WriteString(AnswerWriter.Data, ApiDns.DataText(record.RDATA));
+            writer.WriteEndObject();
         }
 
+        writer.WriteEndArray();
+        writer.Flush();
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    /// <summary>The recording thread's answer writer, kept so writing an answer allocates only its text.</summary>
+    [ThreadStatic]
+    private static AnswerWriter? t_answerWriter;
+
+    /// <summary>A buffer and a JSON writer over it, reset for each answer.</summary>
+    private sealed class AnswerWriter
+    {
+        public static readonly JsonEncodedText Type = JsonEncodedText.Encode("type");
+        public static readonly JsonEncodedText Ttl = JsonEncodedText.Encode("ttl");
+        public static readonly JsonEncodedText Data = JsonEncodedText.Encode("data");
+
+        public AnswerWriter() => Json = new Utf8JsonWriter(Buffer);
+
+        public ArrayBufferWriter<byte> Buffer { get; } = new(256);
+
+        public Utf8JsonWriter Json { get; }
     }
 
     /// <summary>A keyed hash of an address: the same for one client's every row, and no use without the key.

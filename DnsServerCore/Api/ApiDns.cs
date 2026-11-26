@@ -16,9 +16,11 @@ internal static class ApiDns
     private const string ClassPrefix = "CLASS";
 
     /// <summary>The type's mnemonic, or <c>TYPE65280</c> for one without, as in RFC 3597.</summary>
+    /// <remarks><see cref="Enum.GetName{TEnum}(TEnum)"/> rather than <c>ToString</c>, which boxes: the query history
+    /// writes this for every answer record.</remarks>
     public static string TypeName(DnsResourceRecordType type) =>
-        Enum.IsDefined(type) && (type != DnsResourceRecordType.Unknown)
-            ? type.ToString()
+        (type != DnsResourceRecordType.Unknown) && (Enum.GetName(type) is string name)
+            ? name
             : TypePrefix + ((ushort)type).ToString(CultureInfo.InvariantCulture);
 
     /// <summary>The class's mnemonic, or <c>CLASS42</c> for one without, as in RFC 3597.</summary>
