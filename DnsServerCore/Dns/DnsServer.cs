@@ -1392,23 +1392,7 @@ namespace DnsServerCore.Dns
 
         private Socket GetUdpListenerSocket(AddressFamily addressFamily)
         {
-            Socket udpListener = new Socket(addressFamily, SocketType.Dgram, ProtocolType.Udp);
-
-            #region this code ignores ICMP port unreachable responses which creates SocketException in ReceiveFrom()
-
-            if (Environment.OSVersion.Platform == PlatformID.Win32NT)
-            {
-                const uint IOC_IN = 0x80000000;
-                const uint IOC_VENDOR = 0x18000000;
-                const uint SIO_UDP_CONNRESET = IOC_IN | IOC_VENDOR | 12;
-
-                udpListener.IOControl((IOControlCode)SIO_UDP_CONNRESET, [Convert.ToByte(false)], null);
-            }
-
-            #endregion
-
-            if (Environment.OSVersion.Platform == PlatformID.Unix)
-                udpListener.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, 1); //to allow binding to same port with different addresses
+            Socket udpListener = UdpListenerSockets.Create(addressFamily);
 
             udpListener.SendBufferSize = _udpSendBufferSizeKB * 1024;
             udpListener.ReceiveBufferSize = _udpReceiveBufferSizeKB * 1024;

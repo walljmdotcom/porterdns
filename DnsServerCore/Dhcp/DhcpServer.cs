@@ -1049,27 +1049,10 @@ namespace DnsServerCore.Dhcp
         {
             UdpListener listener = _udpListeners.GetOrAdd(dhcpEP.Address, delegate (IPAddress key)
             {
-                Socket udpSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                Socket udpSocket = UdpListenerSockets.Create(AddressFamily.InterNetwork);
 
                 try
                 {
-                    #region this code ignores ICMP port unreachable responses which creates SocketException in ReceiveFrom()
-
-                    if (Environment.OSVersion.Platform == PlatformID.Win32NT)
-                    {
-                        const uint IOC_IN = 0x80000000;
-                        const uint IOC_VENDOR = 0x18000000;
-                        const uint SIO_UDP_CONNRESET = IOC_IN | IOC_VENDOR | 12;
-
-                        udpSocket.IOControl((IOControlCode)SIO_UDP_CONNRESET, [Convert.ToByte(false)], null);
-                    }
-
-                    #endregion
-
-                    //bind to interface address
-                    if (Environment.OSVersion.Platform == PlatformID.Unix)
-                        udpSocket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, 1); //to allow binding to same port with different addresses
-
                     udpSocket.EnableBroadcast = true;
                     udpSocket.ExclusiveAddressUse = false;
 
