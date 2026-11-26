@@ -51,7 +51,7 @@ internal sealed class MeEndpoints
     public static void Map(RouteGroupBuilder api, IApiHost host)
     {
         MeEndpoints endpoints = new(host);
-        RouteGroupBuilder me = api.MapGroup("/me");
+        RouteGroupBuilder me = api.MapGroup("/me").AllowAnySignedInCaller();
 
         me.MapGet("", endpoints.Get);
         me.MapPut("/password", endpoints.ChangePasswordAsync).RequireWebSession();

@@ -15,8 +15,18 @@ namespace DnsServerCore.Api;
 /// </summary>
 internal sealed record SectionPermission(PermissionSection Section, PermissionFlag? Flag);
 
+/// <summary>
+/// Marks an endpoint any signed-in caller may reach, because its handler limits it to what the caller owns or may
+/// see. Every /api/v1 endpoint carries this, a <see cref="SectionPermission"/>, or AllowAnonymous.
+/// </summary>
+internal sealed record AnySignedInCaller;
+
 internal static class SectionPermissionExtensions
 {
+    /// <summary>Lets any signed-in caller reach the endpoint. Its handler must check what the caller may do.</summary>
+    public static TBuilder AllowAnySignedInCaller<TBuilder>(this TBuilder builder)
+        where TBuilder : IEndpointConventionBuilder => builder.WithMetadata(new AnySignedInCaller());
+
     /// <summary>Requires the flag the HTTP method implies on <paramref name="section"/>.</summary>
     public static TBuilder RequireSection<TBuilder>(this TBuilder builder, PermissionSection section)
         where TBuilder : IEndpointConventionBuilder

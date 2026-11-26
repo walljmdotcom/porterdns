@@ -135,7 +135,7 @@ The API keeps upstream's permission model and the engine's `Auth/` code behind i
 | `settings` | `/settings` except sign-in, and `/backup`, whose parts also need their own sections' flags (see [Settings](#settings)) | 4 |
 | `zones` | `/zones`, with per-zone grants | 4 |
 
-An endpoint needs one flag on its section: `view` for `GET`, `modify` for `POST`, `PUT`, and `PATCH`, and `delete` for `DELETE`. Each endpoint group names its section, and a row names its flag only where it breaks that rule. `/auth`, `/me`, `/system`, and your own tokens and sessions need only a session. A new section starts with grants to Administrators only, except that phase 6 grants `blocking` to whoever holds Blocked.
+An endpoint needs one flag on its section: `view` for `GET`, `modify` for `POST`, `PUT`, and `PATCH`, and `delete` for `DELETE`. Each endpoint group names its section, and a row names its flag only where it breaks that rule. `/auth`, `/me`, `/system`, `/events` (whose topics check their own sections), and your own tokens and sessions need only a session. In the code, every endpoint names its section (`RequireSection` or `RequirePermission`), allows anonymous calls, or is marked `AllowAnySignedInCaller` with its handler doing the checking. `PermissionFilterTests` fails on one that does none of these. A new section starts with grants to Administrators only, except that phase 6 grants `blocking` to whoever holds Blocked.
 
 ### Web UI sessions
 

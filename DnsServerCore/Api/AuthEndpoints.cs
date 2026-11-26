@@ -43,7 +43,9 @@ internal sealed class AuthEndpoints
         auth.MapGet("/methods", endpoints.Methods).AllowAnonymous();
         auth.MapPost("/local", endpoints.SignInLocalAsync).AllowAnonymous();
         // Typed as a Func so neither is bound as a RequestDelegate, which would drop the result it returns.
-        auth.MapPost("/sign-out", (Func<HttpContext, Task<IResult>>)endpoints.SignOutAsync).RequireWebSession();
+        auth.MapPost("/sign-out", (Func<HttpContext, Task<IResult>>)endpoints.SignOutAsync)
+            .RequireWebSession()
+            .AllowAnySignedInCaller();
         auth.MapGet("/oidc/start", (Func<HttpContext, Task<IResult>>)endpoints.StartOidcAsync).AllowAnonymous();
     }
 

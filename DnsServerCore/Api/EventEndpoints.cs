@@ -45,7 +45,8 @@ internal sealed class EventEndpoints
     public static void Map(RouteGroupBuilder api, IApiHost host)
     {
         EventEndpoints endpoints = new(host);
-        api.MapGet("/events", endpoints.StreamAsync).LeaveIdleTimer();
+        // Each topic checks its own section, and the notices go only to callers who may view theirs.
+        api.MapGet("/events", endpoints.StreamAsync).LeaveIdleTimer().AllowAnySignedInCaller();
     }
 
     private async Task<IResult> StreamAsync(HttpContext context, CancellationToken cancellationToken)

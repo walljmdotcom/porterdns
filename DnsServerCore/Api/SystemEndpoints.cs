@@ -35,7 +35,7 @@ internal static class SystemEndpoints
 {
     public static void Map(RouteGroupBuilder api, IApiHost host)
     {
-        api.MapGet("/system", () => ApiJson.Ok(Describe(host)));
+        api.MapGet("/system", () => ApiJson.Ok(Describe(host))).AllowAnySignedInCaller();
     }
 
     private static SystemResponse Describe(IApiHost host) =>

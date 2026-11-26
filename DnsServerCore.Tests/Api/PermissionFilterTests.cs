@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -7,7 +8,10 @@ using System.Threading.Tasks;
 using DnsServerCore.Api;
 using DnsServerCore.Auth;
 using DnsServerCore.Tests.Auth;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Xunit;
 
 namespace DnsServerCore.Tests.Api;
@@ -104,6 +108,33 @@ public sealed class PermissionFilterTests : IClassFixture<ProbedWebService>
         V1Reply reply = await _web.V1Async(HttpMethod.Get, "probes/settings");
 
         reply.Expect(HttpStatusCode.Unauthorized, "unauthenticated");
+    }
+
+    /// <summary>
+    /// The filter passes any signed-in caller to an endpoint with no <see cref="SectionPermission"/>, so each one must
+    /// say who may call it. The probe that says nothing is the one the scan must find.
+    /// </summary>
+    [Fact]
+    public void EveryApiV1Endpoint_NamesASection_AllowsAnonymous_OrLetsAnySignedInCaller()
+    {
+        List<string> unmarked = [];
+        foreach (RouteEndpoint endpoint in _web.Endpoints.OfType<RouteEndpoint>())
+        {
+            string pattern = endpoint.RoutePattern.RawText ?? "";
+            if (!pattern.StartsWith(ApiV1.Prefix + "/", StringComparison.Ordinal))
+                continue;
+
+            EndpointMetadataCollection metadata = endpoint.Metadata;
+            if ((metadata.GetMetadata<SectionPermission>() is null)
+                && (metadata.GetMetadata<IAllowAnonymous>() is null)
+                && (metadata.GetMetadata<AnySignedInCaller>() is null))
+            {
+                IReadOnlyList<string> methods = metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? ["ANY"];
+                unmarked.Add(string.Join(",", methods) + " " + pattern);
+            }
+        }
+
+        Assert.Equal(["GET /api/v1/probes/unmarked"], unmarked);
     }
 
     [Theory]

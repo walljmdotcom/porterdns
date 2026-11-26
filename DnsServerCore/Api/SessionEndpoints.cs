@@ -44,7 +44,7 @@ internal sealed class SessionEndpoints
     public static void Map(RouteGroupBuilder api, IApiHost host)
     {
         SessionEndpoints endpoints = new(host);
-        RouteGroupBuilder sessions = api.MapGroup("/sessions");
+        RouteGroupBuilder sessions = api.MapGroup("/sessions").AllowAnySignedInCaller();
 
         sessions.MapGet("", endpoints.List);
         sessions.MapDelete("/{id}", endpoints.SignOutAsync);

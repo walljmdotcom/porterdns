@@ -20,8 +20,10 @@ using DnsServerCore.Tests.Devices;
 using DnsServerCore.Tests.Dhcp;
 using DnsServerCore.Dns.Zones;
 using DnsServerCore.Tests.EndToEnd;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using TechnitiumLibrary.IO;
 using TechnitiumLibrary.Net;
 using TechnitiumLibrary.Security.OTP;
@@ -94,6 +96,16 @@ internal sealed class WebServiceHarness : IAsyncDisposable
             .GetField("_dnsServer", BindingFlags.NonPublic | BindingFlags.Instance)
             ?.GetValue(webService) as DnsServer
         ?? throw new InvalidOperationException("DnsWebService no longer has a _dnsServer field.");
+
+    /// <summary>Every endpoint the web service routes to, from its web application, which it keeps in a private field.
+    /// </summary>
+    public IReadOnlyList<Endpoint> Endpoints =>
+        (typeof(DnsWebService)
+            .GetField("_webService", BindingFlags.NonPublic | BindingFlags.Instance)
+            ?.GetValue(WebService) as WebApplication
+        ?? throw new InvalidOperationException("DnsWebService no longer has a _webService field."))
+        .Services.GetRequiredService<EndpointDataSource>()
+        .Endpoints;
 
     /// <summary>The web service's users, groups, grants, and sessions, which it keeps in a private field.</summary>
     public AuthManager AuthManager =>

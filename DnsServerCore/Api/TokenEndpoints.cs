@@ -59,7 +59,7 @@ internal sealed class TokenEndpoints
     public static void Map(RouteGroupBuilder api, IApiHost host)
     {
         TokenEndpoints endpoints = new(host);
-        RouteGroupBuilder tokens = api.MapGroup("/tokens");
+        RouteGroupBuilder tokens = api.MapGroup("/tokens").AllowAnySignedInCaller();
 
         tokens.MapGet("", endpoints.List);
         tokens.MapPost("", endpoints.CreateAsync).RequireWebSession();

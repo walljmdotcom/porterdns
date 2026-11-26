@@ -12,7 +12,7 @@ namespace DnsServerCore.Tests.Api;
 
 /// <summary>
 /// A running web service with probe endpoints in the /api/v1 group, behind the group's filters: one that throws,
-/// and a group in the settings section, which the Everyone group holds no flag on.
+/// one that names no permission, and a group in the settings section, which the Everyone group holds no flag on.
 /// </summary>
 public sealed class ProbedWebService : IAsyncLifetime
 {
@@ -40,6 +40,9 @@ public sealed class ProbedWebService : IAsyncLifetime
 
         probes.MapGet("/throws", static IResult () => throw new InvalidOperationException(SecretMessage))
             .AllowAnonymous();
+
+        // Says nothing about who may call it, so the route scan has one endpoint it must find.
+        probes.MapGet("/unmarked", static () => TypedResults.NoContent());
 
         RouteGroupBuilder settings = probes.MapGroup("/settings").RequireSection(PermissionSection.Settings);
         settings.MapGet("", static () => TypedResults.NoContent());
