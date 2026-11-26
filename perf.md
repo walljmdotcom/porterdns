@@ -1,0 +1,144 @@
+# Performance tracking
+
+Where PorterDNS spends time and memory, measured before and after each fix. The engine's earlier work (resolver pool, thread spin, cache limit, per-query allocations) is in [tools/perf/baseline.md](tools/perf/baseline.md), on different hardware, so don't compare its numbers with these.
+
+## Contents
+
+- [Bottlenecks](#bottlenecks)
+- [DNS query path](#dns-query-path)
+- [Query history API](#query-history-api)
+- [Thread pool starvation](#thread-pool-starvation)
+- [Core blocking](#core-blocking)
+- [Not measured yet](#not-measured-yet)
+- [How to repeat](#how-to-repeat)
+
+## Bottlenecks
+
+Ranked by what a user of a home server would notice. "Before" is e315f9d4; "After" is the `perf-history` branch. History API numbers are medians on the seeded month described under [Query history API](#query-history-api).
+
+| # | Subsystem | Function or query | Metric | Before | After | Delta |
+|---|---|---|---|---|---|---|
+| 1 | History API | `SelectTopDomains.sql` via `QueryHistory.TopDomainsAsync` (Overview, 30 d, top domains) | ms | 2,753 | 847 | −69% |
+| 2a | History API | `SelectQueryCounts.sql` via `QueryHistory.CountsAsync` (Queries page, every load), no filter | ms | 1,315 | 15.9 | −98.8% |
+| 2b | History API | same, result filter (counts leave it out) | ms | 1,329 | 15.7 | −98.8% |
+| 2c | History API | same, device | ms | 526 | 9.6 | −98.2% |
+| 2d | History API | same, domain | ms | 500 | 8.1 | −98.4% |
+| 2e | History API | same, last day | ms | 39.0 | 2.3 | −94% |
+| 3 | History API | `SelectTopBlockedDomains.sql` (Overview top blocked) 24 h / 7 d / 30 d / 1 y | ms | 23 / 155 / 679 / 715 | 16 / 79 / 307 / 309 | −30% / −49% / −55% / −57% |
+| 4 | History API | `SelectStatBuckets.sql` (Overview, 1 y chart) | ms | 668 | 624 | not changed |
+| 5 | History recording | `QueryHistory.FlushAsync` per row: generated `InsertQueryAsync`, plus `UpsertDomainDayAsync` after the rollup | bytes / µs per row, every row a new name | 5,617 / 14 | 8,300 / 23 | +48% / +62% (rollup's cost, before command reuse) |
+| 6 | History recording | `QueryHistory.AnswerJson` | bytes per query | 593 | | |
+| 7 | History recording | rest of `QueryHistory.Record` (address string, two `with` copies of the row) | bytes per query | 450 | | |
+| 8 | Core blocking | `BlockingManager` snapshot of a 1,000,000-domain list | MiB RSS | +208 | | |
+| 9 | History storage | `history.db` for 30 days at 150,000 queries a day | MB on disk | 969 | | |
+
+Fixes on `perf-history`:
+
+- 2: counts filtered by time and device alone sum the whole 15-minute buckets and count rows only in the part-buckets at the ends; device and domain counts have their own statements, so they use their indexes. Committed as 35b7fa0f.
+- 1 and 3: `domain_days`, a daily sum per UTC day and name written with the rows at flush; a top list reads whole days from it and rows for the part-days at either end. Without a device it reads the sums; with one it reads rows through the device index. Not committed: see the open issue below.
+
+Resolved on the branch, uncommitted: with database work on threads of its own, the full suite passed 1,946 of 1,946 in 53 s on 2026-11-26. Before that, with the rollup change, the full test run failed `RateLimitTests.OverTheLimit_WithNoTruncation_IsDropped` (and once `SecondaryZoneTests.NotifyForAZoneThatIsNotSecondary_IsRefused`): thread pool starvation, described under [Thread pool starvation](#thread-pool-starvation). The rollup adds a little more blocking SQLite work at the start of a run and tips a suite that was already at the edge; which part of it does that isn't pinned down.
+
+The first baseline, taken at 8f703649, had a seed bug: SQLite drew a new `random()` for each reference to a flattened subquery's column, so nearly every row had its own name and a reversed name that didn't match it. That inflated every name-grouping number, top domains most (3,135 ms). The table above uses the corrected seed.
+
+Why each is slow:
+
+1. Groups every query row in the range by name, then sorts: two temporary B-trees over 4.5 million rows (`EXPLAIN QUERY PLAN`). After the rollup it groups the day sums instead, still with a temporary B-tree, so its cost follows how many distinct names a day sees.
+2. Optional filters written as `($deviceId IS NULL OR device_id = $deviceId)` stop SQLite using `queries_device` or `queries_reversed_name`, so every filter scans the whole id range. With no filter it counts all 30 days on each Queries page load. The row list beside it uses one statement per filter and takes 2 to 5 ms.
+3. Same as 1, over the blocked rows.
+4. Sums 1.4 million 15-minute buckets (365 days × 96 × 40 devices) by start.
+5. A new `SqliteCommand` with 18 parameters, prepared again, for every row of every flush. This is 85% of what recording a query allocates.
+6. An `ArrayBufferWriter`, a `Utf8JsonWriter`, and the record text per answered query.
+7. `RemoteEP.Address.ToString()`, and `pending with { Row = pending.Row with { Id = ... } }` copying both records to set the id.
+8. About 218 bytes per domain. Load allocates about 280 MB and the heap peaks at 295 MB before settling at 195 MB.
+9. About 215 bytes per row with its three indexes. A backup that includes history passes the 1 GiB restore limit in a busy month.
+
+## DNS query path
+
+`DnsPerf run`, 30 s at 1,000 queries a second, 3 runs per case, history on (the default) and off. Bytes per query is the steepest 20 s of allocation during the load, from a GC probe in the server. Latency tails here move with whatever else the machine is doing; allocation doesn't.
+
+| Case | History | p50 ms | p99 ms (3 runs) | Server CPU | RSS MiB | Bytes per query |
+|---|---|---|---|---|---|---|
+| 90% cache hits | off | 0.13 | 1.64 / 0.76 / 0.91 | 17.5% | 167 | 3,958 |
+| 90% cache hits | on | 0.13 | 0.99 / 0.72 / 5.64 | 19.1% | 163 | 10,587 |
+| 90% misses | off | 0.39 | 3.29 / 3.75 / 4.87 | 31.8% | 188 | 14,115 |
+| 90% misses | on | 0.38 | 10.58 / 3.02 / 3.93 | 33.7% | 180 | 20,940 |
+
+Recording adds about 6.6 KB per query (+167% on cache hits) and no measurable CPU or median latency. Under CPU contention from other processes, history-on runs showed p99 of 16 to 34 ms at every rate, but quiet runs don't separate on and off, so treat the extra allocation as GC pressure rather than a proven latency cost. At 10,000 cache hits a second the server used 108% of one core with p50 0.25 ms; throughput isn't a concern at home rates.
+
+## Query history API
+
+A config folder seeded with 4.5 million query rows over 30 days (40 devices, names drawn from 100,000 with a skewed spread across 2,000 domains, 13% blocked) and a year of 15-minute buckets. That gives about 60,000 distinct names a day, so `domain_days` holds 1.82 million rows, 40% of the query rows; a home asking for 5,000 to 30,000 names a day gets a much smaller rollup and faster top lists. The seeded buckets hold fixed counts that don't match the seeded rows, so bucket-based counts return different numbers than rows here; the timing is what's measured, and `Counts_ByTimeAndDevice_MatchTheListedRows` covers correctness. Each call was made 6 times; the median is of the last 5. Startup on this folder took 0.65 s.
+
+| Call | Before median ms | After median ms | Delta |
+|---|---|---|---|
+| Queries page, first page of rows | 2.2 | 2.1 | |
+| Queries page, counts, no filter | 1,315 | 15.9 | −98.8% |
+| Queries, blocked rows / counts | 2.3 / 1,329 | 1.9 / 15.7 | counts −98.8% |
+| Queries, rare rcode rows | 7.1 | 7.9 | |
+| Queries, domain rows / counts | 12.9 / 500 | 11.3 / 8.1 | counts −98.4% |
+| Queries, device rows / counts | 1.9 / 526 | 2.4 / 9.6 | counts −98.2% |
+| Queries, last day rows / counts | 1.6 / 39.0 | 2.1 / 2.3 | counts −94% |
+| Domain seen today | 13.0 | 13.2 | |
+| Overview 24 h: chart / top blocked / top devices | 5.2 / 23.1 / 2.6 | 6.0 / 16.1 / 2.9 | top blocked −30% |
+| Overview 7 d: chart / top blocked | 26.1 / 154.6 | 28.4 / 78.9 | top blocked −49% |
+| Overview 30 d: chart / top blocked / top domains / top devices | 104 / 679 / 2,753 / 56 | 106 / 307 / 847 / 56 | −55% / −69% |
+| Overview 1 y: chart / top blocked | 668 / 715 | 624 / 309 | top blocked −57% |
+| Export, last day (15 MB) | 686 | 679 | |
+
+## Thread pool starvation
+
+DNS answers run on the shared thread pool, and every SQLite call blocks a pool thread for its whole run: `Microsoft.Data.Sqlite`'s async methods work synchronously. When slow history requests hold every pool thread, DNS answers queue behind them until the pool grows, which it does slowly. Upstream avoided this with dedicated DNS threads (two `IndependentTaskScheduler`s, one thread per core) and a raised pool minimum, both removed in e68af6e8 to cut CPU.
+
+`starve.sh`: the seeded month, DNS at 200 queries a second (90% hits) for 30 s alone and then for 30 s while 8 `curl` loops hit no-filter counts, HTTPS-type counts, 30-day top domains, and the 1-year chart. `DOTNET_PROCESSOR_COUNT` sizes the pool as for that many cores; it doesn't pin the process.
+
+| Build | Cores | Pool minimum | DNS alone p50 / p99 ms | With API loops: timed out | p50 / p90 / p99 ms |
+|---|---|---|---|---|---|
+| e315f9d4 | 4 | default (4) | 0.18 / 1.49 | 868 of 5,999 (14.5%) | 88 / 1,062 / 1,870 |
+| e315f9d4 | 4 | 64 | 0.20 / 1.39 | 0 | 0.12 / 0.42 / 2.59 |
+| e315f9d4 | 14 | default (14) | 0.14 / 1.16 | 0 | 0.12 / 0.41 / 2.55 |
+| `perf-history` | 4 | default (4) | 0.14 / 0.90 | 0 | 106 / 405 / 622 |
+| `perf-history`, the four `QueryHistory` reads on 2 threads of their own | 4 | default (4) | 0.14 / 1.16 | 0 | 0.10 / 0.31 / 0.52 |
+| `perf-history`, every database call on 2 threads per database | 4 | default (4) | 0.14 / 1.29 | 0 | 0.11 / 0.32 / 0.53 |
+
+Faster queries don't fix it: on the branch each loop just comes round more often, so 4 or more pool threads stay blocked. Running the database work on threads of its own does: `Data/DatabaseThreads.cs` is a `TaskScheduler` with two dedicated threads per database, and `Database.RunAsync` runs a unit of work (open, commands, commit) there. The second-to-last row converted only the four `QueryHistory` methods those loops call; the last converts every connection `DnsServerCore` opens, migrations included, and measures the same (taken 2026-11-26 with load averages 3.96 / 5.70 / 6.87 at the start). Against the default-pool row at e315f9d4, DNS under the API loops goes from 14.5% timed out and p99 1,870 ms to none timed out and p99 0.53 ms. The cost moves to the API: heavy history requests queue behind each other, so each loop completed 17 to 38 calls in 30 s instead of up to 464. The same mechanism failed `RateLimitTests` and `SecondaryZoneTests` in full test runs on the branch: their loopback servers waited 10 s behind 109 queued work items with all 14 pool threads busy, and the full run passes with `DOTNET_ThreadPool_ForceMinWorkerThreads=64`.
+
+## Core blocking
+
+`DnsPerf run --block-list`, 30 s at 1,000 queries a second, 90% misses, history on.
+
+| List | Idle RSS MiB | p50 ms | p99 ms | Server CPU |
+|---|---|---|---|---|
+| none | 128 | 0.41 | 3.49 | 33.1% |
+| 1,000,000 domains | 337 | 0.39 | 3.66 | 33.9% |
+
+Lookups don't register. Memory does.
+
+## Not measured yet
+
+- A block list refresh under load: the new snapshot is built while the old one serves, so the peak should be about twice the list's share.
+- The old `StatsManager`, which still counts every query beside `QueryHistory`. Its share of the 3,958 bytes a cache hit allocates with history off isn't split out.
+- Zone edits on a large zone, which rewrite the whole zone in `porter.db` on save.
+
+## How to repeat
+
+Machine: Apple M3 Max, 14 cores, 96 GB, macOS, .NET 10. A small home server will be several times slower on every number above. Runs were taken on 2026-11-25 from a detached worktree at 8f703649, with another session's builds running on the same machine.
+
+Build from the real path, not through the `/tmp` symlink: building as `/tmp/...` on macOS dropped `DnsServerCore`'s project references from the restore, which left the SQLite provider out of the server's output and the library out of `DnsPerf`'s.
+
+These runs needed `DnsPerf` to work off Linux (RSS and threads through `Process`, machine CPU from `ps`), `run --no-history`, and `config --folder`, which writes a loopback-only config folder and keeps it; [tools/perf/README.md](tools/perf/README.md) covers each.
+
+```sh
+T=tools/perf/DnsPerf/bin/Release/net10.0/DnsPerf.dll
+dotnet $T run --qps 1000 --hit-ratio 0.9 --duration 30 --idle 5 [--no-history]
+dotnet $T run --qps 1000 --hit-ratio 0.1 --duration 30 --idle 5 [--no-history]
+dotnet $T run --qps 1000 --hit-ratio 0.1 --duration 30 --idle 5 --block-list 1000000
+```
+
+The history API and starvation numbers come from `tools/perf/hist-bench.sh` and `tools/perf/starve.sh`, which seed a folder written by `DnsPerf config` with `tools/perf/seed.sql` and time it with `curl`; the README there says how.
+
+```sh
+tools/perf/hist-bench.sh after /tmp/perf-results
+tools/perf/starve.sh after /tmp/perf-results 4
+tools/perf/starve.sh before /tmp/perf-results 4 ../porterdns-before   # another worktree's build, this one's tools
+```
