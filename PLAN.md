@@ -4,7 +4,7 @@ What PorterDNS changes from upstream Technitium, and in what order. This is a wo
 
 The goal is a pared-down server for one home network, with an HTTP API and web UI built for how it's used. Only upstream security fixes get ported, so changes here can restructure or rewrite upstream code wherever that serves the goal.
 
-Remaining: the rest of analyzers (phase 10), then the production cutover (phase 11).
+Remaining: the production cutover (phase 11).
 
 ## Contents
 
@@ -39,6 +39,7 @@ Settled by Boss.
 - **The Prometheus metrics endpoint is `/api/v1/metrics`**, with upstream's metric names and format. Production runs Technitium, which has no `/api/v1/metrics`, so the scrape path moves in the cutover.
 - **Upstream's automatic PTR option stays.** Adding or changing an A or AAAA record with `ptr: true` writes its PTR record, making the reverse zone when none covers the address. [docs/api.md](docs/api.md#zones) has the permission rule.
 - **The API's other settled decisions** (rule precedence, the query log's domain filter, undo, HTTPS-only sign-in, and device vendor) are in [docs/api.md](docs/api.md#settled-decisions).
+- **The analyzers run only in the analysis build** (`-p:Analyze=true`), which makes every warning an error, since they take a clean Release build from about 11 s to about 47 s. They cover every project outside `TechnitiumLibrary/`, with the code style rules `.editorconfig` turns on by name. Most style rules stay off because they would restyle upstream's code for no gain. Roslynator isn't used.
 - **Nothing ships until every phase is done.** So no phase spends effort keeping an in-between state working for a user.
 - **The work runs from this plan and short design docs** in `docs/`, one phase at a time, without the SDEV workflow.
 
@@ -56,5 +57,4 @@ Settled by Boss.
    - AutoPtrApp and DnsRebindingProtectionApp move into the core with their own settings. AutoPtr makes up PTR answers from the address, turned on by an APP record in a reverse zone, so zone files holding those APP records (production's may) must still load and answer the same. Rebinding protection drops answers that point into private networks for names outside the private domains.
    - Built: `/settings/forwarders` with a protocol per forwarder, the resolve-from-root switch, and the proxy; a health check of each listed forwarder every minute, with a notice when one goes down or comes back; presets; forwarding rules by domain and client network (`DnsServerCore/Forwarding/`); rebinding protection (`DnsServerCore/Rebinding/`); and Auto PTR's answers (`DnsServerCore/Dns/AutoPtrAnswers.cs`). Each of the first two takes the app's config once. The Settings page has Forwarders, Forwarding rules, and Rebinding protection sections. Settled by Boss: the app's proxy per forwarder isn't carried over, and a rule that is turned off no longer shadows wider rules, where a turned-off group in the app did. Conditional forwarding is now covered by `ForwarderAndStubZoneTests`, `ForwardingRulesTests`, and `ResolutionTests`; resolution from the root servers stays untested (below).
    - Coverage gap: resolution from the root servers. The root hints come from `named.root` beside the library and are always queried on port 53, so a fake root can't be set up without a production change.
-10. **Analyzers.** On for every project outside `TechnitiumLibrary/` (`Directory.Build.props`), with church-publishing-system's suppressions, a banned-API list (`BannedSymbols.txt`), and the product projects and DnsPerf at zero warnings. Left: clear `DnsServerCore.Tests`' warnings (about 99), make warnings errors in Release, and measure Roslynator and an `.editorconfig` before adopting either. First measure what the analyzers add to a `--no-incremental` Release build against `-p:RunAnalyzers=false`, on a quiet machine, and decide whether they run in every build or only in a separate analysis build.
 11. **Production cutover.** PorterDNS replaces the Technitium container on core.home, as [docs/cutover.md](docs/cutover.md) plans: what production runs, the decisions Boss needs to make first (production's two local block list files, the deploy script that calls the old API's SSO endpoint, whether a metrics scrape exists, and where the image is built), the steps, and the rollback. Production is managed from the `core-services` repo, and every change there needs Boss's approval.
