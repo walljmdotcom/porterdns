@@ -39,8 +39,8 @@ internal sealed class DhcpEndpoints
     public static void Map(RouteGroupBuilder api, IApiHost host)
     {
         DhcpEndpoints endpoints = new(host);
-        RouteGroupBuilder dhcp = api.MapGroup("/dhcp").RequireSection(PermissionSection.DhcpServer);
-        dhcp.AddEndpointFilter(SaveChangesFilter.ForDhcp(host));
+        RouteGroupBuilder dhcp = api.MapGroup("/dhcp").RequireSection(PermissionSection.DhcpServer)
+            .SavesDhcpChanges(host);
 
         dhcp.MapGet("/scopes", endpoints.ListScopes);
         dhcp.MapPost("/scopes", endpoints.CreateScopeAsync);

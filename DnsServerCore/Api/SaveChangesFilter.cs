@@ -1,7 +1,9 @@
 #nullable enable
 
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 namespace DnsServerCore.Api;
 
@@ -15,17 +17,11 @@ internal sealed class SaveChangesFilter : IEndpointFilter
     private readonly IApiHost _host;
     private readonly bool _scopes;
 
-    private SaveChangesFilter(IApiHost host, bool scopes)
+    public SaveChangesFilter(IApiHost host, bool scopes)
     {
         _host = host;
         _scopes = scopes;
     }
-
-    /// <summary>The filter for the zones group, which saves zones.</summary>
-    public static SaveChangesFilter ForZones(IApiHost host) => new(host, scopes: false);
-
-    /// <summary>The filter for the DHCP group, which saves scopes, and zones for the DNS records of leases.</summary>
-    public static SaveChangesFilter ForDhcp(IApiHost host) => new(host, scopes: true);
 
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
@@ -44,5 +40,25 @@ internal sealed class SaveChangesFilter : IEndpointFilter
 
             await _host.DnsServer.AuthZoneManager.SavePendingZonesAsync();
         }
+    }
+}
+
+/// <summary>Marks an endpoint whose group runs <see cref="SaveChangesFilter"/>, which a test checks for.</summary>
+internal sealed record SavesChanges;
+
+internal static class SaveChangesExtensions
+{
+    /// <summary>Saves the zones a request under the group changed before it answers.</summary>
+    public static RouteGroupBuilder SavesZoneChanges(this RouteGroupBuilder group, IApiHost host) =>
+        Add(group, new SaveChangesFilter(host, scopes: false));
+
+    /// <summary>Saves the scopes, and the zones that hold their leases' records, before a request answers.</summary>
+    public static RouteGroupBuilder SavesDhcpChanges(this RouteGroupBuilder group, IApiHost host) =>
+        Add(group, new SaveChangesFilter(host, scopes: true));
+
+    private static RouteGroupBuilder Add(RouteGroupBuilder group, SaveChangesFilter filter)
+    {
+        group.AddEndpointFilter(filter);
+        return group.WithMetadata(new SavesChanges());
     }
 }

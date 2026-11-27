@@ -100,8 +100,8 @@ internal sealed class ZoneEndpoints
     public static void Map(RouteGroupBuilder api, IApiHost host)
     {
         ZoneEndpoints endpoints = new(host);
-        RouteGroupBuilder zones = api.MapGroup("/zones").RequireSection(PermissionSection.Zones);
-        zones.AddEndpointFilter(SaveChangesFilter.ForZones(host));
+        RouteGroupBuilder zones = api.MapGroup("/zones").RequireSection(PermissionSection.Zones)
+            .SavesZoneChanges(host);
 
         zones.MapGet("", endpoints.List);
         zones.MapPost("", endpoints.CreateAsync);
