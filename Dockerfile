@@ -41,6 +41,6 @@ EXPOSE \
 # https://specs.opencontainers.org/image-spec/annotations/
 # https://github.com/opencontainers/image-spec/blob/main/annotations.md
 LABEL org.opencontainers.image.title="PorterDNS"
-LABEL org.opencontainers.image.version=0.1.0
+LABEL org.opencontainers.image.version=0.1.1
 LABEL org.opencontainers.image.source="https://github.com/walljmdotcom/porterdns"
 LABEL org.opencontainers.image.url="https://github.com/walljmdotcom/porterdns"
