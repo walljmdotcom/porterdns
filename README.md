@@ -27,7 +27,7 @@ Work in progress, and not in production yet. [PLAN.md](PLAN.md) has the decision
 
 Built so far: the `/api/v1` API for sign-in, users and permissions, tokens, metrics, zones and records, DNSSEC, DHCP, devices, blocking, the query log, statistics, lookup, and settings, and the web UI's Overview, Queries, Users, System, Look up, Settings, Zones, Clients, DHCP, and Blocking pages. Blocking's lists, groups, and rules are imported once from upstream's files, and every query is kept in `history.db` with what blocked it. Forwarders each have their own protocol and a health check.
 
-Still open: the gaps PLAN.md lists. Replacing production's Technitium isn't planned; [docs/cutover.md](docs/cutover.md) keeps the notes.
+Still open: the gaps PLAN.md lists.
 
 ## Build and run
 

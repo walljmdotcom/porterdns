@@ -43,7 +43,7 @@ Settled by Boss.
 - **Upstream's automatic PTR option stays.** Adding or changing an A or AAAA record with `ptr: true` writes its PTR record, making the reverse zone when none covers the address. [docs/api.md](docs/api.md#zones) has the permission rule.
 - **The API's other settled decisions** (rule precedence, the query log's domain filter, undo, HTTPS-only sign-in, and device vendor) are in [docs/api.md](docs/api.md#settled-decisions).
 - **The analyzers run only in the analysis build** (`-p:Analyze=true`), which makes every warning an error, since they take a clean Release build from about 11 s to about 47 s. They cover every project outside `TechnitiumLibrary/`, with the code style rules `.editorconfig` turns on by name. Most style rules stay off because they would restyle upstream's code for no gain. Roslynator isn't used.
-- **Replacing the Technitium container on core.home isn't part of this plan.** [docs/cutover.md](docs/cutover.md) keeps the notes on what production runs and what a cutover would need.
+- **Production's deployment isn't part of this plan.** It is managed outside this repo.
 - **The work runs from this plan and short design docs** in `docs/`, without the SDEV workflow. Performance work is tracked in [perf.md](perf.md).
 
 ## Open
