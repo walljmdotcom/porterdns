@@ -1,14 +1,15 @@
 # PorterDNS
 
-PorterDNS is a personal hard fork of [Technitium DNS Server](https://github.com/TechnitiumSoftware/DnsServer), cut down and reshaped for one home network. It isn't released, packaged, or supported. If you want a DNS server to run yourself, use Technitium.
+PorterDNS is a personal hard fork of [Technitium DNS Server](https://github.com/TechnitiumSoftware/DnsServer), cut down and reshaped for one home network. 
 
 ## Contents
 
-- [What's different from upstream](#whats-different-from-upstream)
-- [Status](#status)
-- [Build and run](#build-and-run)
-- [Docs](#docs)
-- [License](#license)
+- [PorterDNS](#porterdns)
+  - [Contents](#contents)
+  - [What's different from upstream](#whats-different-from-upstream)
+  - [Build and run](#build-and-run)
+  - [Docs](#docs)
+  - [License](#license)
 
 ## What's different from upstream
 
@@ -20,14 +21,6 @@ PorterDNS is a personal hard fork of [Technitium DNS Server](https://github.com/
 - A new HTTP API under `/api/v1` and a new web UI at `/`. The web UI is plain ES modules and hand-written CSS, with no build step and no packages.
 - The DNS protocol library is vendored under `TechnitiumLibrary/` and kept close to upstream, so one solution builds everything.
 - Namespaces, project names, and assembly names are still upstream's. "PorterDNS" is the repo and the branding.
-
-## Status
-
-Work in progress, and not in production yet. [PLAN.md](PLAN.md) has the decisions and what's still open.
-
-Built so far: the `/api/v1` API for sign-in, users and permissions, tokens, metrics, zones and records, DNSSEC, DHCP, devices, blocking, the query log, statistics, lookup, and settings, and the web UI's Overview, Queries, Users, System, Look up, Settings, Zones, Clients, DHCP, and Blocking pages. Blocking's lists, groups, and rules are imported once from upstream's files, and every query is kept in `history.db` with what blocked it. Forwarders each have their own protocol and a health check.
-
-Still open: the gaps PLAN.md lists.
 
 ## Build and run
 
@@ -43,7 +36,6 @@ Run the published `DnsServerApp` and open `http://localhost:5380/`. The `DNS_SER
 
 ## Docs
 
-- [PLAN.md](PLAN.md): what the fork keeps, the settled decisions, and what's still open.
 - [docs/api.md](docs/api.md): the design of the API and web UI.
 - [build.md](build.md): building, testing, publishing, and the Docker image.
 - [UPSTREAM.md](UPSTREAM.md): how upstream security fixes are found and ported, and what is skipped.
