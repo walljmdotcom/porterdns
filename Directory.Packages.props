@@ -18,9 +18,9 @@
 
 	<!-- Database -->
 	<ItemGroup>
-		<PackageVersion Include="JMW.Database.Sqlite.Abstractions" Version="0.2.0" />
-		<PackageVersion Include="JMW.Database.Sqlite.Generators" Version="0.2.0" />
-		<PackageVersion Include="JMW.Migrations.Sqlite" Version="0.2.0" />
+		<PackageVersion Include="JMW.Database.Sqlite.Abstractions" Version="0.3.0" />
+		<PackageVersion Include="JMW.Database.Sqlite.Generators" Version="0.3.0" />
+		<PackageVersion Include="JMW.Migrations.Sqlite" Version="0.3.0" />
 	</ItemGroup>
 
 	<!-- Analyzers -->
