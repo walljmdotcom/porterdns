@@ -19,6 +19,8 @@ PorterDNS is a hard fork of two GPL-3.0 repos. Nothing is merged from either. On
 
 "Checked through" is the last upstream point whose changes have been reviewed for security fixes, with every fix that applies already ported. Move it forward once a release has been reviewed, in the same commit as the last fix, or alone if none applied. Move `UpstreamCheckedThrough` in `DnsServerCore/DnsServerCore.csproj` with it, since `GET /api/v1/system` reports that value and the web UI's System page shows it.
 
+Some library fixes were ported from upstream's develop branch before a release carried them: `11faf30d`, `41ce10e7` with `b11b203f`, and `4145b5e2` with `991fe41a` (see the local changes below). The next review finds them already applied.
+
 The tag `fork-point` marks `c11fec68`, the last upstream DnsServer commit before PorterDNS diverged. It never moves: `git diff fork-point main` shows everything PorterDNS has changed, and `git log fork-point..upstream/master` lists every upstream commit since the fork.
 
 ## Finding security fixes
@@ -93,4 +95,5 @@ List each change PorterDNS makes inside `TechnitiumLibrary/` here, with the file
 - `TechnitiumLibrary.Net/Dns/DnsDatagram.cs` has a `SetMetadata(DnsDatagramMetadata)` overload, so a cache hit and each client waiting on a shared resolution reuse one metadata object rather than allocating a copy. The query log reads the answer's source from it.
 - `TechnitiumLibrary.Net/Dns/DnsClient.cs`, in `ResolveQueryAsync`, gives a response joined across a CNAME chain the first response's name server instead of none, so a forwarded answer reached through a CNAME still names its forwarder in the query log.
 - `TechnitiumLibrary.Net/Dns/ClientConnection/HttpsClientConnection.cs`, in `QueryAsync`, sends a query once more when it fails with `HttpRequestError.ResponseEnded`. DoH servers such as Quad9 close idle and old connections, and a query that went out on one as it closed failed outright, which marked the forwarder down for a minute. `DohReconnectTests` covers it.
+- `TechnitiumLibrary.Net/Dns/ResourceRecords/DnsResourceRecordData.cs` takes upstream develop's RDATA length check (`4145b5e2`, with `991fe41a`'s `DnsClientException`) but leaves an RDATA of RDLENGTH zero unparsed, as before. Upstream parses it anyway, which turns the RDLENGTH-zero typed records dynamic update sends into FORMERR. `RecordWireTests` and `DynamicUpdateTests` cover it.
 - `TechnitiumLibrary.Security.OTP/AuthenticatorKeyUri.cs` has no `GetQRCodePngImage`, and `TechnitiumLibrary.Security.OTP.csproj` has no QRCoder reference. The web UI shows the setup secret as text, so nothing drew a QR code and the package was carried for nothing.

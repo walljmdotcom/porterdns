@@ -42,12 +42,22 @@ namespace TechnitiumLibrary.Net.Dns.ResourceRecords
         {
             //read RDLENGTH
             _rdLength = DnsDatagram.ReadUInt16NetworkOrder(s);
+            _emptyRData = (_rdLength == 0);
 
-            //read RDATA
-            if (_rdLength > 0)
-                ReadRecordData(s);
-            else
-                _emptyRData = true;
+            //an empty RDATA is left unparsed, since dynamic update sends RDLENGTH zero for typed records to delete an
+            //RRset or test that one exists
+            if (_emptyRData)
+                return;
+
+            //the type parsers advance by structure, not by RDLENGTH, so a length that disagrees with the structure
+            //would leave bytes unread or read into the next record
+            long rdataStart = s.Position;
+
+            ReadRecordData(s);
+
+            long consumed = s.Position - rdataStart;
+            if (consumed != _rdLength)
+                throw new DnsClientException("Invalid resource record: RDATA length " + consumed + " does not match RDLENGTH " + _rdLength + ".");
         }
 
         #endregion
