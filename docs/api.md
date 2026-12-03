@@ -34,7 +34,7 @@ Boss settled these. The rest of the doc follows them.
 3. **Query log domain filter.** A filter matches the name and its subdomains through an index, with no substring matching.
 4. **Undo.** The web UI undoes by sending the inverse call. Zone delete and lease release get a confirm step instead, and so do the destructive actions listed under [Undo](#undo).
 5. **Session cookie.** Always `Secure`, so the web UI must be served over HTTPS (Porter's TLS or a reverse proxy), `localhost` excepted.
-6. **Metrics.** They move to `/api/v1/metrics` with the same names and format. Boss changes the scrape path in core-services when PorterDNS replaces production, since production runs Technitium until then.
+6. **Metrics.** They move to `/api/v1/metrics` with upstream's names and format.
 7. **Device vendor.** Porter bundles the IEEE registries, and a randomized MAC shows as a private address.
 
 ## Conventions
@@ -279,9 +279,9 @@ Section: `logs`, except `/system`, which any caller may read, from a session or 
 |---|---|---|---|---|
 | GET | `/metrics` | Prometheus text, `text/plain; version=0.0.4`, with the metric names, format, and meaning of upstream's `/api/dashboard/metrics/text`. `dashboard: view`, from a token or a session. It sends `Cache-Control: no-store` like the rest of v1. | 4 | today |
 
-Grafana scrapes production's Technitium at `GET /api/dashboard/metrics/text` with a bearer token whose user has Dashboard: View. Upstream's code there emits two gauges, `uptime_seconds` and `start_time` (epoch milliseconds), and lifetime counters `queries_total`, `no_error_total`, `server_failure_total`, `nx_domain_total`, `refused_total`, `authoritative_total`, `recursive_total`, `cached_total`, `blocked_total`, `dropped_total`, and `clients_total`, and `/api/v1/metrics` writes the same. Upstream's API docs show older names (`total_queries` and so on) and a `guage` typo; the code is what Grafana sees, so Porter copies the code. New metrics may be added, but none of these is renamed. Upstream's `GET /api/dashboard/metrics/json` has no successor; the web UI uses `/stats`.
+Upstream serves its metrics at `GET /api/dashboard/metrics/text` to a bearer token whose user has Dashboard: View. Its code there emits two gauges, `uptime_seconds` and `start_time` (epoch milliseconds), and lifetime counters `queries_total`, `no_error_total`, `server_failure_total`, `nx_domain_total`, `refused_total`, `authoritative_total`, `recursive_total`, `cached_total`, `blocked_total`, `dropped_total`, and `clients_total`, and `/api/v1/metrics` writes the same. Upstream's API docs show older names (`total_queries` and so on) and a `guage` typo; the code is what a scraper sees, so Porter copies the code. New metrics may be added, but none of these is renamed. Upstream's `GET /api/dashboard/metrics/json` has no successor; the web UI uses `/stats`.
 
-Porter has no `/api/dashboard/metrics/text`, so Boss moves the scrape in core-services to `/api/v1/metrics`, with a `pt_` token holding `dashboard: view`, when PorterDNS replaces production's Technitium. Check Grafana's queries against the names above at the same time, since upstream's docs list the older ones.
+Porter has no `/api/dashboard/metrics/text`. Nothing scrapes production's metrics today; a scrape added in core-services uses `/api/v1/metrics` with a `pt_` token holding `dashboard: view`, and its queries use the names above rather than the older ones in upstream's docs.
 
 ### Devices
 
