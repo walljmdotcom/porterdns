@@ -511,6 +511,59 @@ public sealed class QueryApiTests
     }
 
     /// <summary>
+    /// A name answered locally, and the zone the list should give it: a name no domain name check would pass gets
+    /// none, even under a zone this server holds.
+    /// </summary>
+    public static TheoryData<string, string?> LocalNames =>
+        new()
+        {
+            { "<img src=x>\"a,b\".test", null },
+            { "a..b.test", null },
+            { new string('a', 64) + ".hist.test", null },
+            { string.Join('.', Enumerable.Repeat(new string('b', 60), 5)) + ".hist.test", null },
+            { "bad name.hist.test", null },
+            { "www.hist.test", "hist.test" },
+            { "hist.test", "hist.test" },
+            { "www.other.test", null },
+        };
+
+    /// <summary>
+    /// A locally answered query whose name isn't a valid domain name lists, exports, and groups like any other, with
+    /// no zone, rather than failing every page it falls on.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(LocalNames))]
+    public async Task ALocalQuery_ListsExportsAndGroups_WithItsZoneOnlyWhenTheNameIsValid(string name, string? zone)
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        string admin = await web.AdminSessionAsync();
+        web.DnsServer.AuthZoneManager.CreatePrimaryZone("hist.test", false);
+        DateTime at = DateTime.UtcNow.AddMinutes(-1);
+        History(web).Record(
+            QueryHistoryTests.Query(
+                at,
+                "192.0.2.1",
+                name,
+                DnsServerResponseType.Authoritative,
+                DnsResponseCode.FormatError,
+                validateName: false
+            )
+        );
+        Record(History(web), at.AddSeconds(1), "192.0.2.1", "after.test", DnsServerResponseType.Recursive);
+
+        JsonElement items = await ListAsync(web, "queries");
+        Assert.Equal(["after.test", name.ToLowerInvariant()], Names(items));
+        JsonElement local = items[1];
+        Assert.Equal("local", local.GetProperty("result").GetString());
+        Assert.Equal(zone, local.GetProperty("zone").GetString());
+
+        string csv = await TextAsync(web, "queries/export", admin);
+        Assert.Equal(3, csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length);
+
+        Assert.Contains(name.ToLowerInvariant(), Names(await ListAsync(web, "queries/domains")));
+    }
+
+    /// <summary>
     /// /queries/domains lists each name the filtered queries asked for once, with its counts and newest block, pages
     /// by cursor, and exports the same rows as CSV, where a hostile name can't become a formula or break a row.
     /// </summary>

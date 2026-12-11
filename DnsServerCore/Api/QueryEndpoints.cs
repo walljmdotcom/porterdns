@@ -148,9 +148,16 @@ internal sealed class QueryDescriber
             Answer(row.Answer),
             Blocked((BlockedBy?)row.BlockedSource, row.BlockedListId, row.BlockedRuleId, row.BlockedRule),
             QueryViaResponse.Of(row.Via),
-            result == QueryResult.Local ? _host.DnsServer.AuthZoneManager.FindAuthZoneInfo(row.Name)?.Name : null
+            result == QueryResult.Local ? Zone(row.Name) : null
         );
     }
+
+    /// <summary>
+    /// The zone holding a name, or null. A logged name is whatever the client sent, and the zone lookup throws on one
+    /// that isn't a valid domain name, which no zone can hold anyway.
+    /// </summary>
+    private string? Zone(string name) =>
+        DnsClient.IsDomainNameValid(name) ? _host.DnsServer.AuthZoneManager.FindAuthZoneInfo(name)?.Name : null;
 
     public QueryDomainResponse Describe(QueryDomainRow row) =>
         new(
