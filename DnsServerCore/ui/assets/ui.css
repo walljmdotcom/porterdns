@@ -1629,6 +1629,16 @@ a.gate-state { text-decoration: none; color: inherit; }
 
 .query-log .col-type { width: 74px; }
 
+.query-log .col-num { width: 84px; text-align: right; font-variant-numeric: tabular-nums; }
+
+.query-log .log-head .keys-slot { display: contents; }
+
+.query-log.by-name .table th:first-child { width: 34%; }
+
+.query-log .mix { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
+
+.query-log .blocked-by { color: var(--muted); font-size: 12.5px; }
+
 .query-log .time { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 
 .query-log .result { display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; }
@@ -1760,7 +1770,7 @@ a.gate-state { text-decoration: none; color: inherit; }
 
 @media (max-width: 900px) {
     .why-body { grid-template-columns: 1fr; }
-    .query-log .col-type, .query-log .col-time { display: none; }
+    .query-log .col-type, .query-log .col-time, .query-log .col-devices { display: none; }
     .query-log .log-head .keys { display: none; }
 }
 

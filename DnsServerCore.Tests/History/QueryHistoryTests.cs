@@ -917,6 +917,320 @@ public sealed class QueryHistoryTests
         Assert.Null(row.Via);
     }
 
+    /// <summary>
+    /// Grouping by name reads the same rows the list does under every kind of filter and pairs of them: each name's
+    /// count, devices, first and last time, and counts by result must be what grouping the listed rows gives, its
+    /// counts by result must add up to its count, and what blocked it must be what blocked its newest blocked row.
+    /// </summary>
+    [Theory]
+    [InlineData("everything")]
+    [InlineData("device")]
+    [InlineData("domain")]
+    [InlineData("result")]
+    [InlineData("type")]
+    [InlineData("rcode")]
+    [InlineData("protocol")]
+    [InlineData("time")]
+    [InlineData("domain and device")]
+    [InlineData("domain and result")]
+    [InlineData("domain and time")]
+    [InlineData("device and result")]
+    [InlineData("device and type")]
+    public async Task Domains_GroupTheRowsEachFilterLists(string filterName)
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        RecordMixedQueries(rig);
+
+        QueryFilter filter = filterName switch
+        {
+            "everything" => Everything,
+            "device" => Everything with { DeviceId = DeviceA },
+            "domain" => Everything with { Domain = "example.com" },
+            "result" => Everything with { Result = QueryResult.Blocked },
+            "type" => Everything with { Type = (int)DnsResourceRecordType.AAAA },
+            "rcode" => Everything with { Rcode = (int)DnsResponseCode.ServerFailure },
+            "protocol" => Everything with { Protocol = (int)DnsTransportProtocol.Tcp },
+            "time" => Everything with { From = Noon.AddMinutes(2), To = Noon.AddMinutes(19) },
+            "domain and device" => Everything with { Domain = "example.com", DeviceId = DeviceB },
+            "domain and result" => Everything with { Domain = "ad.example.com", Result = QueryResult.Blocked },
+            "domain and time" => Everything with { Domain = "example.com", From = Noon.AddMinutes(4) },
+            "device and result" => Everything with { DeviceId = DeviceA, Result = QueryResult.Cached },
+            "device and type" => Everything with { DeviceId = DeviceB, Type = (int)DnsResourceRecordType.AAAA },
+            _ => throw new ArgumentOutOfRangeException(nameof(filterName)),
+        };
+
+        List<string> expected = Grouped((await rig.History.PageAsync(filter, null, 1000, ct)).Items);
+        QueryDomainPage page = await rig.History.DomainsAsync(filter, null, 1000, ct);
+
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected, page.Items.Select(DescribeDomain));
+        Assert.Null(page.Next);
+        Assert.All(
+            page.Items,
+            static row => Assert.Equal(
+                row.Queries,
+                row.Local + row.Resolved + row.Cached + row.Blocked + row.Dropped
+            )
+        );
+    }
+
+    /// <summary>
+    /// Pages of names, read by cursor at any page size, give every name once in order of count and then name, across
+    /// runs of names with the same count. Queries recorded after the first page don't change the later ones, so no
+    /// name moves between pages, shows twice, or is skipped.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(100)]
+    public async Task Domains_PageByCursorAcrossTies(int limit)
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string[] asked = ["g.test", "c.test", "a.test", "e.test", "b.test", "a.test", "d.test", "c.test", "f.test",
+            "b.test", "a.test", "d.test"];
+        for (int i = 0; i < asked.Length; i++)
+            rig.Record(Query(Noon.AddSeconds(i), ClientA, asked[i], DnsServerResponseType.Recursive));
+
+        List<string> names = [];
+        QueryDomainCursor? after = null;
+        int pages = 0;
+        do
+        {
+            QueryDomainPage page = await rig.History.DomainsAsync(Everything, after, limit, ct);
+            Assert.InRange(page.Items.Count, 1, limit);
+            names.AddRange(page.Items.Select(static row => row.Name + "=" + row.Queries));
+            after = page.Next;
+            pages++;
+
+            if (pages == 1)
+            {
+                for (int i = 0; i < 3; i++)
+                    rig.Record(Query(Noon.AddMinutes(1), ClientB, "g.test", DnsServerResponseType.Recursive));
+
+                rig.Record(Query(Noon.AddMinutes(1), ClientB, "h.test", DnsServerResponseType.Recursive));
+            }
+        }
+        while (after is not null);
+
+        Assert.Equal(
+            ["a.test=3", "b.test=2", "c.test=2", "d.test=2", "e.test=1", "f.test=1", "g.test=1"],
+            names
+        );
+        Assert.Equal((7 + limit - 1) / limit, pages);
+    }
+
+    /// <summary>A filter, or a history, that holds no queries gives an empty page with no cursor.</summary>
+    [Theory]
+    [InlineData("no queries at all")]
+    [InlineData("from after the newest")]
+    [InlineData("to before the oldest")]
+    [InlineData("a range between two queries")]
+    [InlineData("a domain nobody asked for")]
+    [InlineData("a device that asked nothing")]
+    [InlineData("a result no query had")]
+    [InlineData("a domain and a device that never met")]
+    public async Task Domains_AreEmpty_WhenNothingMatches(string caseName)
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        if (caseName != "no queries at all")
+        {
+            rig.Record(Query(Noon, ClientA, "one.test", DnsServerResponseType.Recursive));
+            rig.Record(Query(Noon.AddMinutes(10), ClientB, "two.test", DnsServerResponseType.Cached));
+        }
+
+        QueryFilter filter = caseName switch
+        {
+            "no queries at all" => Everything,
+            "from after the newest" => Everything with { From = Noon.AddHours(1) },
+            "to before the oldest" => Everything with { To = Noon },
+            "a range between two queries" => Everything with { From = Noon.AddMinutes(1), To = Noon.AddMinutes(9) },
+            "a domain nobody asked for" => Everything with { Domain = "three.test" },
+            "a device that asked nothing" => Everything with { DeviceId = "nobody" },
+            "a result no query had" => Everything with { Result = QueryResult.Dropped },
+            "a domain and a device that never met" => Everything with { Domain = "one.test", DeviceId = DeviceB },
+            _ => throw new ArgumentOutOfRangeException(nameof(caseName)),
+        };
+
+        QueryDomainPage page = await rig.History.DomainsAsync(filter, null, 100, ct);
+
+        Assert.Empty(page.Items);
+        Assert.Null(page.Next);
+    }
+
+    /// <summary>
+    /// A name's block is its newest blocked query's among those the filter matches, whatever came after it, and none
+    /// when none of them was blocked. Devices count each known device once and each other client once, by its hash
+    /// while addresses are hidden.
+    /// </summary>
+    [Fact]
+    public async Task Domains_SayTheNewestBlock_AndCountDevices()
+    {
+        await using Rig rig = await Rig.OpenAsync();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        BlockingVerdict byList = new(true, BlockingSource.List, null, 3, "||ads.test^");
+        BlockingVerdict byRule = new(true, BlockingSource.Rule, 5, null, "ads.test");
+
+        rig.Record(Query(Noon, ClientA, "x.ads.test", DnsServerResponseType.Blocked, blocked: byList));
+        rig.Record(Query(Noon.AddMinutes(1), ClientB, "x.ads.test", DnsServerResponseType.Blocked, blocked: byRule));
+        rig.Record(Query(Noon.AddMinutes(2), Stranger, "x.ads.test", DnsServerResponseType.Recursive));
+        rig.Record(Query(Noon.AddMinutes(3), Stranger, "x.ads.test", DnsServerResponseType.Recursive));
+        rig.Record(Query(Noon.AddMinutes(4), ClientA, "up.test", DnsServerResponseType.Blocked, blocked: byRule));
+        rig.Record(Query(Noon.AddMinutes(5), ClientA, "up.test", DnsServerResponseType.UpstreamBlocked));
+        rig.Record(Query(Noon.AddMinutes(6), ClientA, "fine.test", DnsServerResponseType.Cached));
+
+        Assert.Equal(
+            [
+                "x.ads.test q=4 dev=3 L0/R2/C0/B2/D0 by=Rule//5/ads.test",
+                "up.test q=2 dev=1 L0/R0/C0/B2/D0 by=Upstream///",
+                "fine.test q=1 dev=1 L0/R0/C1/B0/D0 by=///",
+            ],
+            await BlocksAsync(Everything)
+        );
+        Assert.Equal(
+            ["x.ads.test q=1 dev=1 L0/R0/C0/B1/D0 by=List/3//||ads.test^"],
+            await BlocksAsync(Everything with { Domain = "ads.test", To = Noon.AddSeconds(30) })
+        );
+        Assert.Equal(
+            ["x.ads.test q=2 dev=1 L0/R2/C0/B0/D0 by=///"],
+            await BlocksAsync(Everything with { Domain = "ads.test", Result = QueryResult.Resolved })
+        );
+
+        await rig.History.SetOptionsAsync(rig.History.Options with { HideAddresses = true }, ct);
+        DateTime later = Noon.AddHours(1);
+        rig.Record(Query(later, ClientA, "hidden.test", DnsServerResponseType.Recursive));
+        rig.Record(Query(later.AddSeconds(1), ClientA, "hidden.test", DnsServerResponseType.Recursive));
+        rig.Record(Query(later.AddSeconds(2), ClientB, "hidden.test", DnsServerResponseType.Recursive));
+        rig.Record(Query(later.AddSeconds(3), Stranger, "hidden.test", DnsServerResponseType.Recursive));
+        Assert.Equal(
+            ["hidden.test q=4 dev=3 L0/R4/C0/B0/D0 by=///"],
+            await BlocksAsync(Everything with { Domain = "hidden.test" })
+        );
+
+        async Task<List<string>> BlocksAsync(QueryFilter filter) =>
+        [
+            .. (await rig.History.DomainsAsync(filter, null, 100, ct)).Items.Select(
+                static row => row.Name + " q=" + row.Queries + " dev=" + row.Devices + " L" + row.Local + "/R"
+                    + row.Resolved + "/C" + row.Cached + "/B" + row.Blocked + "/D" + row.Dropped + " by="
+                    + (BlockedBy?)row.BlockedSource + "/" + row.BlockedListId + "/" + row.BlockedRuleId + "/"
+                    + row.BlockedRule
+            ),
+        ];
+    }
+
+    /// <summary>
+    /// Queries for several names, by two known devices and two other clients, over half an hour, with every result,
+    /// two types, two protocols, a failure, blocks by a list and a rule, and a name asked again after its block.
+    /// </summary>
+    private static void RecordMixedQueries(Rig rig)
+    {
+        const string otherStranger = "198.51.100.8";
+        BlockingVerdict byList = new(true, BlockingSource.List, null, 3, "||ads.test^");
+        BlockingVerdict byRule = new(true, BlockingSource.Rule, 5, null, "ad.example.com");
+        DnsResourceRecordType aaaa = DnsResourceRecordType.AAAA;
+        DnsTransportProtocol tcp = DnsTransportProtocol.Tcp;
+        DnsResponseCode ok = DnsResponseCode.NoError;
+        DnsServerResponseType blockedHere = DnsServerResponseType.Blocked;
+        DnsServerResponseType cached = DnsServerResponseType.Cached;
+        DnsServerResponseType resolved = DnsServerResponseType.Recursive;
+
+        rig.Record(Query(Noon, ClientA, "example.com", DnsServerResponseType.Authoritative));
+        rig.Record(Query(Noon.AddMinutes(1), ClientA, "ad.example.com", blockedHere, blocked: byList));
+        rig.Record(Query(Noon.AddMinutes(2), ClientB, "ad.example.com", blockedHere, blocked: byRule));
+        rig.Record(Query(Noon.AddMinutes(3), ClientB, "deep.ad.example.com", DnsServerResponseType.Recursive));
+        rig.Record(Query(Noon.AddMinutes(4), Stranger, "ad.example.com", DnsServerResponseType.Cached));
+        rig.Record(Query(Noon.AddMinutes(5), ClientA, "cdn.example.com", DnsServerResponseType.Cached, ok, aaaa, tcp));
+        rig.Record(Query(Noon.AddMinutes(6), ClientB, "cdn.example.com", DnsServerResponseType.Cached));
+        rig.Record(
+            Query(
+                Noon.AddMinutes(7),
+                otherStranger,
+                "other.test",
+                DnsServerResponseType.Recursive,
+                DnsResponseCode.ServerFailure
+            )
+        );
+        rig.Record(Query(Noon.AddMinutes(8), ClientA, "other.test", DnsServerResponseType.Recursive));
+        rig.Record(Query(Noon.AddMinutes(9), ClientB, "other.test", DnsServerResponseType.Recursive, ok, aaaa));
+        rig.Record(Query(Noon.AddMinutes(10), ClientA, "ad.example.com", DnsServerResponseType.Recursive));
+        rig.Record(Dropped(Noon.AddMinutes(12), Stranger, "dropped.test"));
+        rig.Record(Query(Noon.AddMinutes(15), ClientA, "notexample.com", cached, ok, protocol: tcp));
+        rig.Record(Query(Noon.AddMinutes(18), ClientB, "ad.example.com", DnsServerResponseType.UpstreamBlocked));
+        rig.Record(Query(Noon.AddMinutes(21), ClientA, "cdn.example.com", DnsServerResponseType.Cached, ok, aaaa));
+        rig.Record(
+            Query(Noon.AddMinutes(25), otherStranger, "x.other.test", DnsServerResponseType.Blocked, blocked: byList)
+        );
+        rig.Record(Query(Noon.AddMinutes(28), ClientB, "example.com", resolved, ok, protocol: tcp));
+    }
+
+    /// <summary>Listed rows grouped by name as <see cref="QueryHistory.DomainsAsync"/> should group them.</summary>
+    private static List<string> Grouped(IEnumerable<QueryRow> rows) =>
+    [
+        .. rows.GroupBy(static row => row.Name, StringComparer.Ordinal)
+            .Select(
+                static group =>
+                {
+                    QueryRow? block = group.Where(static row => row.Result == (long)QueryResult.Blocked)
+                        .MaxBy(static row => row.Id);
+                    long Count(QueryResult result) => group.Count(row => row.Result == (long)result);
+                    string text = DomainText(
+                        group.Key,
+                        group.Count(),
+                        group.Select(static row => row.DeviceId ?? row.Client).Distinct(StringComparer.Ordinal).Count(),
+                        group.Min(static row => row.At).ToUnixTimeMilliseconds(),
+                        group.Max(static row => row.At).ToUnixTimeMilliseconds(),
+                        [
+                            Count(QueryResult.Local), Count(QueryResult.Resolved), Count(QueryResult.Cached),
+                            Count(QueryResult.Blocked), Count(QueryResult.Dropped),
+                        ],
+                        block?.BlockedSource,
+                        block?.BlockedListId,
+                        block?.BlockedRuleId,
+                        block?.BlockedRule
+                    );
+                    return (group.Key, Count: group.Count(), text);
+                }
+            )
+            .OrderByDescending(static entry => entry.Count)
+            .ThenBy(static entry => entry.Key, StringComparer.Ordinal)
+            .Select(static entry => entry.text),
+    ];
+
+    private static string DescribeDomain(QueryDomainRow row) =>
+        DomainText(
+            row.Name,
+            row.Queries ?? -1,
+            row.Devices ?? -1,
+            row.FirstAt ?? -1,
+            row.LastAt ?? -1,
+            [row.Local ?? -1, row.Resolved ?? -1, row.Cached ?? -1, row.Blocked ?? -1, row.Dropped ?? -1],
+            row.BlockedSource,
+            row.BlockedListId,
+            row.BlockedRuleId,
+            row.BlockedRule
+        );
+
+    private static string DomainText(
+        string name,
+        long queries,
+        long devices,
+        long firstAt,
+        long lastAt,
+        long[] byResult,
+        long? source,
+        long? listId,
+        long? ruleId,
+        string? rule
+    ) =>
+        name + " q=" + queries + " dev=" + devices + " " + firstAt + ".." + lastAt + " " + string.Join('/', byResult)
+        + " by=" + (BlockedBy?)source + "/" + listId + "/" + ruleId + "/" + rule;
+
     private static readonly QueryFilter Everything = new(null, null, null, null, null, null, null, null);
 
     private static string Describe(QueryRow row) =>
@@ -926,6 +1240,8 @@ public sealed class QueryHistoryTests
         + (row.BlockedRule is null ? "" : " " + row.BlockedRule);
 
     /// <summary>An answered query, with an A record answer when <paramref name="answer"/> is an address.</summary>
+    /// <param name="validateName">False for a name no domain name check would pass, as a packet can still carry.
+    /// </param>
     internal static AnsweredQuery Query(
         DateTime at,
         string client,
@@ -936,10 +1252,11 @@ public sealed class QueryHistoryTests
         DnsTransportProtocol protocol = DnsTransportProtocol.Udp,
         string? answer = null,
         BlockingVerdict? blocked = null,
-        NameServerAddress? source = null
+        NameServerAddress? source = null,
+        bool validateName = true
     )
     {
-        DnsQuestionRecord[] question = [new(name, type, DnsClass.IN)];
+        DnsQuestionRecord[] question = [new(name, type, DnsClass.IN, validateName)];
         DnsDatagram request = new(1, false, DnsOpcode.StandardQuery, false, false, true, false, false, false,
             DnsResponseCode.NoError, question);
         if (blocked is BlockingVerdict verdict)

@@ -510,6 +510,156 @@ public sealed class QueryApiTests
         Assert.Equal(0, (await ListAsync(web, "queries")).GetArrayLength());
     }
 
+    /// <summary>
+    /// /queries/domains lists each name the filtered queries asked for once, with its counts and newest block, pages
+    /// by cursor, and exports the same rows as CSV, where a hostile name can't become a formula or break a row.
+    /// </summary>
+    [Fact]
+    public async Task TheDomainsList_GroupsTheFilteredQueries_PagesByCursor_AndExports()
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        string admin = await web.AdminSessionAsync();
+        DateTime start = DateTime.UtcNow.AddMinutes(-10);
+        start = start.AddTicks(-(start.Ticks % TimeSpan.TicksPerMillisecond));
+        QueryHistory history = History(web);
+        BlockingVerdict byList = new(true, BlockingSource.List, null, 42, "||ads.test^");
+        const string hostile = "=cmd|' /c calc'!a1,\"x\".test";
+
+        Record(history, start, "192.0.2.1", "a.test", DnsServerResponseType.Recursive);
+        Record(history, start.AddSeconds(1), "192.0.2.2", "a.test", DnsServerResponseType.Blocked, blocked: byList);
+        Record(history, start.AddSeconds(2), "192.0.2.1", "a.test", DnsServerResponseType.Recursive);
+        Record(history, start.AddSeconds(3), "192.0.2.1", "b.test", DnsServerResponseType.Cached);
+        history.Record(
+            QueryHistoryTests.Query(
+                start.AddSeconds(4),
+                "192.0.2.3",
+                hostile,
+                DnsServerResponseType.Recursive,
+                validateName: false
+            )
+        );
+
+        JsonElement all = (await web.V1Async(HttpMethod.Get, "queries/domains", session: admin))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["a.test", hostile, "b.test"], Names(all.GetProperty("items")));
+        Assert.Equal(JsonValueKind.Null, all.GetProperty("nextCursor").ValueKind);
+
+        JsonElement a = all.GetProperty("items")[0];
+        Assert.Equal(3, a.GetProperty("queries").GetInt64());
+        Assert.Equal(2, a.GetProperty("devices").GetInt64());
+        Assert.Equal(start, a.GetProperty("firstAt").GetDateTime().ToUniversalTime());
+        Assert.Equal(start.AddSeconds(2), a.GetProperty("lastAt").GetDateTime().ToUniversalTime());
+        JsonElement byResult = a.GetProperty("byResult");
+        Assert.Equal(1, byResult.GetProperty("blocked").GetInt64());
+        Assert.Equal(2, byResult.GetProperty("resolved").GetInt64());
+        Assert.Equal(0, byResult.GetProperty("cached").GetInt64());
+        Assert.Equal(0, byResult.GetProperty("local").GetInt64());
+        Assert.Equal(0, byResult.GetProperty("dropped").GetInt64());
+        JsonElement blocked = a.GetProperty("blocked");
+        Assert.Equal("list", blocked.GetProperty("source").GetString());
+        Assert.Equal(42, blocked.GetProperty("listId").GetInt64());
+        Assert.Equal(JsonValueKind.Null, blocked.GetProperty("listName").ValueKind);
+        Assert.Equal("||ads.test^", blocked.GetProperty("rule").GetString());
+        Assert.Equal(JsonValueKind.Null, all.GetProperty("items")[2].GetProperty("blocked").ValueKind);
+
+        List<string?> paged = [];
+        string? cursor = null;
+        do
+        {
+            string path = "queries/domains?limit=2" + (cursor is null ? "" : "&cursor=" + cursor);
+            JsonElement page = (await web.V1Async(HttpMethod.Get, path, session: admin)).Expect(HttpStatusCode.OK).Json;
+            paged.AddRange(Names(page.GetProperty("items")));
+            cursor = page.GetProperty("nextCursor").GetString();
+        }
+        while (cursor is not null);
+
+        Assert.Equal(["a.test", hostile, "b.test"], paged);
+
+        JsonElement onlyBlocked = await ListAsync(web, "queries/domains?result=blocked");
+        Assert.Equal(["a.test"], Names(onlyBlocked));
+        Assert.Equal(1, onlyBlocked[0].GetProperty("queries").GetInt64());
+        Assert.Equal(["a.test"], Names(await ListAsync(web, "queries/domains?domain=A.TEST.")));
+        Assert.Equal(["b.test"], Names(await ListAsync(web, "queries/domains?result=cached&domain=test")));
+
+        string[] lines = (await TextAsync(web, "queries/domains/export", admin))
+            .Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(
+            [
+                "name,queries,devices,firstAt,lastAt,blocked,resolved,cached,local,dropped,blockedBy",
+                "a.test,3,2," + ApiJson.FormatTimestamp(start) + "," + ApiJson.FormatTimestamp(start.AddSeconds(2))
+                    + ",1,2,0,0,0,||ads.test^",
+                "\"'=cmd|' /c calc'!a1,\"\"x\"\".test\",1,1," + ApiJson.FormatTimestamp(start.AddSeconds(4)) + ","
+                    + ApiJson.FormatTimestamp(start.AddSeconds(4)) + ",0,1,0,0,0,",
+                "b.test,1,1," + ApiJson.FormatTimestamp(start.AddSeconds(3)) + ","
+                    + ApiJson.FormatTimestamp(start.AddSeconds(3)) + ",0,0,1,0,0,",
+            ],
+            lines
+        );
+        Assert.Equal(
+            ["name,queries,devices,firstAt,lastAt,blocked,resolved,cached,local,dropped,blockedBy"],
+            (await TextAsync(web, "queries/domains/export?domain=nothing.test", admin))
+                .Split("\r\n", StringSplitOptions.RemoveEmptyEntries)
+        );
+    }
+
+    /// <summary>
+    /// The names list and its export refuse each filter /queries refuses, and the list refuses a page size /queries
+    /// refuses and a cursor it didn't give: one that isn't base64url, or that holds no id, a zero id or count, or a
+    /// negative one.
+    /// </summary>
+    [Fact]
+    public async Task TheDomainsList_RefusesWhatTheQueryListRefuses()
+    {
+        await using WebServiceHarness web = await WebServiceHarness.StartAsync();
+        string admin = await web.AdminSessionAsync();
+        Record(History(web), DateTime.UtcNow, "192.0.2.1", "a.test", DnsServerResponseType.Recursive);
+
+        foreach (string filter in (string[])
+            [
+                "result=maybe", "type=,", "rcode=dropped", "protocol=carrier-pigeon", "from=yesterday",
+                "to=tomorrow", "domain=bad..name", "result=blocked&result=cached",
+            ])
+        {
+            foreach (string path in (string[])["queries", "queries/domains", "queries/domains/export"])
+            {
+                (await web.V1Async(HttpMethod.Get, path + "?" + filter, session: admin))
+                    .Expect(HttpStatusCode.BadRequest, "bad-request");
+            }
+        }
+
+        foreach (string paging in (string[])["limit=0", "limit=1001", "limit=ten", "limit=1&limit=2"])
+        {
+            (await web.V1Async(HttpMethod.Get, "queries?" + paging, session: admin))
+                .Expect(HttpStatusCode.BadRequest, "bad-request");
+            (await web.V1Async(HttpMethod.Get, "queries/domains?" + paging, session: admin))
+                .Expect(HttpStatusCode.BadRequest, "bad-request");
+        }
+
+        // "abc" decodes to bytes that aren't a cursor, then: 0.1.a.test, 1.0.a.test, 1.1, and -1.1.a.
+        foreach (string cursor in (string[])
+            ["abc", "%21%21", "MC4xLmEudGVzdA", "MS4wLmEudGVzdA", "MS4x", "LTEuMS5h", "a&cursor=b"])
+        {
+            (await web.V1Async(HttpMethod.Get, "queries/domains?cursor=" + cursor, session: admin))
+                .Expect(HttpStatusCode.BadRequest, "bad-request");
+        }
+    }
+
+    /// <summary>A names cursor gives back what it was made from, whatever the name holds.</summary>
+    [Theory]
+    [InlineData(1L, 1L, "")]
+    [InlineData(7L, 3L, "a.test")]
+    [InlineData(long.MaxValue, 999L, "deep.sub.example.com")]
+    [InlineData(12L, 2L, "=x,\"y\".test")]
+    [InlineData(12L, 2L, "ünï.test")]
+    public void ANamesCursor_RoundTrips(long lastId, long queries, string name)
+    {
+        string text = QueryEndpoints.DomainCursor(new QueryDomainCursor(lastId, queries, name));
+
+        Assert.True(QueryEndpoints.TryReadDomainCursor(text, out QueryDomainCursor read));
+        Assert.Equal(new QueryDomainCursor(lastId, queries, name), read);
+        Assert.Equal(Uri.EscapeDataString(text), text);
+    }
+
     [Fact]
     public async Task Stats_BucketTheCounts_NameTheLeaders_AndCompareWithTheSpanBefore()
     {
@@ -714,6 +864,7 @@ public sealed class QueryApiTests
         );
 
         (await web.V1WithTokenAsync(HttpMethod.Get, "queries", viewer)).Expect(HttpStatusCode.OK);
+        (await web.V1WithTokenAsync(HttpMethod.Get, "queries/domains", viewer)).Expect(HttpStatusCode.OK);
         (await web.V1WithTokenAsync(HttpMethod.Get, "stats", viewer)).Expect(HttpStatusCode.OK);
         foreach (string path in (string[])["queries", "stats"])
         {
@@ -722,7 +873,10 @@ public sealed class QueryApiTests
         }
 
         foreach (string path in (string[])
-            ["queries", "queries/counts", "queries/export", "stats", "stats/top?kind=domains", "events?topics=queries"])
+            [
+                "queries", "queries/counts", "queries/export", "queries/domains", "queries/domains/export", "stats",
+                "stats/top?kind=domains", "events?topics=queries",
+            ])
         {
             (await web.V1WithTokenAsync(HttpMethod.Get, path, stranger)).Expect(HttpStatusCode.Forbidden, "forbidden");
         }

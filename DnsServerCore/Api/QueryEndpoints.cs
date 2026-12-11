@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Buffers.Text;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -91,6 +92,25 @@ internal sealed record QueryResultCounts(long Blocked, long Resolved, long Cache
 
 internal sealed record QueryCountsResponse(long Total, QueryResultCounts ByResult);
 
+/// <summary>One name among the queries a filter matches.</summary>
+/// <param name="Queries">How many of the matching queries asked for the name.</param>
+/// <param name="Devices">
+/// How many clients asked: a known device counts once by its id, and any other client once per address, or per hashed
+/// address while history hides addresses.
+/// </param>
+/// <param name="Blocked">What blocked the most recent blocked query among them; null when none was blocked.</param>
+internal sealed record QueryDomainResponse(
+    string Name,
+    long Queries,
+    long Devices,
+    DateTime FirstAt,
+    DateTime LastAt,
+    QueryResultCounts ByResult,
+    QueryBlockedResponse? Blocked
+);
+
+internal sealed record QueryDomainPageResponse(IReadOnlyList<QueryDomainResponse> Items, string? NextCursor);
+
 /// <summary>
 /// Turns stored query rows into what the API answers, looking up the names that rows hold only ids for. One is made
 /// per request, or per stream, since the names can change.
@@ -131,6 +151,23 @@ internal sealed class QueryDescriber
             result == QueryResult.Local ? _host.DnsServer.AuthZoneManager.FindAuthZoneInfo(row.Name)?.Name : null
         );
     }
+
+    public QueryDomainResponse Describe(QueryDomainRow row) =>
+        new(
+            row.Name,
+            row.Queries ?? 0,
+            row.Devices ?? 0,
+            DateTimeOffset.FromUnixTimeMilliseconds(row.FirstAt ?? 0).UtcDateTime,
+            DateTimeOffset.FromUnixTimeMilliseconds(row.LastAt ?? 0).UtcDateTime,
+            new QueryResultCounts(
+                row.Blocked ?? 0,
+                row.Resolved ?? 0,
+                row.Cached ?? 0,
+                row.Local ?? 0,
+                row.Dropped ?? 0
+            ),
+            Blocked((BlockedBy?)row.BlockedSource, row.BlockedListId, row.BlockedRuleId, row.BlockedRule)
+        );
 
     public QueryDeviceResponse? Device(string? id) =>
         id is null ? null : new QueryDeviceResponse(id, _host.Devices.Get(id)?.Name);
@@ -304,8 +341,8 @@ internal static class QueryFilters
 }
 
 /// <summary>
-/// /api/v1/queries: the query log, newest first, its counts by result, a CSV of it, and deleting it. A page is read
-/// by id, so it costs the same however far back it starts.
+/// /api/v1/queries: the query log, newest first, its counts by result, the names it asked for, a CSV of either, and
+/// deleting it. A page of queries is read by id, so it costs the same however far back it starts.
 /// </summary>
 internal sealed class QueryEndpoints
 {
@@ -326,6 +363,8 @@ internal sealed class QueryEndpoints
         queries.MapGet("", endpoints.ListAsync);
         queries.MapGet("/counts", endpoints.CountsAsync);
         queries.MapGet("/export", endpoints.ExportAsync);
+        queries.MapGet("/domains", endpoints.DomainsAsync);
+        queries.MapGet("/domains/export", endpoints.ExportDomainsAsync);
         queries.MapDelete("", endpoints.DeleteAsync);
     }
 
@@ -404,10 +443,7 @@ internal sealed class QueryEndpoints
                 CsvCell(text,query.Protocol).Append(',');
                 CsvCell(text,query.DurationMs.ToString("0.###", CultureInfo.InvariantCulture)).Append(',');
                 CsvCell(text,string.Join(" ", query.Answer.Select(static answer => answer.Data))).Append(',');
-                string? blockedBy = query.Blocked is null
-                    ? null
-                    : query.Blocked.ListName ?? query.Blocked.Rule ?? "upstream";
-                CsvCell(text,blockedBy).Append(',');
+                CsvCell(text, BlockedByCell(query.Blocked)).Append(',');
                 CsvCell(text,query.Via is null ? null : query.Via.Forwarder ?? "root");
                 text.Append("\r\n");
             }
@@ -418,6 +454,122 @@ internal sealed class QueryEndpoints
         }
         while (before is not null);
     }
+
+    private async Task<IResult> DomainsAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        int limit = ApiQuery.Limit(request.Query);
+        QueryDomainCursor? after = null;
+        if (ApiQuery.Single(request.Query, "cursor") is string text)
+        {
+            if (!TryReadDomainCursor(text, out QueryDomainCursor cursor))
+                return ApiProblem.BadRequest("cursor isn't one this list gave.");
+
+            after = cursor;
+        }
+
+        QueryFilter filter = QueryFilters.Read(request.Query);
+        QueryDomainPage page = await _host.History.DomainsAsync(filter, after, limit, cancellationToken);
+
+        QueryDescriber describer = new(_host);
+        return ApiJson.Ok(
+            new QueryDomainPageResponse(
+                [.. page.Items.Select(describer.Describe)],
+                page.Next is QueryDomainCursor next ? DomainCursor(next) : null
+            )
+        );
+    }
+
+    /// <summary>
+    /// Every name the filter's queries asked for as CSV, most asked first. The names are grouped in one read, since
+    /// each page would group every row again, then written a page at a time.
+    /// </summary>
+    private async Task ExportDomainsAsync(HttpContext context, CancellationToken cancellationToken)
+    {
+        QueryFilter filter = QueryFilters.Read(context.Request.Query);
+        QueryDomainPage all = await _host.History.DomainsAsync(filter, null, int.MaxValue, cancellationToken);
+        QueryDescriber describer = new(_host);
+
+        HttpResponse response = context.Response;
+        response.ContentType = "text/csv; charset=utf-8";
+        response.Headers.ContentDisposition = "attachment; filename=\"query-domains.csv\"";
+
+        StringBuilder text = new();
+        text.Append("name,queries,devices,firstAt,lastAt,blocked,resolved,cached,local,dropped,blockedBy\r\n");
+        for (int i = 0; i < all.Items.Count; i++)
+        {
+            QueryDomainResponse domain = describer.Describe(all.Items[i]);
+            QueryResultCounts counts = domain.ByResult;
+            CsvCell(text, domain.Name).Append(',');
+            text.Append(domain.Queries).Append(',');
+            text.Append(domain.Devices).Append(',');
+            CsvCell(text, ApiJson.FormatTimestamp(domain.FirstAt)).Append(',');
+            CsvCell(text, ApiJson.FormatTimestamp(domain.LastAt)).Append(',');
+            text.Append(counts.Blocked).Append(',');
+            text.Append(counts.Resolved).Append(',');
+            text.Append(counts.Cached).Append(',');
+            text.Append(counts.Local).Append(',');
+            text.Append(counts.Dropped).Append(',');
+            CsvCell(text, BlockedByCell(domain.Blocked));
+            text.Append("\r\n");
+
+            if ((i + 1) % ExportPageSize == 0)
+            {
+                await response.WriteAsync(text.ToString(), cancellationToken);
+                text.Clear();
+            }
+        }
+
+        await response.WriteAsync(text.ToString(), cancellationToken);
+    }
+
+    /// <summary>A page of names' cursor: the last id counted, the last name's count, and the name, as base64url.
+    /// </summary>
+    internal static string DomainCursor(QueryDomainCursor cursor) =>
+        Base64Url.EncodeToString(
+            Encoding.UTF8.GetBytes(
+                string.Create(CultureInfo.InvariantCulture, $"{cursor.LastId}.{cursor.Queries}.{cursor.Name}")
+            )
+        );
+
+    internal static bool TryReadDomainCursor(string text, out QueryDomainCursor cursor)
+    {
+        cursor = default;
+        if (!Base64Url.IsValid(text, out int length))
+            return false;
+
+        byte[] bytes = new byte[length];
+        if (!Base64Url.TryDecodeFromChars(text, bytes, out int written))
+            return false;
+
+        string decoded = Encoding.UTF8.GetString(bytes, 0, written);
+        int first = decoded.IndexOf('.', StringComparison.Ordinal);
+        int second = first < 0 ? -1 : decoded.IndexOf('.', first + 1);
+        if ((second < 0)
+            || !long.TryParse(
+                decoded.AsSpan(0, first),
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out long lastId
+            )
+            || !long.TryParse(
+                decoded.AsSpan(first + 1, second - first - 1),
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out long queries
+            )
+            || (lastId < 1)
+            || (queries < 1))
+        {
+            return false;
+        }
+
+        cursor = new QueryDomainCursor(lastId, queries, decoded[(second + 1)..]);
+        return true;
+    }
+
+    /// <summary>What blocked a query or a name, as an export's blockedBy cell says it.</summary>
+    private static string? BlockedByCell(QueryBlockedResponse? blocked) =>
+        blocked is null ? null : blocked.ListName ?? blocked.Rule ?? "upstream";
 
     private async Task<IResult> DeleteAsync(HttpContext context, CancellationToken cancellationToken)
     {

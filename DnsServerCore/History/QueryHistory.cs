@@ -69,6 +69,17 @@ internal sealed record QueryFilter(
 /// <param name="NextBefore">The id to read the next page before, or null at the end.</param>
 internal sealed record QueryPage(IReadOnlyList<QueryRow> Items, long? NextBefore);
 
+/// <summary>Where the next page of names grouped by <see cref="QueryHistory.DomainsAsync"/> starts.</summary>
+/// <param name="LastId">
+/// The newest query the first page counted. Later pages count none newer, so each name keeps the count and place the
+/// first page gave it.
+/// </param>
+/// <param name="Queries">The count of the last name on the page before.</param>
+/// <param name="Name">The last name on the page before.</param>
+internal readonly record struct QueryDomainCursor(long LastId, long Queries, string Name);
+
+internal sealed record QueryDomainPage(IReadOnlyList<QueryDomainRow> Items, QueryDomainCursor? Next);
+
 /// <summary>How many queries ended each way, and with which response code.</summary>
 internal readonly record struct StatCounts(
     long Local,
@@ -410,9 +421,10 @@ internal sealed class QueryHistory : IAsyncDisposable
         SqliteConnection c = connection;
         CancellationToken ct = cancellationToken;
 
-        if (await IdRangeAsync(c, filter.From, filter.To, ct) is not (long firstId, long lastId))
+        if (await ScopeAsync(c, filter, filter.From, filter.To, ct) is not QueryScope scope)
             return new QueryPage([], null);
 
+        (long firstId, long lastId, (string From, string Before)? names) = scope;
         if (before is long cursor)
             lastId = Math.Min(lastId, cursor - 1);
 
@@ -422,7 +434,6 @@ internal sealed class QueryHistory : IAsyncDisposable
         if (firstId > lastId)
             return new QueryPage([], null);
 
-        (string From, string Before)? names = filter.Domain is string domain ? NameRange(domain) : null;
         long? result = (long?)filter.Result;
         long take = limit + 1L;
 
@@ -570,13 +581,13 @@ internal sealed class QueryHistory : IAsyncDisposable
     {
         SqliteConnection c = connection;
         CancellationToken ct = cancellationToken;
-        if (await IdRangeAsync(c, from, to, ct) is not (long firstId, long lastId))
+        if (await ScopeAsync(c, filter, from, to, ct) is not QueryScope scope)
             return;
 
+        (long firstId, long lastId, (string From, string Before)? names) = scope;
         IAsyncEnumerable<QueryCountRow> command;
-        if (filter.Domain is string domain)
+        if (names is (string nameFrom, string nameBefore))
         {
-            (string nameFrom, string nameBefore) = NameRange(domain);
             command = HistoryCommands.SelectQueryCountsByDomainAsync(c, nameFrom, nameBefore, firstId, lastId,
                 filter.DeviceId, filter.Type, filter.Rcode, filter.Protocol, ct);
         }
@@ -599,6 +610,74 @@ internal sealed class QueryHistory : IAsyncDisposable
     {
         if (queries is long n && (n > 0))
             counts[result] = counts.GetValueOrDefault(result) + n;
+    }
+
+    /// <summary>
+    /// A page of the names the filter's queries asked for, each once, most asked first and then by name. Every page
+    /// groups every row the filter reads, so it costs the same however far in it starts.
+    /// </summary>
+    /// <param name="after">Where the page starts, from the page before; null for the first page.</param>
+    public async Task<QueryDomainPage> DomainsAsync(
+        QueryFilter filter,
+        QueryDomainCursor? after,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        await FlushAsync(cancellationToken);
+        return await _history.RunAsync((c, ct) => DomainsAsync(c, filter, after, limit, ct), cancellationToken);
+    }
+
+    private static async Task<QueryDomainPage> DomainsAsync(
+        SqliteConnection connection,
+        QueryFilter filter,
+        QueryDomainCursor? after,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        SqliteConnection c = connection;
+        CancellationToken ct = cancellationToken;
+
+        if (await ScopeAsync(c, filter, filter.From, filter.To, ct) is not QueryScope scope)
+            return new QueryDomainPage([], null);
+
+        (long firstId, long lastId, (string From, string Before)? names) = scope;
+        lastId = after is QueryDomainCursor cursor
+            ? Math.Min(lastId, cursor.LastId)
+            : Math.Min(lastId, await HistoryCommands.SelectMaxQueryIdAsync(c, ct).SingleAsync(ct) ?? 0);
+        if (firstId > lastId)
+            return new QueryDomainPage([], null);
+
+        long? result = (long?)filter.Result;
+        long? afterQueries = after?.Queries;
+        string? afterName = after?.Name;
+        long take = limit + 1L;
+
+        IAsyncEnumerable<QueryDomainRow> command;
+        if (names is (string nameFrom, string nameBefore))
+        {
+            command = HistoryCommands.SelectQueryDomainsByDomainAsync(c, nameFrom, nameBefore, firstId, lastId,
+                filter.DeviceId, result, filter.Type, filter.Rcode, filter.Protocol, afterQueries, afterName, take, ct);
+        }
+        else if (filter.DeviceId is string deviceId)
+        {
+            command = HistoryCommands.SelectQueryDomainsByDeviceAsync(c, deviceId, firstId, lastId, result,
+                filter.Type, filter.Rcode, filter.Protocol, afterQueries, afterName, take, ct);
+        }
+        else
+        {
+            command = HistoryCommands.SelectQueryDomainsAsync(c, firstId, lastId, result, filter.Type, filter.Rcode,
+                filter.Protocol, afterQueries, afterName, take, ct);
+        }
+
+        List<QueryDomainRow> rows = await command.ToListAsync(ct);
+        if (rows.Count <= limit)
+            return new QueryDomainPage(rows, null);
+
+        rows.RemoveAt(rows.Count - 1);
+        QueryDomainRow last = rows[^1];
+        return new QueryDomainPage(rows, new QueryDomainCursor(lastId, last.Queries ?? 0, last.Name));
     }
 
     /// <summary>
@@ -1268,6 +1347,31 @@ internal sealed class QueryHistory : IAsyncDisposable
         Span<byte> hash = stackalloc byte[HMACSHA256.HashSizeInBytes];
         HMACSHA256.HashData(_addressKey, bytes[..written], hash);
         return hash[..HashBytes].ToArray();
+    }
+
+    /// <summary>
+    /// The rows a filter reads: its time range as an inclusive span of ids, and its domain, when it has one, as a
+    /// range of reversed names.
+    /// </summary>
+    private readonly record struct QueryScope(long FirstId, long LastId, (string From, string Before)? Names);
+
+    /// <summary>
+    /// What the filter reads from <paramref name="from"/> to before <paramref name="to"/>, which may be narrower than
+    /// its own time range, or null when no query falls in that range. Listing, counting, and grouping all read a
+    /// filter through this.
+    /// </summary>
+    private static async Task<QueryScope?> ScopeAsync(
+        SqliteConnection connection,
+        QueryFilter filter,
+        DateTimeOffset? from,
+        DateTimeOffset? to,
+        CancellationToken cancellationToken
+    )
+    {
+        if (await IdRangeAsync(connection, from, to, cancellationToken) is not (long firstId, long lastId))
+            return null;
+
+        return new QueryScope(firstId, lastId, filter.Domain is string domain ? NameRange(domain) : null);
     }
 
     /// <summary>

@@ -79,6 +79,31 @@ internal sealed record QueryBlockingRow(
 
 internal sealed record DomainTotalsRow(long? Queries, long? Clients, long? Blocked);
 
+/// <summary>One name's queries among those a filter matched, and what blocked the newest blocked one.</summary>
+/// <param name="Devices">
+/// Distinct clients: a known device by its id, any other client by its address, or by its hash while history hides
+/// addresses.
+/// </param>
+/// <param name="FirstAt">Unix milliseconds.</param>
+/// <param name="LastAt">Unix milliseconds.</param>
+/// <param name="BlockedSource">A <see cref="BlockedBy"/>, or null when none was blocked.</param>
+internal sealed record QueryDomainRow(
+    string Name,
+    long? Queries,
+    long? Devices,
+    long? FirstAt,
+    long? LastAt,
+    long? Local,
+    long? Resolved,
+    long? Cached,
+    long? Blocked,
+    long? Dropped,
+    long? BlockedSource,
+    long? BlockedListId,
+    long? BlockedRuleId,
+    string? BlockedRule
+);
+
 /// <summary>The query log and the 15-minute statistics in history.db.</summary>
 [CommandDatabase(DatabaseName.History)]
 internal static partial class HistoryCommands
@@ -235,6 +260,66 @@ internal static partial class HistoryCommands
         long? type,
         long? rcode,
         long? protocol,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// The names queries in a range of ids asked for, most asked first, then by name. Reads every row in the range.
+    /// A page starts after the name <paramref name="afterName"/> asked <paramref name="afterQueries"/> times, or at
+    /// the first when that is null.
+    /// </summary>
+    [DatabaseCommand("Sql/SelectQueryDomains.sql")]
+    public static partial IAsyncEnumerable<QueryDomainRow> SelectQueryDomainsAsync(
+        SqliteConnection connection,
+        long firstId,
+        long lastId,
+        long? result,
+        long? type,
+        long? rcode,
+        long? protocol,
+        long? afterQueries,
+        string? afterName,
+        long limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>The names one device asked for, read as <see cref="SelectQueryDomainsAsync"/> reads them, through
+    /// its index.</summary>
+    [DatabaseCommand("Sql/SelectQueryDomainsByDevice.sql")]
+    public static partial IAsyncEnumerable<QueryDomainRow> SelectQueryDomainsByDeviceAsync(
+        SqliteConnection connection,
+        string deviceId,
+        long firstId,
+        long lastId,
+        long? result,
+        long? type,
+        long? rcode,
+        long? protocol,
+        long? afterQueries,
+        string? afterName,
+        long limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// A name and its subdomains, read as <see cref="SelectQueryDomainsAsync"/> reads them, through the reversed name
+    /// index.
+    /// </summary>
+    [DatabaseCommand("Sql/SelectQueryDomainsByDomain.sql")]
+    public static partial IAsyncEnumerable<QueryDomainRow> SelectQueryDomainsByDomainAsync(
+        SqliteConnection connection,
+        string nameFrom,
+        string nameBefore,
+        long firstId,
+        long lastId,
+        string? deviceId,
+        long? result,
+        long? type,
+        long? rcode,
+        long? protocol,
+        long? afterQueries,
+        string? afterName,
+        long limit,
         CancellationToken cancellationToken
     );
 

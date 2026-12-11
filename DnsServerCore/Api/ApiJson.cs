@@ -323,6 +323,7 @@ internal sealed class MergePatch
 [JsonSerializable(typeof(QueryResponse))]
 [JsonSerializable(typeof(QueryPageResponse))]
 [JsonSerializable(typeof(QueryCountsResponse))]
+[JsonSerializable(typeof(QueryDomainPageResponse))]
 [JsonSerializable(typeof(List<QueryAnswerResponse>))]
 [JsonSerializable(typeof(StatsResponse))]
 [JsonSerializable(typeof(StatsDomainResponse))]
