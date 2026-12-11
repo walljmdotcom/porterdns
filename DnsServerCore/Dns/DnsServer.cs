@@ -4171,6 +4171,9 @@ namespace DnsServerCore.Dns
                         if (request.Metadata is not null)
                             newRequest.SetMetadata(request.Metadata.NameServer);
 
+                        //the client's trace, so a block on this CNAME is recorded against the query asked
+                        newRequest.Tag = request.Tag;
+
                         isAllowed = IsAllowed(newRequest, remoteEP);
                         if (isAllowed)
                             break; //blocking allows the CNAME
