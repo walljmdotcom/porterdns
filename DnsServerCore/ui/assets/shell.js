@@ -157,7 +157,7 @@ function renderUserMenu(menu, me, actions) {
     menu.innerHTML = `
         <div class="who"><b>${esc(me.displayName || me.username)}</b><span>${esc(me.username)}, ${local ? "local account" : "signed in with Keycloak"}</span>${groups.length ? `<span>${esc(groups.join(", "))}</span>` : ""}</div>
         <hr>
-        <a class="item" role="menuitem" href="/system/tokens">API tokens<span></span></a>
+        <a class="item" role="menuitem" href="/users/tokens">API tokens<span></span></a>
         <a class="item" role="menuitem" href="/system/sessions">Your sessions<span></span></a>
         ${local ? `
         <button class="item" type="button" role="menuitem" data-action="changePassword">Change password<span></span></button>
@@ -243,7 +243,7 @@ function setupTheme(button) {
 
 function paletteItems(visible, me, actions) {
     const items = visible.map(p => ({ group: "Go to", label: p.label, kind: `G ${p.key.toUpperCase()}`, run: () => navigate(pageUrl(p)) }));
-    items.push({ group: "Go to", label: "API tokens", hint: "System", kind: "Page", run: () => navigate("/system/tokens") });
+    items.push({ group: "Go to", label: "API tokens", hint: "Users", kind: "Page", run: () => navigate("/users/tokens") });
     items.push({ group: "Go to", label: "Your sessions", hint: "System", kind: "Page", run: () => navigate("/system/sessions") });
     const pageCommands = visible.flatMap(p => (p.commands ? p.commands(me) : []));
     items.push(...pageCommands.filter(item => item.group === "Go to"));

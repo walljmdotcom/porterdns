@@ -1,9 +1,11 @@
-// The Users and permissions page. The path picks the tab (/users, /groups, /sections, /zones) and the query
-// holds the rest: the user filter, the open user or group, the section, and the zone. Every change here needs
-// administration: delete on the server, except zone grants, which need modify and delete on the zone itself.
+// The Users and permissions page. The path picks the tab (/users, /groups, /tokens, /sections, /zones) and the
+// query holds the rest: the user filter, the open user or group, the section, and the zone. Every change to users,
+// groups, or grants needs administration: delete on the server, except zone grants, which need modify and delete on
+// the zone itself. Everyone sees the page: without administration: view it shows only the Tokens tab, listing the
+// caller's own tokens.
 
 import { api, ApiError, errorText as message } from "./api.js";
-import { buttonHtml, confirmDialog, esc, formatAgo, setError, sheet, showModal } from "./dom.js";
+import { buttonHtml, confirmDialog, esc, formatAgo, setError, sheet, showModal, wireCopy } from "./dom.js";
 import { navigate, param, withParam } from "./router.js";
 import { closeSheet, closeSheetOffPage, showSheet, syncSheet } from "./sheets.js";
 import { toast, undoToast } from "./toast.js";
@@ -13,12 +15,18 @@ const SHEET_ID = "users-sheet";
 
 closeSheetOffPage(SHEET_ID, "users");
 
+// `admin` tabs need administration: view; the Tokens tab shows to everyone.
 const TABS = [
-    { id: "users", path: "", label: "Users" },
-    { id: "groups", path: "groups", label: "Groups" },
-    { id: "sections", path: "sections", label: "Section access" },
-    { id: "zones", path: "zones", label: "Zone access" },
+    { id: "users", path: "", label: "Users", admin: true },
+    { id: "groups", path: "groups", label: "Groups", admin: true },
+    { id: "tokens", path: "tokens", label: "Tokens", admin: false },
+    { id: "sections", path: "sections", label: "Section access", admin: true },
+    { id: "zones", path: "zones", label: "Zone access", admin: true },
 ];
+
+// What the page is called for someone who sees only the Tokens tab.
+const TOKENS_ONLY_TITLE = "API tokens";
+const TOKENS_ONLY_BLURB = "The tokens you made for scripts and metrics scrapers.";
 
 /** Each permission section's label and what it covers. */
 export const SECTIONS = {
@@ -58,6 +66,15 @@ function same(a, b) {
 
 function canWrite(me) {
     return me.permissions.administration?.delete === true;
+}
+
+/** Whether the caller sees users, groups, grants, and everyone's tokens. */
+function canSeeAll(me) {
+    return me.permissions.administration?.view === true;
+}
+
+function visibleTabs(me) {
+    return TABS.filter(t => !t.admin || canSeeAll(me));
 }
 
 /** The groups that keep every flag on a section or a zone whatever a save says, as the server enforces. */
@@ -122,12 +139,18 @@ let view = null;
 
 /** Draws the page for the URL. Called on every change of URL while the page is showing. */
 export function renderUsers(main, { page, route, me }) {
+    const tabs = visibleTabs(me);
+    const tokensOnly = !canSeeAll(me);
+    if (tokensOnly) document.title = `${TOKENS_ONLY_TITLE} | Porter`;
+
     if (view === null || !main.contains(view.root)) {
+        const title = tokensOnly ? TOKENS_ONLY_TITLE : page.title;
+        const blurb = tokensOnly ? TOKENS_ONLY_BLURB : page.blurb;
         main.innerHTML = `
             <div class="users-page">
-                <div class="page-head"><div><h1 tabindex="-1">${esc(page.title)}</h1><p>${esc(page.blurb)}</p></div><div class="actions" id="users-actions"></div></div>
-                ${canWrite(me) ? "" : `<p class="notice" id="users-readonly">${esc(WHY.readOnly)}</p>`}
-                <nav class="tabs" aria-label="Users and permissions">${TABS.map(t => `<a href="${tabUrl(t.id)}" data-tab="${t.id}">${esc(t.label)}</a>`).join("")}</nav>
+                <div class="page-head"><div><h1 tabindex="-1">${esc(title)}</h1><p>${esc(blurb)}</p></div><div class="actions" id="users-actions"></div></div>
+                ${canWrite(me) || tokensOnly ? "" : `<p class="notice" id="users-readonly">${esc(WHY.readOnly)}</p>`}
+                <nav class="tabs" aria-label="${esc(title)}">${tabs.map(t => `<a href="${tabUrl(t.id)}" data-tab="${t.id}">${esc(t.label)}</a>`).join("")}</nav>
                 <div id="users-body"></div>
             </div>`;
         view = { main, root: main.querySelector(".users-page"), me, tab: null, data: null, gen: 0, edit: null, reopen: false };
@@ -141,7 +164,11 @@ export function renderUsers(main, { page, route, me }) {
     }
 
     view.me = me;
-    const tab = route.rest.length <= 1 ? TABS.find(t => t.path === (route.rest[0] ?? "")) : undefined;
+    // Without the Users tab, the page's own address opens the first tab there is.
+    const first = route.rest[0] ?? "";
+    const tab = route.rest.length > 1 ? undefined
+        : first === "" && tokensOnly ? tabs[0]
+            : tabs.find(t => t.path === first);
     for (const link of view.root.querySelectorAll(".tabs a")) {
         if (tab !== undefined && link.dataset.tab === tab.id) link.setAttribute("aria-current", "true");
         else link.removeAttribute("aria-current");
@@ -151,7 +178,8 @@ export function renderUsers(main, { page, route, me }) {
     if (tab === undefined) {
         view.tab = null;
         closeSheet(SHEET_ID);
-        body.innerHTML = `<div class="panel"><div class="empty"><strong>Nothing is here</strong>There's no tab at this address.<br><a class="btn" href="${ROOT}">Go to users</a></div></div>`;
+        const hidden = route.rest.length <= 1 && TABS.some(t => t.path === first);
+        body.innerHTML = `<div class="panel"><div class="empty"><strong>${hidden ? "No access" : "Nothing is here"}</strong>${hidden ? "Your account doesn't have access to this tab." : "There's no tab at this address."}<br><a class="btn" href="${ROOT}">Go to ${tokensOnly ? "your tokens" : "users"}</a></div></div>`;
         view.root.querySelector("#users-actions").innerHTML = "";
         return;
     }
@@ -203,9 +231,11 @@ function drawActions(v) {
     const disabled = why === null ? "" : `disabled aria-describedby="users-readonly"`;
     if (v.tab === "users") actions.innerHTML = `<button class="btn primary" type="button" id="new-user" ${disabled}>New user</button>`;
     else if (v.tab === "groups") actions.innerHTML = `<button class="btn primary" type="button" id="new-group" ${disabled}>New group</button>`;
+    else if (v.tab === "tokens") actions.innerHTML = `<button class="btn primary" type="button" id="new-token">New token</button>`;
     else actions.innerHTML = "";
     actions.querySelector("#new-user")?.addEventListener("click", () => openNewUser());
     actions.querySelector("#new-group")?.addEventListener("click", () => openNewGroup());
+    actions.querySelector("#new-token")?.addEventListener("click", () => openTokenSheet(v.me));
 }
 
 /** Opens, keeps, or closes the user or group sheet to match the URL, rebuilding it when `v.reopen` is set. */
@@ -1062,16 +1092,240 @@ export function holdsOnZone(grants, me, flag) {
     return grants.groups.some(g => g[flag] && me.groups.some(name => same(name, g.name)));
 }
 
-const VIEWS = { users: usersView, groups: groupsView, sections: sectionsView, zones: zonesView };
+// Tokens: the caller's own API tokens, or everyone's with administration: view
+
+const tokensView = {
+    skeleton: () => `
+        <div class="toolbar"><span class="muted">For scripts and metrics scrapers. A token can do only what it was given and what its maker can still do.</span></div>
+        <div class="panel table-panel" id="users-content"><div class="empty">Loading…</div></div>`,
+
+    wire(v, body) {
+        body.querySelector("#users-content").addEventListener("click", event => {
+            const button = event.target instanceof Element ? event.target.closest("button[data-token]") : null;
+            const token = button === null ? undefined : v.data?.tokens.find(t => t.id === button.dataset.token);
+            if (token === undefined) return;
+            if (button.dataset.action === "edit") openTokenSheet(v.me, token);
+            else revokeToken(token);
+        });
+    },
+
+    async load() {
+        const tokens = await api.get("/tokens");
+        return { tokens: tokens.items };
+    },
+
+    async draw(v) {
+        const me = v.me;
+        const everyone = canSeeAll(me);
+        const adminModify = me.permissions.administration?.modify === true;
+        const adminDelete = canWrite(me);
+        const content = v.root.querySelector("#users-content");
+
+        if (v.data.tokens.length === 0) {
+            content.innerHTML = `<div class="empty"><strong>No API tokens</strong>Create one for a script or a metrics scraper.</div>`;
+            return;
+        }
+        content.innerHTML = `
+            <table class="table">
+                <thead><tr><th>Name</th>${everyone ? "<th>Owner</th>" : ""}<th>Can do</th><th class="hide-narrow">Created</th><th>Last used</th><th class="hide-narrow">Expires</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                <tbody>${v.data.tokens.map(t => {
+                    const own = same(t.createdBy, me.username);
+                    const edit = own || adminModify ? `<button class="btn small quiet" type="button" data-token="${esc(t.id)}" data-action="edit">Edit</button>` : "";
+                    const revoke = own || adminDelete ? `<button class="btn small quiet bad" type="button" data-token="${esc(t.id)}" data-action="revoke">Revoke</button>` : "";
+                    return `<tr>
+                        <td><b>${esc(t.name)}</b></td>
+                        ${everyone ? `<td>${esc(t.createdBy)}${own ? ` <span class="chip brass">You</span>` : ""}</td>` : ""}
+                        <td>${grantsHtml(t.permissions)}</td>
+                        <td class="muted hide-narrow">${esc(formatAgo(t.createdAt))}</td>
+                        <td>${t.lastUsedAt ? `${esc(formatAgo(t.lastUsedAt))}${t.lastUsedFrom ? `<div class="client-ip">from ${esc(t.lastUsedFrom)}</div>` : ""}` : `<span class="muted">Never</span>`}</td>
+                        <td class="muted hide-narrow">${t.expiresAt ? esc(new Date(t.expiresAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })) : "Never"}</td>
+                        <td><div class="row-actions">${edit}${revoke}</div></td>
+                    </tr>`;
+                }).join("")}</tbody>
+            </table>`;
+    },
+};
+
+/** A token's flags as a short list: "Dashboard: view · Zones: view, modify", or "Nothing" when it has none. */
+function grantsHtml(permissions) {
+    const parts = Object.entries(permissions)
+        .map(([section, flags]) => [section, FLAGS.filter(f => flags[f])])
+        .filter(([, flags]) => flags.length > 0)
+        .map(([section, flags]) => `${esc(sectionLabel(section))}: ${flags.join(", ")}`);
+    return parts.length ? parts.join(`<span class="muted"> · </span>`) : `<span class="muted">Nothing</span>`;
+}
+
+/** The local date an expiry falls on, as a date input holds it. */
+function localDate(iso) {
+    const at = new Date(iso);
+    const pad = n => String(n).padStart(2, "0");
+    return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+}
+
+/**
+ * Opens the sheet that creates a token, or edits `token` when one is given. A flag the caller lacks can't be added,
+ * but one the token already holds stays ticked and can be cleared. An edit sends only the fields that changed.
+ */
+function openTokenSheet(me, token = null) {
+    closeSheet(SHEET_ID);
+    const editing = token !== null;
+    const has = (section, flag) => editing && token.permissions[section]?.[flag] === true;
+    const sections = Object.keys(me.permissions);
+    const rows = sections.map(section => `
+        <tr>
+            <th scope="row"><span class="name">${esc(sectionLabel(section))}</span>${section in SECTIONS ? `<span class="sub">${esc(SECTIONS[section][1])}</span>` : ""}</th>
+            ${FLAGS.map(flag => {
+                const held = me.permissions[section][flag] === true;
+                const kept = has(section, flag);
+                const note = held ? "" : kept ? " (you don't hold this; the token keeps it unless you clear it)" : " (you don't hold this)";
+                return `<td class="c"><input type="checkbox" data-section="${esc(section)}" data-flag="${flag}" aria-label="${esc(sectionLabel(section))}: ${flag}${note}" ${kept ? "checked" : ""} ${held || kept ? "" : "disabled"}></td>`;
+            }).join("")}
+        </tr>`).join("");
+
+    const dialog = sheet(
+        SHEET_ID,
+        editing ? `Edit ${token.name}` : "Create an API token",
+        `
+        ${editing ? `<p class="muted">Made by <b>${esc(token.createdBy)}</b>. Its secret stays the same, and changes apply to its next request.</p>` : ""}
+        <div class="field">
+            <label for="token-name">Name</label>
+            <input class="input" id="token-name" maxlength="255" autocomplete="off" placeholder="What will use it, like grafana-scrape" aria-describedby="token-name-error">
+            <p class="err" id="token-name-error"></p>
+        </div>
+        <div class="field">
+            <label for="token-expires">Expires</label>
+            <input class="input" id="token-expires" type="date" aria-describedby="token-expires-hint token-expires-error">
+            <span class="hint" id="token-expires-hint">At the end of that day. Leave it empty for a token that doesn't expire.</span>
+            <p class="err" id="token-expires-error"></p>
+        </div>
+        <fieldset class="field">
+            <legend>What it can do</legend>
+            <p class="hint">${editing ? "It can gain only what you can do yourself, and keeps what it holds until you clear it. It never does more than its maker can do." : "Never more than you can do yourself, and it loses anything you lose later."} A token can't manage users, access, or other tokens.</p>
+            <table class="table compact matrix"><thead><tr><th>Section</th><th class="c">View</th><th class="c">Modify</th><th class="c">Delete</th></tr></thead><tbody>${rows}</tbody></table>
+            <p class="err" id="token-permissions-error"></p>
+        </fieldset>
+        <p class="err" id="token-error" role="alert"></p>`,
+        `<button class="btn quiet" type="button" data-close>Cancel</button><button class="btn primary" type="submit">${editing ? "Save" : "Create token"}</button>`
+    );
+
+    const name = dialog.querySelector("#token-name");
+    const expires = dialog.querySelector("#token-expires");
+    const startExpiry = editing && token.expiresAt ? localDate(token.expiresAt) : "";
+    name.value = editing ? token.name : "";
+    expires.value = startExpiry;
+
+    dialog.querySelector("form").addEventListener("submit", async event => {
+        event.preventDefault();
+        if (dialog.dataset.done === "true") {
+            dialog.close();
+            return;
+        }
+        for (const id of ["token-name-error", "token-expires-error", "token-permissions-error", "token-error"]) setError(dialog, id, null);
+        const trimmed = name.value.trim();
+        if (trimmed === "") {
+            setError(dialog, "token-name-error", "Enter a name.");
+            name.focus();
+            return;
+        }
+
+        const permissions = {};
+        for (const box of dialog.querySelectorAll("input[data-section]")) {
+            const flags = permissions[box.dataset.section] ?? (permissions[box.dataset.section] = { view: false, modify: false, delete: false });
+            flags[box.dataset.flag] = box.checked;
+        }
+        const expiresAt = expires.value ? new Date(expires.value + "T23:59:59.999").toISOString() : null;
+
+        const submit = dialog.querySelector("button[type=submit]");
+        submit.disabled = true;
+        try {
+            if (!editing) {
+                const created = await api.post("/tokens", { name: trimmed, permissions, expiresAt });
+                showSecret(dialog, created);
+            } else {
+                const patch = {};
+                if (trimmed !== token.name) patch.name = trimmed;
+                if (expires.value !== startExpiry) patch.expiresAt = expiresAt;
+                if (sections.some(s => FLAGS.some(f => permissions[s][f] !== has(s, f)))) patch.permissions = permissions;
+                if (Object.keys(patch).length > 0) {
+                    const saved = await api.patch(`/tokens/${encodeURIComponent(token.id)}`, patch);
+                    toast(`Saved ${saved.name}.`);
+                }
+                dialog.close();
+            }
+            refresh();
+        } catch (error) {
+            submit.disabled = false;
+            let shown = false;
+            if (error instanceof ApiError && error.errors) {
+                for (const [field, messages] of Object.entries(error.errors)) {
+                    const id = field === "name" ? "token-name-error" : field === "expiresAt" ? "token-expires-error" : field.startsWith("permissions") ? "token-permissions-error" : null;
+                    if (id !== null && Array.isArray(messages) && messages.length) {
+                        const section = field.startsWith("permissions.") ? sectionLabel(field.slice("permissions.".length)) + ": " : "";
+                        setError(dialog, id, section + messages[0]);
+                        shown = true;
+                    }
+                }
+            }
+            if (!shown) setError(dialog, "token-error", message(error));
+        }
+    });
+
+    showModal(dialog);
+    name.focus();
+}
+
+/** Turns the create sheet into the one view of the new token's secret. */
+function showSecret(dialog, created) {
+    dialog.dataset.done = "true";
+    dialog.querySelector(".sheet-body").innerHTML = `
+        <p><b>${esc(created.name)}</b> is ready. Copy it now: it won't be shown again.</p>
+        <div class="field">
+            <label for="token-secret">Token</label>
+            <div class="copy-row">
+                <input class="input secret" id="token-secret" readonly value="${esc(created.token)}">
+                <button class="btn" type="button" id="token-copy">Copy</button>
+            </div>
+            <span class="hint">Send it as <code>Authorization: Bearer</code> followed by the token.</span>
+        </div>`;
+    const footer = dialog.querySelector("footer");
+    footer.innerHTML = `<button class="btn primary" type="submit">Done</button>`;
+    const input = dialog.querySelector("#token-secret");
+    wireCopy(dialog.querySelector("#token-copy"), input);
+    input.focus();
+    input.select();
+}
+
+async function revokeToken(token) {
+    const confirmed = await confirmDialog({
+        title: `Revoke ${token.name}?`,
+        text: "Anything using it stops working on its next request. A revoked token can't be brought back; make a new one instead.",
+        confirmLabel: "Revoke",
+    });
+    if (!confirmed) return;
+    try {
+        await api.delete(`/tokens/${encodeURIComponent(token.id)}`);
+        toast(`Revoked ${token.name}.`);
+    } catch (error) {
+        fail(error);
+    }
+    refresh();
+}
+
+const VIEWS = { users: usersView, groups: groupsView, tokens: tokensView, sections: sectionsView, zones: zonesView };
 
 /** The page's items for the command palette. */
 export function usersCommands(me) {
-    const hint = "Users and permissions";
-    const items = [
-        { group: "Go to", label: "Groups", hint, kind: "Page", run: () => navigate(tabUrl("groups")) },
-        { group: "Go to", label: "Section access", hint, kind: "Page", run: () => navigate(tabUrl("sections")) },
-        { group: "Go to", label: "Zone access", hint, kind: "Page", run: () => navigate(tabUrl("zones")) },
-    ];
+    const hint = canSeeAll(me) ? "Users and permissions" : TOKENS_ONLY_TITLE;
+    const items = [];
+    if (canSeeAll(me)) {
+        items.push({ group: "Go to", label: "Groups", hint, kind: "Page", run: () => navigate(tabUrl("groups")) });
+        items.push({ group: "Go to", label: "Section access", hint, kind: "Page", run: () => navigate(tabUrl("sections")) });
+        items.push({ group: "Go to", label: "Zone access", hint, kind: "Page", run: () => navigate(tabUrl("zones")) });
+    }
+    items.push({ group: "Actions", label: "Create an API token", hint, kind: "Access", run: () => {
+        navigate(tabUrl("tokens"));
+        openTokenSheet(me);
+    } });
     if (canWrite(me)) {
         items.push({ group: "Actions", label: "New local user", hint, kind: "Users", run: () => {
             navigate(tabUrl("users"));

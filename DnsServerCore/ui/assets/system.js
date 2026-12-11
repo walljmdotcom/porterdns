@@ -1,18 +1,17 @@
-// The System page. The path picks the tab: /system/access (also reached as /tokens and /sessions), /log, and
-// /about. On the log tab the query holds the rest, after the day in the path: the text filter (`q`) and the page of
-// older lines (`cursor`).
+// The System page. The path picks the tab: /system/access (also reached as /sessions), /log, and /about. On the log
+// tab the query holds the rest, after the day in the path: the text filter (`q`) and the page of older lines
+// (`cursor`). API tokens live on the Users page; /system/tokens, where they used to be, goes there.
 
 import { api, ApiError, apiUrl, errorText } from "./api.js";
-import { confirmDialog, esc, formatAgo, setError, sheet, showModal, wireCopy } from "./dom.js";
+import { confirmDialog, esc, formatAgo } from "./dom.js";
 import { LOGIN, currentLocation, navigate, param, parseRoute, withParam } from "./router.js";
 import { closeSheet, closeSheetOffPage } from "./sheets.js";
 import { toast } from "./toast.js";
-import { SECTIONS, sectionLabel } from "./users.js";
 
 const ROOT = "/system";
 const SHEET_ID = "system-sheet";
 const LOG_PAGE = 200;
-const FLAGS = ["view", "modify", "delete"];
+const TOKENS_PAGE = "/users/tokens";
 
 closeSheetOffPage(SHEET_ID, "system");
 
@@ -23,7 +22,7 @@ const TABS = [
 ];
 
 // Paths that open a tab at one of its sections; the shell's account menu links to these.
-const ALIASES = { tokens: ["access", "tokens"], sessions: ["access", "sessions"] };
+const ALIASES = { sessions: ["access", "sessions"] };
 
 function can(me, section, flag) {
     return me.permissions[section]?.[flag] === true;
@@ -44,6 +43,11 @@ let view = null;
 
 /** Draws the page for the URL. Called on every change of URL while the page is showing. */
 export function renderSystem(main, { page, route, me }) {
+    if (route.rest[0] === "tokens" && route.rest.length === 1) {
+        navigate(TOKENS_PAGE, { replace: true });
+        return;
+    }
+
     const tabs = TABS.filter(t => t.can(me));
     if (view === null || !main.contains(view.root)) {
         main.innerHTML = `
@@ -121,23 +125,16 @@ async function show(v, route, anchor) {
     }
 }
 
-// Access: API tokens and signed-in sessions
+// Access: signed-in sessions, with when each token was last used
 
 const accessView = {
     skeleton: v => `
         <div id="system-content">
-            <h2 class="section-title" id="tokens">API tokens<span class="meta">For scripts and Grafana. A token can do only what it was given and what its maker can still do.</span><button class="btn small" type="button" id="new-token">Create token</button></h2>
-            <div class="panel table-panel section-gap" id="token-table"><div class="empty">Loading…</div></div>
-            <h2 class="section-title" id="sessions">Signed-in sessions<span class="meta">${can(v.me, "administration", "view") ? "Everyone's web UI sessions, and when each token was last used." : "Your web UI sessions, and when your tokens were last used."}</span></h2>
+            <h2 class="section-title" id="sessions">Signed-in sessions<span class="meta">${can(v.me, "administration", "view") ? "Everyone's web UI sessions, and when each token was last used." : "Your web UI sessions, and when your tokens were last used."}</span><a class="btn small" href="${TOKENS_PAGE}">API tokens</a></h2>
             <div class="panel table-panel section-gap" id="session-table"><div class="empty">Loading…</div></div>
         </div>`,
 
     wire(v, body) {
-        body.querySelector("#new-token").addEventListener("click", () => openTokenSheet(v));
-        body.querySelector("#token-table").addEventListener("click", event => {
-            const button = event.target instanceof Element ? event.target.closest("button[data-revoke]") : null;
-            if (button !== null) revokeToken(v, button.dataset.revoke);
-        });
         body.querySelector("#session-table").addEventListener("click", event => {
             const button = event.target instanceof Element ? event.target.closest("button[data-sign-out]") : null;
             if (button !== null) signOutSession(v, button.dataset.signOut);
@@ -151,28 +148,8 @@ const accessView = {
 
     async draw(v) {
         const me = v.me;
-        const everyone = can(me, "administration", "view");
         const adminDelete = can(me, "administration", "delete");
         const own = name => name.toLowerCase() === me.username.toLowerCase();
-
-        const tokens = v.root.querySelector("#token-table");
-        if (v.data.tokens.length === 0) {
-            tokens.innerHTML = `<div class="empty"><strong>No API tokens</strong>Create one for a script or a metrics scraper.</div>`;
-        } else {
-            tokens.innerHTML = `
-                <table class="table">
-                    <thead><tr><th>Name</th>${everyone ? "<th>Made by</th>" : ""}<th>Can do</th><th class="hide-narrow">Created</th><th>Last used</th><th class="hide-narrow">Expires</th><th><span class="sr-only">Actions</span></th></tr></thead>
-                    <tbody>${v.data.tokens.map(t => `<tr>
-                        <td><b>${esc(t.name)}</b></td>
-                        ${everyone ? `<td>${esc(t.createdBy)}${own(t.createdBy) ? ` <span class="chip brass">You</span>` : ""}</td>` : ""}
-                        <td>${grantsHtml(t.permissions)}</td>
-                        <td class="muted hide-narrow">${esc(formatAgo(t.createdAt))}</td>
-                        <td>${t.lastUsedAt ? `${esc(formatAgo(t.lastUsedAt))}${t.lastUsedFrom ? `<div class="client-ip">from ${esc(t.lastUsedFrom)}</div>` : ""}` : `<span class="muted">Never</span>`}</td>
-                        <td class="muted hide-narrow">${t.expiresAt ? esc(new Date(t.expiresAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })) : "Never"}</td>
-                        <td><div class="row-actions">${own(t.createdBy) || adminDelete ? `<button class="btn small quiet bad" type="button" data-revoke="${esc(t.id)}">Revoke</button>` : ""}</div></td>
-                    </tr>`).join("")}</tbody>
-                </table>`;
-        }
 
         const rows = [
             ...v.data.sessions.map(s => ({
@@ -201,15 +178,6 @@ const accessView = {
     },
 };
 
-/** A token's flags as a short list: "Dashboard: view · Zones: view, modify", or "Nothing" when it has none. */
-function grantsHtml(permissions) {
-    const parts = Object.entries(permissions)
-        .map(([section, flags]) => [section, FLAGS.filter(f => flags[f])])
-        .filter(([, flags]) => flags.length > 0)
-        .map(([section, flags]) => `${esc(sectionLabel(section))}: ${flags.join(", ")}`);
-    return parts.length ? parts.join(`<span class="muted"> · </span>`) : `<span class="muted">Nothing</span>`;
-}
-
 /** "Firefox on Linux" from a user agent, or "" when there's none. */
 function browserName(agent) {
     if (!agent) return "";
@@ -226,133 +194,6 @@ function browserName(agent) {
                         : null;
     if (browser && os) return `${browser} on ${os}`;
     return browser ?? (agent.length > 40 ? agent.slice(0, 40) + "…" : agent);
-}
-
-function openTokenSheet(v) {
-    closeSheet(SHEET_ID);
-    const me = v.me;
-    const sections = Object.keys(me.permissions);
-    const rows = sections.map(section => `
-        <tr>
-            <th scope="row"><span class="name">${esc(sectionLabel(section))}</span>${section in SECTIONS ? `<span class="sub">${esc(SECTIONS[section][1])}</span>` : ""}</th>
-            ${FLAGS.map(flag => {
-                const held = me.permissions[section][flag] === true;
-                return `<td class="c"><input type="checkbox" data-section="${esc(section)}" data-flag="${flag}" aria-label="${esc(sectionLabel(section))}: ${flag}${held ? "" : " (you don't hold this)"}" ${held ? "" : "disabled"}></td>`;
-            }).join("")}
-        </tr>`).join("");
-
-    const dialog = sheet(
-        SHEET_ID,
-        "Create an API token",
-        `
-        <div class="field">
-            <label for="token-name">Name</label>
-            <input class="input" id="token-name" maxlength="255" autocomplete="off" placeholder="What will use it, like grafana-scrape" aria-describedby="token-name-error">
-            <p class="err" id="token-name-error"></p>
-        </div>
-        <div class="field">
-            <label for="token-expires">Expires</label>
-            <input class="input" id="token-expires" type="date" aria-describedby="token-expires-hint token-expires-error">
-            <span class="hint" id="token-expires-hint">At the end of that day. Leave it empty for a token that doesn't expire.</span>
-            <p class="err" id="token-expires-error"></p>
-        </div>
-        <fieldset class="field">
-            <legend>What it can do</legend>
-            <p class="hint">Never more than you can do yourself, and it loses anything you lose later. A token can't manage users, access, or other tokens.</p>
-            <table class="table compact matrix"><thead><tr><th>Section</th><th class="c">View</th><th class="c">Modify</th><th class="c">Delete</th></tr></thead><tbody>${rows}</tbody></table>
-            <p class="err" id="token-permissions-error"></p>
-        </fieldset>
-        <p class="err" id="token-error" role="alert"></p>`,
-        `<button class="btn quiet" type="button" data-close>Cancel</button><button class="btn primary" type="submit">Create token</button>`
-    );
-
-    const name = dialog.querySelector("#token-name");
-    const expires = dialog.querySelector("#token-expires");
-
-    dialog.querySelector("form").addEventListener("submit", async event => {
-        event.preventDefault();
-        if (dialog.dataset.done === "true") {
-            dialog.close();
-            return;
-        }
-        for (const id of ["token-name-error", "token-expires-error", "token-permissions-error", "token-error"]) setError(dialog, id, null);
-        if (name.value.trim() === "") {
-            setError(dialog, "token-name-error", "Enter a name.");
-            name.focus();
-            return;
-        }
-
-        const permissions = {};
-        for (const box of dialog.querySelectorAll("input[data-section]")) {
-            const flags = permissions[box.dataset.section] ?? (permissions[box.dataset.section] = { view: false, modify: false, delete: false });
-            flags[box.dataset.flag] = box.checked;
-        }
-        const expiresAt = expires.value ? new Date(expires.value + "T23:59:59.999").toISOString() : null;
-
-        const submit = dialog.querySelector("button[type=submit]");
-        submit.disabled = true;
-        try {
-            const created = await api.post("/tokens", { name: name.value.trim(), permissions, expiresAt });
-            showSecret(dialog, created);
-            refresh();
-        } catch (error) {
-            submit.disabled = false;
-            let shown = false;
-            if (error instanceof ApiError && error.errors) {
-                for (const [field, messages] of Object.entries(error.errors)) {
-                    const id = field === "name" ? "token-name-error" : field === "expiresAt" ? "token-expires-error" : field.startsWith("permissions") ? "token-permissions-error" : null;
-                    if (id !== null && Array.isArray(messages) && messages.length) {
-                        const section = field.startsWith("permissions.") ? sectionLabel(field.slice("permissions.".length)) + ": " : "";
-                        setError(dialog, id, section + messages[0]);
-                        shown = true;
-                    }
-                }
-            }
-            if (!shown) setError(dialog, "token-error", errorText(error));
-        }
-    });
-
-    showModal(dialog);
-    name.focus();
-}
-
-/** Turns the create sheet into the one view of the new token's secret. */
-function showSecret(dialog, created) {
-    dialog.dataset.done = "true";
-    dialog.querySelector(".sheet-body").innerHTML = `
-        <p><b>${esc(created.name)}</b> is ready. Copy it now: it won't be shown again.</p>
-        <div class="field">
-            <label for="token-secret">Token</label>
-            <div class="copy-row">
-                <input class="input secret" id="token-secret" readonly value="${esc(created.token)}">
-                <button class="btn" type="button" id="token-copy">Copy</button>
-            </div>
-            <span class="hint">Send it as <code>Authorization: Bearer</code> followed by the token.</span>
-        </div>`;
-    const footer = dialog.querySelector("footer");
-    footer.innerHTML = `<button class="btn primary" type="submit">Done</button>`;
-    const input = dialog.querySelector("#token-secret");
-    wireCopy(dialog.querySelector("#token-copy"), input);
-    input.focus();
-    input.select();
-}
-
-async function revokeToken(v, id) {
-    const token = v.data.tokens.find(t => t.id === id);
-    if (token === undefined) return;
-    const confirmed = await confirmDialog({
-        title: `Revoke ${token.name}?`,
-        text: "Anything using it stops working on its next request. A revoked token can't be brought back; make a new one instead.",
-        confirmLabel: "Revoke",
-    });
-    if (!confirmed) return;
-    try {
-        await api.delete(`/tokens/${encodeURIComponent(id)}`);
-        toast(`Revoked ${token.name}.`);
-    } catch (error) {
-        fail(error);
-    }
-    refresh();
 }
 
 async function signOutSession(v, id) {
@@ -551,9 +392,5 @@ export function systemCommands(me) {
     const allowed = id => TABS.some(t => t.id === id && t.can(me));
     if (allowed("log")) items.push({ group: "Go to", label: "Server log", hint, kind: "Page", run: () => navigate(tabUrl("log")) });
     items.push({ group: "Go to", label: "About Porter", hint, kind: "Page", run: () => navigate(tabUrl("about")) });
-    items.push({ group: "Actions", label: "Create an API token", hint, kind: "Access", run: () => {
-        navigate(tabUrl("access"));
-        if (view !== null) openTokenSheet(view);
-    } });
     return items;
 }

@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -169,6 +170,72 @@ internal sealed class MergePatch
             return false;
         }
 
+        return true;
+    }
+
+    /// <summary>
+    /// Reads an RFC 3339 time, as a create body would, converted to UTC. Null is a value only when
+    /// <paramref name="nullable"/> is set.
+    /// </summary>
+    /// <returns>Whether the field is present and valid.</returns>
+    public bool TryGetTimestamp(string name, bool nullable, out DateTime? value)
+    {
+        value = null;
+        if (!_body.TryGetPropertyValue(name, out JsonNode? node))
+            return false;
+
+        if (node is null)
+        {
+            if (!nullable)
+                Errors[name] = ["Can't be null."];
+
+            return nullable;
+        }
+
+        if ((node.GetValueKind() == JsonValueKind.String) && TryReadTimestamp(node, out DateTime time))
+        {
+            value = time;
+            return true;
+        }
+
+        Errors[name] = ["Must be an RFC 3339 time."];
+        return false;
+    }
+
+    /// <summary>Reads a time with the converter create bodies use.</summary>
+    private static bool TryReadTimestamp(JsonNode node, out DateTime value)
+    {
+        value = default;
+        try
+        {
+            value = node.Deserialize(ApiJson.TypeInfo<DateTime>());
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Reads an object field, which can't be null.</summary>
+    /// <returns>Whether the field is present and an object.</returns>
+    public bool TryGetObject(string name, [NotNullWhen(true)] out JsonObject? value)
+    {
+        value = null;
+        if (!_body.TryGetPropertyValue(name, out JsonNode? node))
+            return false;
+
+        if (node is not JsonObject found)
+        {
+            Errors[name] = [node is null ? "Can't be null." : "Must be an object."];
+            return false;
+        }
+
+        value = found;
         return true;
     }
 

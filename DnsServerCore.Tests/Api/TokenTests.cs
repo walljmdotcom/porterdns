@@ -351,6 +351,287 @@ public sealed class TokenTests : IClassFixture<RunningWebService>
         (await _web.V1Async(HttpMethod.Get, "me", session: current)).Expect(HttpStatusCode.OK);
     }
 
+    /// <summary>
+    /// The token starts as "orig", holding dashboard: view and expiring at <see cref="StartExpiry"/>; its maker also
+    /// holds logs: view. Each row is a patch and what the token holds after it.
+    /// </summary>
+    [Theory]
+    [InlineData(1, """{}""", "orig", true, false, StartExpiry)]
+    [InlineData(2, """{"name":"  renamed  "}""", "renamed", true, false, StartExpiry)]
+    [InlineData(3, """{"permissions":{"logs":{"view":true}}}""", "orig", true, true, StartExpiry)]
+    [InlineData(4, """{"permissions":{"dashboard":null}}""", "orig", false, false, StartExpiry)]
+    [InlineData(
+        5,
+        """{"permissions":{"dashboard":{"view":false},"logs":{"view":true}}}""",
+        "orig",
+        false,
+        true,
+        StartExpiry
+    )]
+    [InlineData(6, """{"permissions":{"dashboard":{"modify":null},"logs":{}}}""", "orig", true, false, StartExpiry)]
+    [InlineData(7, """{"expiresAt":"2099-01-02T03:04:05.678Z"}""", "orig", true, false, NewExpiry)]
+    [InlineData(8, """{"expiresAt":"2099-01-02T05:04:05.678+02:00"}""", "orig", true, false, NewExpiry)]
+    [InlineData(9, """{"expiresAt":null}""", "orig", true, false, null)]
+    [InlineData(
+        10,
+        """{"name":"all","permissions":{"logs":{"view":true}},"expiresAt":"2099-01-02T03:04:05.678Z"}""",
+        "all",
+        true,
+        true,
+        NewExpiry
+    )]
+    [InlineData(
+        11,
+        """{"name":"cleared","expiresAt":null,"permissions":{"dashboard":null}}""",
+        "cleared",
+        false,
+        false,
+        null
+    )]
+    public async Task Editing_ChangesOnlyTheFieldsSent(
+        int run,
+        string patch,
+        string name,
+        bool dashboard,
+        bool logs,
+        string? expiresAt
+    )
+    {
+        string user = await _web.CreateUserAsync("tok-edit-" + run.ToString(CultureInfo.InvariantCulture));
+        _web.AuthManager.SetPermission(PermissionSection.Logs, UserNamed(user), PermissionFlag.View);
+        string session = await _web.WebSignInAsync(user);
+        string id = await CreateOrigAsync(session);
+
+        V1Reply reply = await PatchAsync(id, patch, session);
+
+        JsonElement edited = reply.Expect(HttpStatusCode.OK).Json;
+        Assert.False(edited.TryGetProperty("token", out _));
+        JsonElement listed = Assert.Single(Items(await _web.V1Async(HttpMethod.Get, "tokens", session: session)));
+
+        foreach (JsonElement record in (ReadOnlySpan<JsonElement>)[edited, listed])
+        {
+            Assert.Equal(id, record.GetProperty("id").GetString());
+            Assert.Equal(name, record.GetProperty("name").GetString());
+            Assert.Equal(dashboard, Holds(record, "dashboard", "view"));
+            Assert.Equal(logs, Holds(record, "logs", "view"));
+            Assert.False(Holds(record, "dashboard", "modify"));
+            Assert.Equal(expiresAt, record.GetProperty("expiresAt").GetString());
+        }
+    }
+
+    /// <summary>A caller edits their own token with a session alone, and anyone's with administration modify.</summary>
+    [Theory]
+    [InlineData(1, true, (int)PermissionFlag.None, HttpStatusCode.OK)]
+    [InlineData(2, false, (int)PermissionFlag.None, HttpStatusCode.NotFound)]
+    [InlineData(3, false, (int)PermissionFlag.View, HttpStatusCode.NotFound)]
+    [InlineData(4, false, (int)(PermissionFlag.View | PermissionFlag.Delete), HttpStatusCode.NotFound)]
+    [InlineData(5, false, (int)PermissionFlag.ViewModify, HttpStatusCode.OK)]
+    [InlineData(6, false, (int)PermissionFlag.Modify, HttpStatusCode.OK)]
+    public async Task Editing_YourOwnNeedsASession_AndSomeoneElsesNeedsAdministrationModify(
+        int run,
+        bool own,
+        int editorFlags,
+        HttpStatusCode expected
+    )
+    {
+        string suffix = run.ToString(CultureInfo.InvariantCulture);
+        string maker = await _web.CreateUserAsync("tok-edit-maker-" + suffix);
+        string makerSession = await _web.WebSignInAsync(maker);
+        string id = await CreateOrigAsync(makerSession);
+
+        string editorSession = makerSession;
+        if (!own)
+        {
+            string editor = await _web.CreateUserAsync("tok-edit-editor-" + suffix);
+            if (editorFlags != 0)
+            {
+                _web.AuthManager.SetPermission(
+                    PermissionSection.Administration,
+                    UserNamed(editor),
+                    (PermissionFlag)editorFlags
+                );
+            }
+
+            editorSession = await _web.WebSignInAsync(editor);
+        }
+
+        V1Reply reply = await PatchAsync(id, """{"name":"edited"}""", editorSession);
+
+        if (expected == HttpStatusCode.OK)
+            Assert.Equal("edited", reply.Expect(HttpStatusCode.OK).Json.GetProperty("name").GetString());
+        else
+            reply.Expect(expected, "not-found");
+
+        string stored = expected == HttpStatusCode.OK ? "edited" : "orig";
+        Assert.Equal(stored, StoredTokenOf(maker).TokenName);
+    }
+
+    [Fact]
+    public async Task Editing_FromAToken_IsForbidden_EvenItsOwn()
+    {
+        string session = await _web.AdminSessionAsync();
+        (string id, string token) = await _web.CreateApiTokenAsync(
+            session,
+            new { administration = WebServiceHarness.Flags(true, true, true) },
+            "admin edit from token"
+        );
+
+        V1Reply reply = await _web.V1WithTokenAsync(HttpMethod.Patch, "tokens/" + id, token, Json("""{"name":"x"}"""));
+
+        reply.Expect(HttpStatusCode.Forbidden, "forbidden");
+        Assert.Equal(JsonValueKind.Null, reply.Json.GetProperty("required").ValueKind);
+        Assert.Contains(_web.AuthManager.Sessions, s => s.TokenName == "admin edit from token");
+    }
+
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("revoked")]
+    [InlineData("expired")]
+    public async Task Editing_ATokenThatIsntLive_IsNotFound(string state)
+    {
+        string user = await _web.CreateUserAsync("tok-edit-gone-" + state);
+        string session = await _web.WebSignInAsync(user);
+        string id = await CreateOrigAsync(session);
+
+        switch (state)
+        {
+            case "unknown":
+                id = new string('0', 32);
+                break;
+
+            case "revoked":
+                (await _web.V1Async(HttpMethod.Delete, "tokens/" + id, session: session))
+                    .Expect(HttpStatusCode.NoContent);
+                break;
+
+            case "expired":
+                UserSession token = StoredTokenOf(user);
+                _web.AuthManager.EditScopedToken(
+                    token,
+                    UserNamed(user),
+                    token.TokenName,
+                    token.TokenPermissions,
+                    DateTime.UtcNow.AddMinutes(-1)
+                );
+                break;
+        }
+
+        (await PatchAsync(id, """{"name":"back"}""", session)).Expect(HttpStatusCode.NotFound, "not-found");
+        (await PatchAsync(id, """{"name":"back"}""", await _web.AdminSessionAsync()))
+            .Expect(HttpStatusCode.NotFound, "not-found");
+    }
+
+    /// <summary>
+    /// The maker holds dashboard: view and logs: view through their own grant, and nothing on settings. The token
+    /// starts as "orig" with dashboard: view.
+    /// </summary>
+    [Theory]
+    [InlineData(1, """{"permissions":{"weather":{"view":true}}}""", "permissions.weather")]
+    [InlineData(2, """{"permissions":{"settings":{"view":true}}}""", "permissions.settings")]
+    [InlineData(3, """{"permissions":{"dashboard":{"modify":true}}}""", "permissions.dashboard")]
+    [InlineData(4, """{"permissions":{"logs":{"view":true,"delete":true}}}""", "permissions.logs")]
+    [InlineData(5, """{"permissions":{"dashboard":{"view":"yes"}}}""", "permissions.dashboard")]
+    [InlineData(6, """{"permissions":{"dashboard":true}}""", "permissions.dashboard")]
+    [InlineData(7, """{"permissions":null}""", "permissions")]
+    [InlineData(8, """{"permissions":[]}""", "permissions")]
+    [InlineData(9, """{"expiresAt":"2001-01-01T00:00:00.000Z"}""", "expiresAt")]
+    [InlineData(10, """{"expiresAt":"tomorrow"}""", "expiresAt")]
+    [InlineData(11, """{"expiresAt":5}""", "expiresAt")]
+    [InlineData(12, """{"name":""}""", "name")]
+    [InlineData(13, """{"name":"   "}""", "name")]
+    [InlineData(14, """{"name":null}""", "name")]
+    [InlineData(15, """{"name":7}""", "name")]
+    [InlineData(16, """{"name":"ok","permissions":{"settings":{"view":true}}}""", "permissions.settings")]
+    [InlineData(
+        17,
+        """{"name":"ok","permissions":{"logs":{"view":true}},"expiresAt":"2001-01-01T00:00:00.000Z"}""",
+        "expiresAt"
+    )]
+    public async Task ABadEdit_NamesTheField_AndChangesNothing(int run, string patch, string field)
+    {
+        string user = await _web.CreateUserAsync("tok-edit-bad-" + run.ToString(CultureInfo.InvariantCulture));
+        _web.AuthManager.SetPermission(PermissionSection.Logs, UserNamed(user), PermissionFlag.View);
+        string session = await _web.WebSignInAsync(user);
+        string id = await CreateOrigAsync(session);
+
+        V1Reply reply = await PatchAsync(id, patch, session);
+
+        reply.Expect(HttpStatusCode.UnprocessableEntity, "validation-failed");
+        Assert.True(reply.Json.GetProperty("errors").TryGetProperty(field, out _), reply.ToString());
+
+        UserSession stored = StoredTokenOf(user);
+        Assert.Equal("orig", stored.TokenName);
+        Assert.Equal(DateTime.Parse(StartExpiry, CultureInfo.InvariantCulture).ToUniversalTime(), stored.ExpiresAt);
+        KeyValuePair<PermissionSection, PermissionFlag> only = Assert.Single(stored.TokenPermissions);
+        Assert.Equal(PermissionSection.Dashboard, only.Key);
+        Assert.Equal(PermissionFlag.View, only.Value);
+    }
+
+    /// <summary>
+    /// An edit reaches the token's very next request, narrowing or widening it, and the token still holds only what
+    /// its maker holds too. The secret doesn't change.
+    /// </summary>
+    [Fact]
+    public async Task AnEdit_AppliesToTheTokensNextRequest_StillCappedByItsMaker()
+    {
+        string user = await _web.CreateUserAsync("tok-edit-applies");
+        User maker = UserNamed(user);
+        _web.AuthManager.SetPermission(PermissionSection.Administration, maker, PermissionFlag.View);
+        string session = await _web.WebSignInAsync(user);
+        string admin = await _web.AdminSessionAsync();
+        (string id, string token) = await _web.CreateApiTokenAsync(session, DashboardView);
+
+        AssertForbidden(await UseAsync(token, "users"), "administration", "view");
+
+        (await PatchAsync(id, """{"permissions":{"administration":{"view":true}}}""", session))
+            .Expect(HttpStatusCode.OK);
+        (await UseAsync(token, "users")).Expect(HttpStatusCode.OK);
+        (await UseAsync(token, "metrics")).Expect(HttpStatusCode.OK);
+
+        (await PatchAsync(id, """{"permissions":{"dashboard":null}}""", session)).Expect(HttpStatusCode.OK);
+        AssertForbidden(await UseAsync(token, "metrics"), "dashboard", "view");
+        (await UseAsync(token, "users")).Expect(HttpStatusCode.OK);
+
+        // The admin holds settings: view and the maker doesn't, so the admin may add it, but the token can't use it.
+        (await PatchAsync(id, """{"permissions":{"settings":{"view":true}}}""", admin)).Expect(HttpStatusCode.OK);
+        AssertForbidden(await UseAsync(token, "settings/cache"), "settings", "view");
+
+        // The maker may keep a flag the token holds that they lack, but not add another.
+        (await PatchAsync(id, """{"name":"kept","permissions":{"settings":{"view":true}}}""", session))
+            .Expect(HttpStatusCode.OK);
+        (await PatchAsync(id, """{"permissions":{"settings":{"modify":true}}}""", session))
+            .Expect(HttpStatusCode.UnprocessableEntity, "validation-failed");
+
+        _web.AuthManager.SetPermission(PermissionSection.Settings, maker, PermissionFlag.View);
+        (await UseAsync(token, "settings/cache")).Expect(HttpStatusCode.OK);
+
+        _web.AuthManager.RemovePermission(PermissionSection.Administration, maker);
+        AssertForbidden(await UseAsync(token, "users"), "administration", "view");
+    }
+
+    private const string StartExpiry = "2098-06-07T08:09:10.123Z";
+    private const string NewExpiry = "2099-01-02T03:04:05.678Z";
+
+    /// <summary>Makes the token the edit tests start from, and returns its ID.</summary>
+    private async Task<string> CreateOrigAsync(string session)
+    {
+        V1Reply created = await _web.V1Async(
+            HttpMethod.Post,
+            "tokens",
+            new { name = "orig", permissions = DashboardView, expiresAt = StartExpiry },
+            session
+        );
+
+        return created.Expect(HttpStatusCode.Created).Json.GetProperty("id").GetString()
+            ?? throw new InvalidOperationException("No token ID.");
+    }
+
+    private Task<V1Reply> PatchAsync(string id, string body, string session) =>
+        _web.V1Async(HttpMethod.Patch, "tokens/" + id, Json(body), session);
+
+    private static bool Holds(JsonElement token, string section, string flag) =>
+        token.GetProperty("permissions").GetProperty(section).GetProperty(flag).GetBoolean();
+
     private Task<V1Reply> UseAsync(string token, string path) => _web.V1WithTokenAsync(HttpMethod.Get, path, token);
 
     private User UserNamed(string username) =>

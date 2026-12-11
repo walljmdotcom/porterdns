@@ -154,10 +154,11 @@ An endpoint needs one flag on its section: `view` for `GET`, `modify` for `POST`
 
 ### API tokens
 
-- A token is made in the web UI with a name, its own permission set, and an optional expiry. The set has the same shape as `/me`'s `permissions` and can't hold a flag its maker lacks. It's shown once, as `pt_` followed by 32 random bytes in base32, and stored as a SHA-256 hash.
+- A token is made in the web UI with a name, its own permission set, and an optional expiry. The set has the same shape as `/me`'s `permissions` and, when the token is made, can't hold a flag its maker lacks. It's shown once, as `pt_` followed by 32 random bytes in base32, and stored as a SHA-256 hash.
+- Its maker, or anyone with `administration: modify`, can later change its name, permission set, and expiry. An edit can add only flags the editor holds, and can keep flags the token already holds. The secret never changes and isn't shown again. The token's next request holds the new set, and a stream it has open checks the new set at its next event.
 - Clients send `Authorization: Bearer pt_…`. Tokens are never accepted in a query string or a cookie. When a request has both a cookie and a token, the token wins.
-- At each use a token holds only the flags that both it and its maker hold right then. Lowering the maker's permissions narrows every token they made, and a disabled or deleted maker's tokens stop working. A token carries no per-zone grants; zone endpoints check its maker's.
-- A token can't change who has access: it can't create tokens, write to `/users`, `/groups`, `/permissions`, `/zones/{name}/permissions`, or `/me`, change sign-in settings, or sign out. Those answer 403 `forbidden` with `required: null`. `GET /me` with a token reports the flags the token holds right then.
+- At each use a token holds only the flags that both it and its maker hold right then. Lowering the maker's permissions narrows every token they made, and a disabled or deleted maker's tokens stop working. An admin's edit can give a token a flag its maker lacks, and the token can't use it until the maker holds it too. A token carries no per-zone grants; zone endpoints check its maker's.
+- A token can't change who has access: it can't create or edit tokens, write to `/users`, `/groups`, `/permissions`, `/zones/{name}/permissions`, or `/me`, change sign-in settings, or sign out. Those answer 403 `forbidden` with `required: null`. `GET /me` with a token reports the flags the token holds right then.
 - Each use records the time and address at most once a minute per token, saved to `porter.db` with auth's next write.
 
 ### Sign-in flow
@@ -232,6 +233,7 @@ These need only a session, or no auth where marked.
 |---|---|---|---|---|
 | GET | `/tokens` | Your tokens, or everyone's with `administration: view`. `id, name, createdBy, permissions, createdAt, expiresAt, lastUsedAt, lastUsedFrom`. | 4 | today |
 | POST | `/tokens` | `{ name, permissions, expiresAt }`. 422 `validation-failed` when `permissions` holds a flag you lack or names an unknown section, with the error under `permissions.{section}`, or when `expiresAt` isn't in the future. 201 with the token record plus `token`, shown once. Only from a session, not a token. | 4 | today |
+| PATCH | `/tokens/{id}` | `{ name, permissions, expiresAt }`, a merge patch: a section left out of `permissions` keeps its flags, a null section loses them, and within a section a flag left out keeps its value. `expiresAt: null` makes the token never expire; `name` and `permissions` can't be null. Every field is checked before any is applied, with the same 422s as POST, except that `permissions` may keep a flag you lack when the token already holds it. 200 with the token record, without `token`; the secret doesn't change. Your own with a session alone, anyone's with `administration: modify`; any other ID, or a revoked or expired token, is 404. Only from a session, not a token. | 4 | today |
 | DELETE | `/tokens/{id}` | Revoke; takes effect on the next request. Your own with a session or token alone, anyone's with `administration: delete`; any other ID is 404. | 4 | today |
 | GET | `/sessions` | Web UI sessions: your own, or everyone's with `administration: view`. `id, user, method (keycloak, local), createdAt, lastSeenAt, address, userAgent, current`. | 4 | today |
 | DELETE | `/sessions/{id}` | Sign a session out and close its streams. Your own with a session alone, anyone's with `administration: delete`; any other ID is 404. Signing out the current session also clears its cookie. | 4 | today |
@@ -560,8 +562,8 @@ A backup is the database files, so there is no restoring zones or DHCP alone. Be
 | Blocking | `/blocking/*` | 6 |
 | Zones | `/zones/*`, with TSIG key names from `/zones/{name}/options` (and from `/settings/tsig-keys` when making a secondary zone, falling back to another zone's options), and the caller's grants on a zone from `/zones/{name}/permissions` to know which controls to turn off | 4 |
 | Look up | `/lookup`, `/cache` | 4 |
-| System | `/tokens`, `/sessions`, `/me`, `/logs`, `/system` | 4 |
-| Users and permissions, not in the mockup | `/users`, `/groups`, `/permissions`, `/zones/{name}/permissions`; `/settings/sign-in` to learn whether the group map owns Keycloak users' groups, and `/zones` for zone name suggestions | 4 |
+| System | `/sessions`, with `/tokens` for token use in the session table, `/me`, `/logs`, `/system` | 4 |
+| Users and permissions, not in the mockup | `/users`, `/groups`, `/permissions`, `/zones/{name}/permissions`; `/settings/sign-in` to learn whether the group map owns Keycloak users' groups, and `/zones` for zone name suggestions. Its Tokens tab calls `/tokens` and shows to everyone, so a user without `administration: view` sees the page with that tab alone, listing their own tokens. | 4 |
 | Settings | `/settings/*`, `/backup` | 4; Logging in 7; Forwarders in 8 |
 
 The web UI shows a page or control only when `/me` grants the flag it needs.

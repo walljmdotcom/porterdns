@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
-using System.Reflection;
 using System.Threading.Tasks;
 using DnsServerCore.Auth;
 using DnsServerCore.Tests.Auth;
@@ -66,17 +65,97 @@ public sealed class TokenStorageTests
             UserSession token = auth.CreateScopedToken(Key, "short", admin, NoPermissions, inAMinute);
             Assert.False(token.HasExpired(AuthManager.DefaultIdleTimeoutSeconds));
 
-            // A token can't be made already expired, so its expiry is moved back instead of waiting.
-            const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
-            FieldInfo expiry = typeof(UserSession).GetField("_expiresAt", Private)
-                ?? throw new InvalidOperationException("UserSession no longer has an _expiresAt field.");
-            expiry.SetValue(token, (DateTime?)DateTime.UtcNow.AddMinutes(-1));
+            // The API refuses an expiry in the past, so the auth manager moves it back instead of waiting.
+            auth.EditScopedToken(token, admin, "short", NoPermissions, DateTime.UtcNow.AddMinutes(-1));
             Assert.True(token.HasExpired(AuthManager.DefaultIdleTimeoutSeconds));
             await auth.SaveAsync();
         }
 
         await using AuthManager restarted = await AuthStore.OpenAsync(folder, log);
         Assert.Null(restarted.GetSession(Key));
+    }
+
+    [Fact]
+    public async Task AnEditedToken_SurvivesARestart_WithItsNewTermsAndItsKey()
+    {
+        using ConfigFolder folder = new();
+        await using LogManager log = new(false, folder.Path);
+
+        await using (AuthManager auth = await AuthStore.OpenAsync(folder, log))
+        {
+            User admin = auth.GetUser("admin") ?? throw new InvalidOperationException("No admin.");
+            UserSession token = auth.CreateScopedToken(
+                Key,
+                "before",
+                admin,
+                new Dictionary<PermissionSection, PermissionFlag>
+                {
+                    [PermissionSection.Dashboard] = PermissionFlag.View,
+                },
+                new DateTime(2031, 2, 3, 4, 5, 6, 789, DateTimeKind.Utc)
+            );
+
+            auth.EditScopedToken(
+                token,
+                admin,
+                "after",
+                new Dictionary<PermissionSection, PermissionFlag>
+                {
+                    [PermissionSection.Logs] = PermissionFlag.ViewModify,
+                },
+                null
+            );
+            await auth.SaveAsync();
+        }
+
+        await using AuthManager restarted = await AuthStore.OpenAsync(folder, log);
+        UserSession read = restarted.GetSession(Key) ?? throw new InvalidOperationException("The token wasn't read.");
+
+        Assert.Equal("after", read.TokenName);
+        Assert.Null(read.ExpiresAt);
+        Assert.Equal(PermissionFlag.ViewModify, Assert.Single(read.TokenPermissions).Value);
+        Assert.False(read.TokenAllows(PermissionSection.Dashboard, PermissionFlag.View));
+        Assert.True(read.TokenAllows(PermissionSection.Logs, PermissionFlag.Modify));
+    }
+
+    /// <summary>
+    /// The editor holds nothing on settings. Each row is the flags the token holds there before the edit, and the
+    /// flags the edit asks for.
+    /// </summary>
+    [Theory]
+    [InlineData("None", "View", false)]
+    [InlineData("View", "ViewModify", false)]
+    [InlineData("View", "View", true)]
+    [InlineData("ViewModify", "View", true)]
+    [InlineData("ViewModify", "None", true)]
+    public async Task AnEdit_MayKeepAFlagItsEditorLacks_ButNotAddOne(string heldFlags, string wantedFlags, bool allowed)
+    {
+        PermissionFlag held = Enum.Parse<PermissionFlag>(heldFlags);
+        PermissionFlag wanted = Enum.Parse<PermissionFlag>(wantedFlags);
+        using ConfigFolder folder = new();
+        await using LogManager log = new(false, folder.Path);
+        await using AuthManager auth = await AuthStore.OpenAsync(folder, log);
+        User admin = auth.GetUser("admin") ?? throw new InvalidOperationException("No admin.");
+        User editor = auth.CreateUser("Plain", "plain", "plain-password");
+        UserSession token = auth.CreateScopedToken(
+            Key,
+            "t",
+            admin,
+            new Dictionary<PermissionSection, PermissionFlag> { [PermissionSection.Settings] = held },
+            null
+        );
+        Dictionary<PermissionSection, PermissionFlag> permissions = new() { [PermissionSection.Settings] = wanted };
+
+        if (allowed)
+        {
+            auth.EditScopedToken(token, editor, "t", permissions, null);
+            Assert.Equal(wanted, token.TokenPermissions[PermissionSection.Settings]);
+        }
+        else
+        {
+            Assert.Throws<InvalidOperationException>(() => auth.EditScopedToken(token, editor, "t", permissions, null));
+            Assert.Equal(held, token.TokenPermissions[PermissionSection.Settings]);
+        }
     }
 
     [Fact]

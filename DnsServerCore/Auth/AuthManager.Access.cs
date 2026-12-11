@@ -74,6 +74,39 @@ sealed partial class AuthManager
     }
 
     /// <summary>
+    /// Gives an /api/v1 token a new name, permission set, and expiry. Its next request holds the new set, still only
+    /// where its maker holds the flag too, and a stream it has open sees the change at its next event.
+    /// </summary>
+    /// <param name="editor">
+    /// Who is making the change. The set may keep a flag the token already holds, but may add only flags the editor
+    /// holds.
+    /// </param>
+    /// <exception cref="InvalidOperationException">
+    /// The set adds a flag the editor lacks, or <paramref name="token"/> isn't an /api/v1 token.
+    /// </exception>
+    public void EditScopedToken(
+        UserSession token,
+        User editor,
+        string name,
+        IReadOnlyDictionary<PermissionSection, PermissionFlag> permissions,
+        DateTime? expiresAt
+    )
+    {
+        IReadOnlyDictionary<PermissionSection, PermissionFlag> held = token.TokenPermissions
+            ?? throw new InvalidOperationException("Only an /api/v1 token can be edited.");
+
+        foreach (KeyValuePair<PermissionSection, PermissionFlag> permission in permissions)
+        {
+            PermissionFlag added = permission.Value & ~held.GetValueOrDefault(permission.Key);
+
+            if ((added & ~FlagsOf(permission.Key, editor)) != PermissionFlag.None)
+                throw new InvalidOperationException("A token can't be given a flag its editor lacks.");
+        }
+
+        token.ReplaceTokenTerms(name, permissions, expiresAt);
+    }
+
+    /// <summary>
     /// Replaces the grants on a section, or on one item in it such as a zone. Administrators always keep every flag,
     /// as do DNS Administrators on zones and DHCP Administrators on DHCP, so no one can lock everyone out.
     /// </summary>

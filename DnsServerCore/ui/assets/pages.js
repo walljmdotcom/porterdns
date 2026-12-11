@@ -57,7 +57,8 @@ export const pages = [
         render: renderSystem, commands: systemCommands,
     },
     {
-        id: "users", path: "users", label: "Users", key: "u", sections: ["administration"], secondary: true,
+        // Everyone sees it for their own API tokens; users.js shows the rest only with administration: view.
+        id: "users", path: "users", label: "Users", key: "u", sections: [], secondary: true,
         title: "Users and permissions", blurb: "Local users, groups and their members, and what each can see and change.",
         render: renderUsers, commands: usersCommands,
     },

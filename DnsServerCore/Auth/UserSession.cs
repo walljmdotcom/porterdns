@@ -57,8 +57,7 @@ namespace DnsServerCore.Auth
         string _lastSeenUserAgent;
         readonly DateTime _createdAt;
         readonly WebSignInMethod _signInMethod;
-        readonly DateTime? _expiresAt;
-        readonly IReadOnlyDictionary<PermissionSection, PermissionFlag> _tokenPermissions;
+        volatile TokenTerms _tokenTerms;
 
         #endregion
 
@@ -140,13 +139,11 @@ namespace DnsServerCore.Auth
 
             _token = tokenHash;
             _type = UserSessionType.ScopedToken;
-            _tokenName = name;
             _user = maker;
             _createdAt = DateTime.UtcNow;
             _lastSeen = DateTime.UnixEpoch;
             _lastSeenRemoteAddress = IPAddress.Any;
-            _expiresAt = expiresAt?.ToUniversalTime();
-            _tokenPermissions = new Dictionary<PermissionSection, PermissionFlag>(permissions);
+            _tokenTerms = TokenTerms.Of(name, permissions, expiresAt);
         }
 
         /// <summary>A session or token as porter.db stores it.</summary>
@@ -159,15 +156,23 @@ namespace DnsServerCore.Auth
         {
             _token = row.Token;
             _type = (UserSessionType)row.Type;
-            _tokenName = row.Name;
             _user = user;
             _lastSeen = row.LastSeenAt.UtcDateTime;
             _lastSeenRemoteAddress = row.LastSeenAddress;
             _lastSeenUserAgent = row.LastSeenUserAgent;
             _createdAt = row.CreatedAt?.UtcDateTime ?? default;
             _signInMethod = (WebSignInMethod)row.SignInMethod;
-            _expiresAt = row.ExpiresAt?.UtcDateTime;
-            _tokenPermissions = tokenPermissions;
+
+            if (_type == UserSessionType.ScopedToken)
+            {
+                _tokenTerms = TokenTerms.Of(
+                    row.Name ?? "",
+                    tokenPermissions ?? new Dictionary<PermissionSection, PermissionFlag>(),
+                    row.ExpiresAt?.UtcDateTime
+                );
+            }
+            else
+                _tokenName = row.Name;
         }
 
         /// <summary>Whether porter.db keeps when this session started: web UI sessions and /api/v1 tokens.</summary>
@@ -207,8 +212,9 @@ namespace DnsServerCore.Auth
                     {
                         _createdAt = bR.BaseStream.ReadDateTime();
 
+                        DateTime? expiresAt = null;
                         if (bR.ReadBoolean())
-                            _expiresAt = bR.BaseStream.ReadDateTime();
+                            expiresAt = bR.BaseStream.ReadDateTime();
 
                         int count = bR.ReadByte();
                         Dictionary<PermissionSection, PermissionFlag> permissions = new(count);
@@ -216,7 +222,7 @@ namespace DnsServerCore.Auth
                         for (int i = 0; i < count; i++)
                             permissions[(PermissionSection)bR.ReadByte()] = (PermissionFlag)bR.ReadByte();
 
-                        _tokenPermissions = permissions;
+                        _tokenTerms = TokenTerms.Of(_tokenName ?? "", permissions, expiresAt);
                     }
 
                     break;
@@ -266,7 +272,7 @@ namespace DnsServerCore.Auth
                     return false;
 
                 case UserSessionType.ScopedToken:
-                    return (_expiresAt is DateTime expiresAt) && (expiresAt <= DateTime.UtcNow);
+                    return (_tokenTerms.ExpiresAt is DateTime expiresAt) && (expiresAt <= DateTime.UtcNow);
 
                 default:
                     return true;
@@ -284,10 +290,13 @@ namespace DnsServerCore.Auth
             bW.BaseStream.WriteShortString(_token);
             bW.Write((byte)_type);
 
-            if (_tokenName is null)
+            TokenTerms terms = _tokenTerms;
+            string tokenName = terms is null ? _tokenName : terms.Name;
+
+            if (tokenName is null)
                 bW.Write((byte)0);
             else
-                bW.BaseStream.WriteShortString(_tokenName);
+                bW.BaseStream.WriteShortString(tokenName);
 
             bW.BaseStream.WriteShortString(_user.Username);
             bW.BaseStream.WriteDateTime(_lastSeen);
@@ -306,14 +315,14 @@ namespace DnsServerCore.Auth
             else if (isScopedToken)
             {
                 bW.BaseStream.WriteDateTime(_createdAt);
-                bW.Write(_expiresAt is not null);
+                bW.Write(terms.ExpiresAt is not null);
 
-                if (_expiresAt is DateTime expiresAt)
+                if (terms.ExpiresAt is DateTime expiresAt)
                     bW.BaseStream.WriteDateTime(expiresAt);
 
-                bW.Write(Convert.ToByte(_tokenPermissions.Count));
+                bW.Write(Convert.ToByte(terms.Permissions.Count));
 
-                foreach (KeyValuePair<PermissionSection, PermissionFlag> permission in _tokenPermissions)
+                foreach (KeyValuePair<PermissionSection, PermissionFlag> permission in terms.Permissions)
                 {
                     bW.Write((byte)permission.Key);
                     bW.Write((byte)permission.Value);
@@ -330,8 +339,30 @@ namespace DnsServerCore.Auth
             if (_type != UserSessionType.ScopedToken)
                 return true;
 
-            return _tokenPermissions.TryGetValue(section, out PermissionFlag flags) && flags.HasFlag(flag);
+            return _tokenTerms.Permissions.TryGetValue(section, out PermissionFlag flags) && flags.HasFlag(flag);
         }
+
+#nullable enable
+        /// <summary>
+        /// Gives an /api/v1 token a new name, permission set, and expiry, all at once, so a request using the token
+        /// sees either the old three or the new three. The token's next request holds the new set.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">This isn't an /api/v1 token.</exception>
+        public void ReplaceTokenTerms(
+            string name,
+            IReadOnlyDictionary<PermissionSection, PermissionFlag> permissions,
+            DateTime? expiresAt
+        )
+        {
+            if (_type != UserSessionType.ScopedToken)
+                throw new InvalidOperationException("Only an /api/v1 token has terms to replace.");
+
+            if (name.Length is 0 or > 255)
+                throw new ArgumentOutOfRangeException(nameof(name), "A token name must be 1 to 255 characters.");
+
+            _tokenTerms = TokenTerms.Of(name, permissions, expiresAt);
+        }
+#nullable restore
 
         public int CompareTo(UserSession other)
         {
@@ -349,7 +380,7 @@ namespace DnsServerCore.Auth
         { get { return _type; } }
 
         public string TokenName
-        { get { return _tokenName; } }
+        { get { return _tokenTerms is TokenTerms terms ? terms.Name : _tokenName; } }
 
         public User User
         { get { return _user; } }
@@ -372,11 +403,20 @@ namespace DnsServerCore.Auth
 
         /// <summary>When an /api/v1 token stops working, or null when it doesn't expire.</summary>
         public DateTime? ExpiresAt
-        { get { return _expiresAt; } }
+        { get { return _tokenTerms?.ExpiresAt; } }
 
-        /// <summary>An /api/v1 token's own permission set.</summary>
+        /// <summary>An /api/v1 token's own permission set, or null for every other kind of session.</summary>
         public IReadOnlyDictionary<PermissionSection, PermissionFlag> TokenPermissions
-        { get { return _tokenPermissions; } }
+        { get { return _tokenTerms?.Permissions; } }
+
+#nullable enable
+        /// <summary>
+        /// An /api/v1 token's name, permission set, and expiry, read together so an edit can't land between them, or
+        /// null for every other kind of session.
+        /// </summary>
+        public TokenTerms? Terms
+        { get { return _tokenTerms; } }
+#nullable restore
 
         /// <summary>Whether an /api/v1 token has been used since it was made.</summary>
         public bool HasBeenUsed
@@ -384,4 +424,25 @@ namespace DnsServerCore.Auth
 
         #endregion
     }
+
+#nullable enable
+    /// <summary>
+    /// What an /api/v1 token's maker or an admin can change about it. It's replaced whole, never changed in place, so
+    /// a reader on another thread can't see an expiry or permission set half written.
+    /// </summary>
+    sealed record TokenTerms(
+        string Name,
+        IReadOnlyDictionary<PermissionSection, PermissionFlag> Permissions,
+        DateTime? ExpiresAt
+    )
+    {
+        /// <summary>Terms holding their own copy of <paramref name="permissions"/>, with the expiry in UTC.</summary>
+        public static TokenTerms Of(
+            string name,
+            IReadOnlyDictionary<PermissionSection, PermissionFlag> permissions,
+            DateTime? expiresAt
+        ) =>
+            new(name, new Dictionary<PermissionSection, PermissionFlag>(permissions), expiresAt?.ToUniversalTime());
+    }
+#nullable restore
 }
