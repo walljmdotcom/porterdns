@@ -33,8 +33,8 @@ public sealed class QueryViaTests
         await using Recorder history = await Recorder.AttachAsync(harness);
         harness.Upstream.SetAddress(name, "198.51.100.40");
 
-        await harness.QueryAsync(name);
-        await harness.QueryAsync(name);
+        await history.AskAsync(name);
+        await history.AskAsync(name);
 
         QueryRow[] rows = await history.RowsAsync(2);
         string forwarder = harness.Upstream.EndPoint.ToString();
@@ -59,10 +59,10 @@ public sealed class QueryViaTests
         second.AnswerEveryName("198.51.100.42", 300);
 
         first.Silent = true;
-        await harness.QueryAsync("one.two.example");
+        await history.AskAsync("one.two.example");
         first.Silent = false;
         second.Silent = true;
-        await harness.QueryAsync("two.two.example");
+        await history.AskAsync("two.two.example");
 
         QueryRow[] rows = await history.RowsAsync(2);
         Assert.Equal(["one.two.example", "two.two.example"], rows.Select(static row => row.Name));
@@ -87,9 +87,9 @@ public sealed class QueryViaTests
         );
         harness.Server.ForwardingRules = rules;
 
-        await harness.QueryAsync("app.corp.example");
-        await harness.QueryAsync("www.other.example");
-        await harness.QueryAsync("app.corp.example");
+        await history.AskAsync("app.corp.example");
+        await history.AskAsync("www.other.example");
+        await history.AskAsync("app.corp.example");
 
         QueryRow[] rows = await history.RowsAsync(3);
         Assert.Equal(
@@ -247,6 +247,8 @@ public sealed class QueryViaTests
         private readonly LogManager _log;
         private readonly LoopbackServer _harness;
 
+        private int _asked;
+
         private Recorder(ConfigFolder folder, LogManager log, QueryHistory history, LoopbackServer harness)
         {
             _folder = folder;
@@ -256,6 +258,16 @@ public sealed class QueryViaTests
         }
 
         public QueryHistory History { get; }
+
+        /// <summary>
+        /// Asks for a name and waits until the query is logged. The server logs a query after sending its answer, so
+        /// a query asked without this wait can be logged ahead of the one before it.
+        /// </summary>
+        public async Task AskAsync(string name)
+        {
+            await _harness.QueryAsync(name);
+            await RowsAsync(++_asked);
+        }
 
         public static async Task<Recorder> AttachAsync(LoopbackServer harness)
         {
